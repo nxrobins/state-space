@@ -12,7 +12,21 @@ from scripts import verification_browser
 from scripts import verify_volume_m5_browser
 from scripts.verification_browser import PersistentBrowser
 from scripts.verification_guard import DurableProgress, drain_output
-from scripts.verify_volume_m5_browser import finish_resources
+from scripts.verify_volume_m5_browser import finish_resources, hardware_backend
+
+
+class HardwareBackendTests(unittest.TestCase):
+    def test_accepts_top_level_and_per_fixture_hardware_adapters_only(self):
+        hardware, fallback = {'isFallbackAdapter': False}, {'isFallbackAdapter': True}
+        self.assertTrue(hardware_backend({'backendInfo': hardware}))
+        # The ca-3d-m6 probes report one adapter per fixture and none at the top level.
+        self.assertTrue(hardware_backend({'results': [{'backendInfo': hardware}, {'backendInfo': hardware}]}))
+        for result in ({}, {'backendInfo': fallback}, {'backendInfo': {}}, {'backendInfo': 'nvidia'},
+                       {'results': []}, {'results': 'none'}, {'results': [{'backendInfo': hardware}, {}]},
+                       {'results': [{'backendInfo': hardware}, {'backendInfo': fallback}]},
+                       {'results': [None]}, {'backendInfo': fallback, 'results': [{'backendInfo': hardware}]}):
+            with self.subTest(result=result):
+                self.assertFalse(hardware_backend(result))
 
 
 def fake_client():
