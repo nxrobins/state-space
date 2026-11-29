@@ -1,5 +1,5 @@
 /** Validated, immutable catalogs. Custom registries use the same SHA-256 identity as Python. */
-import { DEFAULT_CATALOG, MATERIAL_CATALOG_HASH } from './generated/materials.js';
+import { DEFAULT_CATALOG, MATERIAL_CATALOG_HASH, MAT_SMOKE } from './generated/materials.js';
 import { checkedInteger } from './validation.js';
 
 export interface MaterialDefinition {
@@ -210,6 +210,12 @@ export function validateCatalog(value: unknown): asserts value is MaterialCatalo
       }
     }
   }
+  // Fire that goes out becomes smoke and keeps its energy, whichever products the fuels
+  // declare. That built-in edge needs the same inert target as a declared product; otherwise
+  // the first extinction leaves a cell below its chemical energy and no later step commits.
+  const smoke = records.get(MAT_SMOKE)!.properties;
+  if (smoke.fuel_energy || smoke.oxidizer || smoke.phase_energy)
+    throw new Error('Fire extinction requires inert smoke with zero phase offset.');
 }
 
 const registries = new WeakSet<object>();

@@ -56,6 +56,24 @@ describe('portable registries and field APIs (CPU)', () => {
         );
       else expect(() => validateCatalog(fixture.catalog), fixture.name).toThrow();
     }
+    // Fire that goes out becomes smoke whether or not a fuel names smoke as a product.
+    const smoke = cases.filter((fixture: { name: string }) => fixture.name.startsWith('smoke-'));
+    expect(
+      Object.fromEntries(
+        smoke.map((fixture: { name: string; accepted: boolean }) => [
+          fixture.name,
+          fixture.accepted,
+        ]),
+      ),
+    ).toEqual({
+      'smoke-unreferenced': true,
+      'smoke-fuel': false,
+      'smoke-phase-offset': false,
+      'smoke-oxidizer': false,
+    });
+    for (const fixture of smoke)
+      if (!fixture.accepted)
+        expect(() => validateCatalog(fixture.catalog), fixture.name).toThrow(/Fire extinction/);
   });
 
   it('isolates catalog inputs before asynchronous hashing and protects returned views', async () => {

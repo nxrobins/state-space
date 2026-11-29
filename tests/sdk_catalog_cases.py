@@ -7,6 +7,13 @@ from engine import MaterialRegistry
 from tests.test_sdk import example_registry
 
 
+def _smoke_only_from_extinction(catalog, **smoke):
+    """No fuel names smoke as a product, so only the built-in fire extinction reaches it."""
+    rows = {record["id"]: record["properties"] for record in catalog["materials"]}
+    rows[6]["burns_into"] = rows[15]["burns_into"] = 13
+    rows[14].update(smoke)
+
+
 def cases():
     source = example_registry().to_dict()
     values = [("valid-extension", copy.deepcopy(source))]
@@ -21,6 +28,11 @@ def cases():
         ("renamed-v2-id", lambda c: c["materials"][15].update(name="reused")),
         ("bad-color", lambda c: c["materials"][18].update(color="red")),
         ("bad-default", lambda c: c["materials"][18].update(default_thermal=0.5)),
+        ("smoke-unreferenced", _smoke_only_from_extinction),
+        ("smoke-fuel", lambda c: _smoke_only_from_extinction(
+            c, fuel_energy=100, flash_point=200, burns_into=13, smoke_product=4)),
+        ("smoke-phase-offset", lambda c: _smoke_only_from_extinction(c, phase_energy=5)),
+        ("smoke-oxidizer", lambda c: _smoke_only_from_extinction(c, oxidizer=1)),
     ]:
         candidate = copy.deepcopy(source)
         change(candidate)
