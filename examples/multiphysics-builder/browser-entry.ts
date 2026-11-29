@@ -25,6 +25,17 @@ const button = (id: string) => element<HTMLButtonElement>(id);
 const canvas = element<HTMLCanvasElement>('world');
 const workerUrl = new URL('./worker.js', import.meta.url);
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+function tableCell(tag: 'td' | 'th', text: string, className = '') {
+  const cell = document.createElement(tag);
+  cell.textContent = text;
+  if (className) cell.className = className;
+  return cell;
+}
+function tableRow(...cells: HTMLTableCellElement[]) {
+  const row = document.createElement('tr');
+  row.append(...cells);
+  return row;
+}
 let profiles: MultiphysicsProfiles3D,
   view: BuilderView | null = null,
   session: BuilderSession | null = null,
@@ -157,12 +168,19 @@ function renderLedger() {
   const before = ledger(session.committed),
     candidate = previewSnapshot(),
     after = candidate ? ledger(candidate) : null;
-  const rows = Object.entries(before).map(([name, value]) => {
-    const next = after ? after[name as keyof typeof after] : '—';
-    return `<tr><td>${name}</td><td>${value}</td><td class="${after && next !== value ? 'changed' : ''}">${next}</td></tr>`;
-  });
-  element('ledger').innerHTML =
-    `<tr><th></th><th>Committed</th><th>Preview</th></tr>${rows.join('')}`;
+  const body = document.createElement('tbody');
+  body.append(
+    tableRow(tableCell('th', ''), tableCell('th', 'Committed'), tableCell('th', 'Preview')),
+    ...Object.entries(before).map(([name, value]) => {
+      const next = after ? after[name as keyof typeof after] : '—';
+      return tableRow(
+        tableCell('td', name),
+        tableCell('td', value),
+        tableCell('td', next, after && next !== value ? 'changed' : ''),
+      );
+    }),
+  );
+  element('ledger').replaceChildren(body);
   const receipt =
     session.state.status === 'preview-ready' ? session.state.preview.result.edits : null;
   element('receipt').textContent = receipt
@@ -176,9 +194,12 @@ function refresh() {
   const snapshot = displayedSnapshot()!;
   const select = element<HTMLSelectElement>('parcel'),
     ids = snapshot.parcels.map((p) => p.id);
-  if (select.dataset.ids !== ids.join('|')) {
-    select.innerHTML = ids.map((id) => `<option>${id}</option>`).join('');
-    select.dataset.ids = ids.join('|');
+  // Parcel ids come from saves the visitor loads: any string of up to 128 characters.
+  // They reach the page as option text and values, never as markup.
+  const listed = JSON.stringify(ids);
+  if (select.dataset.ids !== listed) {
+    select.replaceChildren(...ids.map((id) => new Option(id, id)));
+    select.dataset.ids = listed;
   }
   if (!selected || !ids.includes(selected)) selected = ids[0] ?? null;
   select.value = selected ?? '';
@@ -253,9 +274,9 @@ function readEdits(): MultiphysicsEdit3D[] | null {
 const guard = (action: () => Promise<unknown>) => () =>
   void action().catch((error) => notice(errorText(error), true));
 function bindControls() {
-  element<HTMLSelectElement>('scene').innerHTML = Object.entries(BUILDER_SCENES)
-    .map(([id, name]) => `<option value="${id}">${name}</option>`)
-    .join('');
+  element<HTMLSelectElement>('scene').replaceChildren(
+    ...Object.entries(BUILDER_SCENES).map(([id, name]) => new Option(name, id)),
+  );
   element<HTMLSelectElement>('scene').addEventListener(
     'change',
     guard(() => loadScene(readScene(element<HTMLSelectElement>('scene').value))),
