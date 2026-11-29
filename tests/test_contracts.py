@@ -48,6 +48,19 @@ class CatalogProperties(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 validate_catalog(catalog)
 
+    def test_fire_extinction_needs_inert_smoke_even_when_no_fuel_names_it(self):
+        def unreferenced(**smoke):
+            catalog = copy.deepcopy(self.catalog)
+            rows = {record["id"]: record["properties"] for record in catalog["materials"]}
+            rows[6]["burns_into"] = rows[15]["burns_into"] = 13
+            rows[14].update(smoke)
+            return catalog
+        validate_catalog(unreferenced())
+        for smoke in (dict(fuel_energy=100, flash_point=200, burns_into=13, smoke_product=4),
+                      dict(phase_energy=5), dict(oxidizer=1)):
+            with self.subTest(smoke=smoke), self.assertRaisesRegex(ValueError, "Fire extinction"):
+                validate_catalog(unreferenced(**smoke))
+
     def test_rejects_abi_changes_without_version_change(self):
         for field in ("shift", "bits", "signed"):
             catalog = copy.deepcopy(self.catalog)

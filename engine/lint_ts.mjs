@@ -14,6 +14,9 @@ export function lintSource(source, name = 'cpu_physics.ts') {
   const errors = [];
   const structural = /(?:^|[\\/])structure\.ts$/.test(name);
   const lab = /(?:^|[\\/])examples[\\/]lab[\\/]/.test(name);
+  const example = /(?:^|[\\/])examples[\\/]/.test(name);
+  const htmlSink =
+    'SS050 example pages build DOM nodes; an HTML string can carry imported data into the page as markup';
   const nativeFixture = /(?:^|[\\/])(?:conformance|structure|sdk)\.test\.ts$/.test(name);
   const inputs = ['input', 'inputEnergy', 'inputStructure'];
   const inputElement = (node) =>
@@ -74,8 +77,24 @@ export function lintSource(source, name = 'cpu_physics.ts') {
     ) {
       errors.push('SS016 shared typed-array factory defaults require an explicit parameter type');
     }
+    // A tripwire for the direct forms only: it does not follow aliases or computed names.
+    if (
+      example &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'insertAdjacentHTML'
+    )
+      errors.push(htmlSink);
     const hash = inHash || (ts.isFunctionDeclaration(node) && node.name?.text === 'hashPair');
     if (ts.isBinaryExpression(node)) {
+      if (
+        example &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+        ts.isPropertyAccessExpression(node.left) &&
+        ['innerHTML', 'outerHTML'].includes(node.left.name.text)
+      )
+        errors.push(htmlSink);
       if (
         lab &&
         node.operatorToken.kind === ts.SyntaxKind.AmpersandToken &&

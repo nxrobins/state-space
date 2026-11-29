@@ -325,6 +325,12 @@ export function applyStructuralEdits3D(
         }
     } else if (edit.kind === 'energy') {
       checkedInteger(edit.energyQ, 0, MAX_ENERGY_Q, 'energyQ');
+      // The state law keeps every cell at or above its material's chemical energy. The floor
+      // depends on what the cell holds when this edit runs, so it is checked here and not in
+      // the state-independent preparation. Only ca-3d-m6 catalogs have fuels.
+      const fuel = law.cold[(state.grid[i] & 255) * COLD_STRIDE + COLD_FUEL_ENERGY];
+      if (edit.energyQ < fuel * ENERGY_SCALE)
+        throw Error('Thermal edits cannot consume chemical fuel.');
       externalQ += BigInt(edit.energyQ) - BigInt(state.energyQ[i]);
       state.energyQ[i] = edit.energyQ;
       state.grid[i] = thermalView(state.grid[i], edit.energyQ, law.cold);

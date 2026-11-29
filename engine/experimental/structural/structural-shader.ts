@@ -155,6 +155,8 @@ fn clearEditedBonds(i:u32){
 }
 // One invocation applies an ordered bounded batch to a scratch bank. Host-side
 // validation rejects malformed commands; state-dependent errors discard the bank.
+// Codes: 3 mechanical edit on an ineligible cell, 4 bond across the boundary,
+// 5 bond without integrity on both sides, 6 energy below the cell's chemical floor.
 @compute @workgroup_size(1) fn editBatch(){
  if(atomicLoad(&work[2])!=0u){return;}
  for(var k=p.tick.y;k<p.tick.z;k++){
@@ -166,8 +168,10 @@ fn clearEditedBonds(i:u32){
     let j=neighbor(i,dir);if(j!=INF&&(nextStructures[j]&INTEGRITY)!=0u){nextStructures[i]|=bit(dir);nextStructures[j]|=bit(dir^1u);}
    }}
    changed(coordinate(i));
-  }else if(e.y==1u){nextCells[i]=thermal(nextCells[i],e.z);nextEnergies[i]=e.z;}
-  else{
+  }else if(e.y==1u){
+   if(e.z<prop(nextCells[i],16u)*256u){atomicStore(&work[2],6u);return;}
+   nextCells[i]=thermal(nextCells[i],e.z);nextEnergies[i]=e.z;
+  }else{
    if(!eligible(nextCells[i])){atomicStore(&work[2],3u);return;}
    if(e.y==2u){if(e.z==0u){clearEditedBonds(i);}nextStructures[i]=(nextStructures[i]&~INTEGRITY)|e.z;}
    else if(e.y==3u){nextStructures[i]=select(nextStructures[i]&~ANCHOR,nextStructures[i]|ANCHOR,e.z!=0u);}

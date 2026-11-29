@@ -30,6 +30,9 @@ export function createMultiphysicsWorkerHost3D(
     unsubscribe = () => {},
     unschedule = () => {};
   let current: { target: number; preview: MultiphysicsPreview3D; replied: boolean } | undefined;
+  // The preview most recently answered with an error, until the next request arrives. The
+  // page may have sent a cancel for it before that error was delivered.
+  let failed: number | undefined;
   const discard = () => {
     unschedule();
     unschedule = () => {};
@@ -78,6 +81,7 @@ export function createMultiphysicsWorkerHost3D(
         } else schedule();
       } catch (error) {
         discard();
+        failed = candidate.target;
         try {
           reply(candidate.target, 'error', { message: errorText(error) });
         } catch {
@@ -104,16 +108,20 @@ export function createMultiphysicsWorkerHost3D(
         reply(seq, 'hello', { revision: world.revision(), snapshot: world.snapshot() });
         return;
       }
+      const crossed = failed;
+      failed = undefined;
       let result: unknown;
       try {
         if (m.kind === 'cancel') {
           fields(m.payload, ['target']);
           integer(m.payload.target, 1);
-          if (!current || current.target !== m.payload.target)
-            throw Error('Stale Worker cancellation.');
           const old = current;
-          discard();
-          if (!old.replied) reply(old.target, 'cancelled', null);
+          if (old && old.target === m.payload.target) {
+            discard();
+            if (!old.replied) reply(old.target, 'cancelled', null);
+          } else if (old || crossed !== m.payload.target) throw Error('Stale Worker cancellation.');
+          // Otherwise the cancel crossed that preview's error reply. The preview is already
+          // answered and nothing is held, so only the cancel itself is acknowledged.
           result = null;
         } else if (m.kind === 'commit') {
           fields(m.payload, ['base', 'target']);
@@ -151,7 +159,10 @@ export function createMultiphysicsWorkerHost3D(
           } else throw Error('Unknown Worker operation.');
         }
       } catch (error) {
-        if (m.kind === 'preview') discard();
+        if (m.kind === 'preview') {
+          discard();
+          failed = seq;
+        }
         reply(seq, 'error', { message: errorText(error) });
         return;
       }
