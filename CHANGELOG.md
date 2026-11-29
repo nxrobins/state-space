@@ -150,6 +150,16 @@ date of the last change in the section.
 
 ### Fixed
 
+- Refuse energy edits that would take a fuel cell below its chemical energy in
+  `ca-3d-m6` structural worlds, on the CPU and in the GPU edit kernel (#133).
+- Reject catalogs whose smoke is not inert: fire that goes out becomes smoke
+  whether or not a fuel names it as a product (#133).
+- Acknowledge a multiphysics Worker cancel that crosses its preview's failure
+  instead of closing the Worker (#133).
+- Build the multiphysics builder's lists and ledger from DOM nodes, so parcel ids
+  from a loaded save cannot reach the page as markup, and lint example pages for
+  HTML string sinks (#133).
+
 - Run all 36 frozen liquid/contact cases in CI on the recorded Node/V8 runtime
   and retain complete comparison records (#119).
 - Update optional evolution dependencies to AnyIO 4.14.2 and OpenTelemetry API
