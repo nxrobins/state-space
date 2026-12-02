@@ -314,7 +314,7 @@ stages instead: `npm run verify:macos:native -- --stage adapter`, then `sdk` and
 `npm run verify:macos -- --stage <name>` listed in the [macOS guide](docs/MACOS.md).
 Python tests that need an adapter skip without one; set `STATE_SPACE_REQUIRE_GPU=1`
 to fail instead. Every supervised workload respects an existing incident hold
-under `dist/verification/`.
+under `dist/verification/` in any worktree of the repository.
 
 ### Full release gate
 
