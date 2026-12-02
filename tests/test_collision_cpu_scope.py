@@ -13,12 +13,16 @@ from scripts import collision_cpu_scope as scope
 from scripts import verify_collision_cpu as runner
 from scripts.collision_cpu_leaf import NoGraphics, deny_external, platform_metadata
 from scripts.verification_guard import assert_runtime_not_blocked
+from scripts.verification_scope import HOLD
 
 # These tests need the Windows workstation and are skipped elsewhere. The first group reads the
-# hold file or retained packets under dist/verification, which only the Windows harness produces
-# and the repository does not carry; on Windows they still fail when that evidence is missing.
-# The second group reaches code that refuses to run, or cannot launch, off Windows.
-local_evidence = unittest.skipUnless(os.name == 'nt', 'Reads retained evidence that only the Windows harness produces')
+# incident hold and the retained packets under dist/verification, which only the Windows harness
+# produces and the repository does not carry. A checkout without them, such as a fresh one on a
+# GPU runner, skips that group. The second group reaches code that refuses to run, or cannot
+# launch, off Windows.
+local_evidence = unittest.skipUnless(
+    os.name == 'nt' and scope.BASE.is_dir() and HOLD.is_file(),
+    'Reads the incident hold and retained collision evidence, which this checkout does not have')
 windows_only = unittest.skipUnless(os.name == 'nt', 'Needs the Windows metadata command or process launch flags')
 
 

@@ -152,6 +152,9 @@ date of the last change in the section.
 
 ### Fixed
 
+- Let the GPU workflow's Python step pass on a runner configured as documented: tests that
+  mock subprocess no longer inherit the runner's host-state directory, collision evidence
+  tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
 - Let the Windows structural browser verifier record a pass for the `ca-3d-m6`
   probes, which report their GPU adapter per fixture (#134).
 - Refuse energy edits that would take a fuel cell below its chemical energy in
