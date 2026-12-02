@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
+  below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
+
 - Record a Windows native GPU regression run on an RTX 4090: 63 Python GPU tests, the three native fixtures and five structural browser stages (#140).
 
 - Add a one-worker, two-choice crossing preview with stale-selection rejection and separate prepared and fresh latency receipts (#131).

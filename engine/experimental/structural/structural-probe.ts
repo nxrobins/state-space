@@ -742,10 +742,78 @@ export async function verifyM5FullComponents() {
   }
 }
 
+/** ca-3d-m6 energy floor: the GPU edit kernel refuses what the CPU refuses, and a refused
+ * batch changes nothing on either backend. */
+async function verifyM6EnergyFloor(
+  mode: 'dense' | 'active',
+  registry: Awaited<ReturnType<typeof createThermalMaterialRegistry3D>>,
+) {
+  const geometry = { width: 8, height: 8, depth: 8, chunkSize: 4 };
+  status(`M6 ${mode} energy floor: creating`);
+  const cpu = new CpuStructuralWorld3D({ ...geometry, registry }),
+    gpu = await createStateSpaceStructuralWorld3DGPU({ ...geometry, mode, registry });
+  try {
+    const wood = (x: number): StructuralEdit3D => ({
+      kind: 'material',
+      x,
+      y: 2,
+      z: 2,
+      material: MAT.WOOD,
+      thermal: 0,
+    });
+    cpu.edit([wood(2)]);
+    await gpu.edit([wood(2)]);
+    // Wood placed at thermal 0 holds exactly its chemical energy.
+    const floor = cpu.energyQ[2 + 8 * (2 + 8 * 2)];
+    if (floor <= 0) throw Error('Energy floor probe needs a fuel with chemical energy');
+    const energy = (x: number, energyQ: number): StructuralEdit3D => ({
+      kind: 'energy',
+      x,
+      y: 2,
+      z: 2,
+      energyQ,
+    });
+    const refused: [string, StructuralEdit3D[], number][] = [
+      ['edit below the floor', [energy(2, floor - 1)], 0],
+      ['step with an edit below the floor', [energy(2, 0)], 1],
+      // The floor follows what the cell holds when the command runs, in batch order.
+      ['placement then zero in one batch', [wood(3), energy(3, 0)], 0],
+    ];
+    for (const [name, edits, ticks] of refused) {
+      let cpuRefused = false,
+        gpuMessage = '';
+      try {
+        cpu.step(ticks, { edits });
+      } catch (error) {
+        cpuRefused = /chemical fuel/.test(String(error));
+      }
+      try {
+        await gpu.step(ticks, { edits });
+      } catch (error) {
+        gpuMessage = String(error);
+      }
+      if (!cpuRefused) throw Error(`Energy floor ${name}: the CPU accepted it`);
+      if (!gpuMessage.includes('code 6'))
+        throw Error(`Energy floor ${name}: the GPU did not refuse with code 6 (${gpuMessage})`);
+      equalState(await gpu.snapshot(), cpu.snapshot(), `energy floor after refused ${name}`);
+    }
+    // At the floor the edit is accepted, and both worlds continue together.
+    const accepted = [energy(2, floor), wood(3), energy(3, floor + 256)];
+    cpu.step(1, { edits: accepted });
+    await gpu.step(1, { edits: accepted });
+    equalState(await gpu.snapshot(), cpu.snapshot(), 'energy floor accepted edits');
+    if ((await gpu.energyBalance()).driftQ !== 0n) throw Error('Energy floor: energy drift');
+    return { floorQ: floor, refused: refused.map(([name]) => name), backendInfo: gpu.backendInfo };
+  } finally {
+    gpu.close();
+  }
+}
+
 /** ca-3d-m6 parity: every tick of every bounded reactive fixture, GPU against the CPU oracle. */
 export async function verifyM6GpuTiny(mode: 'dense' | 'active' = 'dense') {
   const registry = await createThermalMaterialRegistry3D(),
     results = [];
+  const energyFloor = await verifyM6EnergyFloor(mode, registry);
   for (const size of [8, 16] as const)
     for (const name of REACTIVE_FIXTURE_NAMES_3D) {
       const f = reactiveFixture3D(name, size),
@@ -807,6 +875,7 @@ export async function verifyM6GpuTiny(mode: 'dense' | 'active' = 'dense') {
     mode,
     rulesVersion: 'ca-3d-m6',
     materialCatalogHash: registry.hash,
+    energyFloor,
     results,
   };
 }
