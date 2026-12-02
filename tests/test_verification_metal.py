@@ -76,3 +76,22 @@ class MetalEvidenceTests(unittest.TestCase):
                           root, 'probe', 2)
             self.assertIn('retained checkpoint', (root / 'probe.stdout.log').read_text())
             self.assertEqual((root / 'probe.stderr.log').read_text(), '')
+
+
+_HOST_STATE = {}
+
+
+def setUpModule():
+    # A GPU runner sets STATE_SPACE_HOST_STATE_DIR for every step. These tests mock subprocess and
+    # use temporary roots, so the host preflight would find no worktrees, or would contend for the
+    # lease the enclosing supervisor already holds. tests/test_verification_host.py covers that
+    # preflight with a directory of its own.
+    import os
+    if 'STATE_SPACE_HOST_STATE_DIR' in os.environ:
+        _HOST_STATE['value'] = os.environ.pop('STATE_SPACE_HOST_STATE_DIR')
+
+
+def tearDownModule():
+    import os
+    if 'value' in _HOST_STATE:
+        os.environ['STATE_SPACE_HOST_STATE_DIR'] = _HOST_STATE.pop('value')

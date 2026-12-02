@@ -43,7 +43,7 @@ HOME_PATH_LEGACY = frozenset({
 class RetainedEvidenceTests(unittest.TestCase):
     def test_new_retained_evidence_has_no_home_directory_paths(self):
         found = {
-            str(path.relative_to(ROOT))
+            path.relative_to(ROOT).as_posix()
             for path in CHECKPOINTS.rglob("*")
             if path.suffix in {".json", ".jsonl", ".log", ".md", ".txt"}
             and HOME_PATH.search(path.read_text(encoding="utf-8", errors="replace"))
