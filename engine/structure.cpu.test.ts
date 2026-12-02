@@ -5,12 +5,15 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { pythonInterpreter } from './test-support/python-interpreter.mjs';
 import { createMaterialRegistry } from './registry.js';
 import * as S from './structure.js';
+import { compiledStructuralPlan } from './structure_compiled.js';
+import type { MaterialRegistry } from './registry.js';
 import { STRUCTURE_MUTANTS as M } from './test-support/structure-mutants.js';
 import { loadMutant, stateOf, type Fixture } from './test-support/structure-fixtures.js';
 
 // The same corpus as the native fixture, planned by the bulk Python planner alone:
 // the executed source mutants below need no adapter, so they run under `npm test`.
 let fixtures: Fixture[], models: S.StructuralRules[];
+let compiledRegistries: MaterialRegistry[];
 
 beforeAll(async () => {
   const python = pythonInterpreter();
@@ -26,7 +29,75 @@ beforeAll(async () => {
         new S.StructuralRules(fixture.materials, await createMaterialRegistry(fixture.catalog)),
     ),
   );
+  compiledRegistries = await Promise.all(
+    fixtures.map(async (fixture) => {
+      const catalog = structuredClone(fixture.catalog);
+      for (const row of fixture.materials) {
+        Object.assign(catalog.materials.find((record) => record.id === row.id)!.properties, {
+          density: row.density,
+          cohesion: row.cohesion,
+          softening: row.softening,
+        });
+      }
+      return createMaterialRegistry(catalog);
+    }),
+  );
 }, 60_000);
+
+// The mutant controls below only show that broken planners differ from the corpus. This is
+// the positive half: the shipped TypeScript planner and the compiled planner must equal the
+// independent Python planner on every scene and step, with no adapter involved.
+describe('C6 prototype planner parity with the Python planner (CPU)', () => {
+  it('matches every planned coordinate, diagnostic and component on every step', () => {
+    expect(fixtures).toHaveLength(25);
+    let comparisons = 0,
+      moving = 0,
+      damaged = 0;
+    for (let index = 0; index < fixtures.length; index += 1) {
+      const fixture = fixtures[index],
+        model = models[index];
+      let state = stateOf(fixture);
+      const energy = [...state.energyQ].reduce((sum, value) => sum + BigInt(value), 0n);
+      for (const [tick, expected] of fixture.steps.entries()) {
+        const plan = S.planStructure(state, fixture.width, fixture.height, model);
+        for (const name of [
+          'sources',
+          'loads',
+          'capacities',
+          'reactions',
+          'distances',
+          'components',
+          'supportedWeight',
+        ] as const) {
+          expect(plan[name], `${fixture.name} step ${tick}: ${name}`).toEqual(expected[name]);
+        }
+        expect(plan.structure, fixture.name).toEqual(expected.structure);
+        const next = plan.apply(state, fixture.width, fixture.height);
+        const compiled = compiledStructuralPlan(
+          state,
+          fixture.width,
+          fixture.height,
+          compiledRegistries[index],
+        );
+        expect([...compiled.sources], fixture.name).toEqual(expected.sources);
+        expect([...compiled.structure], fixture.name).toEqual(expected.structure);
+        expect(compiled.apply(), fixture.name).toEqual(next);
+        expect(next, fixture.name).toEqual(stateOf(expected));
+        expect([...next.energyQ].reduce((sum, value) => sum + BigInt(value), 0n)).toBe(energy);
+        moving += plan.components.filter((component) => component.moving).length;
+        damaged += plan.sources.filter(
+          (source, destination) =>
+            (plan.structure[destination] & 255) < (state.structure[source] & 255),
+        ).length;
+        state = next;
+        comparisons += 1;
+      }
+    }
+    expect(comparisons).toBe(101);
+    expect(moving).toBeGreaterThan(0);
+    expect(damaged).toBeGreaterThan(0);
+  });
+});
 
 describe('C6 prototype executed source mutants and structural lint (CPU)', () => {
   it('executes negative controls for no motion, lost energy, automatic welding and missing load remainder', () => {
