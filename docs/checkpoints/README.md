@@ -5,6 +5,7 @@ Reports below preserve the implementation and host measured at their checkpoint.
 
 | Evidence | Scope |
 | --- | --- |
+| [Windows native GPU regression](WINDOWS_NATIVE_2026-11-29.md) | 63 native Python GPU tests, the three native fixtures and five structural browser stages on one RTX 4090 host; not a release gate |
 | [Two-turn crossing mission](CROSSING_MISSION.md) | Squad objective, turn budget, terminal saves, distinct losses and exact mission replay |
 | [Multi-turn crossing](MULTI_TURN_CROSSING.md) | Engineer moves into range, saves the turn and reinforces before the heavy unit crosses |
 | [Two-unit crossing](TWO_UNIT_CROSSING.md) | Engineer reinforces or waits, paired heavy crossing and hosted exact replay |
