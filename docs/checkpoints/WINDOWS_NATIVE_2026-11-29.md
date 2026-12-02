@@ -56,6 +56,7 @@ Run with `python -m scripts.verify_volume_m5_browser --probe <stage>` against he
 
 - **2D kernels.** `phase_2a_winner.wgsl` and `phase_2c_winner.wgsl` changed on 2026-10-31. Before this run the newest native evidence for the 2D engine predated that change. The conformance fixture now matches the CPU reference after every pass on the current kernel text, on this adapter.
 - **Structural energy floor (#133).** The edited `editBatch` kernel compiles. The reactive fixtures apply energy edits to fuel cells through it and stay equal to the CPU oracle. No stage sends an edit below the floor to the GPU, so the rejection path (code 6) has still never fired on a GPU.
+  Update, 2026-12-02: the reactive probes now send three such edits (#142). On the same host, dense and active, the GPU refused each with code 6 and stayed equal to the CPU (receipts `fb6197c8`, `28f246e2`).
 - **Not covered.** The `compile` stage builds the non-reactive shader variant only, and only 15 of the 24 production entry points. Worlds larger than 16³, frame pacing, the gameplay and tactical GPU paths, the cavern clients and the legacy demos were not run. Neither were `test_cascade.py` and `test_invariants.py`, which only the release gate runs, or the Windows-only supervisor tests.
 - **One host.** Windows 11 with one RTX 4090. Nothing here extends to another adapter, driver or operating system.
 
