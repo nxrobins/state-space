@@ -323,7 +323,7 @@ def main():
         cli('screenshot', str((args.output / 'browser-pressure.png').resolve()))
         cli('eval', '--stdin', stdin='(async () => { await window.stateSpace.step(60); return "stepped"; })()')
         cli('screenshot', str((args.output / 'browser-pressure-final.png').resolve()))
-        cli('open', url + 'benchmark.html')
+        cli('open', url + 'benchmark.html?autostart')
         deadline, seen = time.monotonic() + 600, ''
         while True:
             state = cli('eval', '({done:window.frameBenchmark?.done,error:window.frameBenchmark?.error,progress:document.getElementById("status").textContent})')['result']
