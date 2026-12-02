@@ -79,6 +79,21 @@ def finish_resources(report, browser, server, journal):
         report['cleanupErrors'] = errors
 
 
+def hardware_backend(result):
+    """True only when every GPU world behind this result ran on a hardware adapter.
+
+    Most probes report one top-level backendInfo. The ca-3d-m6 probes create one world per
+    fixture and report backendInfo on each entry of results. Anything else fails closed.
+    """
+    info = result.get('backendInfo')
+    if info is None:
+        rows = result.get('results')
+        infos = [row.get('backendInfo') if isinstance(row, dict) else None for row in rows] if isinstance(rows, list) else []
+    else:
+        infos = [info]
+    return bool(infos) and all(isinstance(item, dict) and item.get('isFallbackAdapter') is False for item in infos)
+
+
 def invocation_for(args):
     module = '/dist/volume-m5/structural-probe.js'
     invocation = 'verifyM5ShaderCompile()' if args.probe == 'compile' else 'verifyM5GpuTiny(' + json.dumps('active' if args.probe == 'active-tiny' else 'dense') + ')'
@@ -266,7 +281,7 @@ def main():
         if args.probe in ('ui', 'frames'):
             browser.call('screenshot')
         report['errors'] = browser.call('errors')
-        report['passed'] = report['result']['passed'] is True and not report['errors'] and report['result']['backendInfo']['isFallbackAdapter'] is False
+        report['passed'] = report['result']['passed'] is True and not report['errors'] and hardware_backend(report['result'])
     except Exception as error:
         report['error'] = str(error)
         report['passed'] = False

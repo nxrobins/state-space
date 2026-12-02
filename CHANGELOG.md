@@ -150,6 +150,8 @@ date of the last change in the section.
 
 ### Fixed
 
+- Let the Windows structural browser verifier record a pass for the `ca-3d-m6`
+  probes, which report their GPU adapter per fixture (#134).
 - Refuse energy edits that would take a fuel cell below its chemical energy in
   `ca-3d-m6` structural worlds, on the CPU and in the GPU edit kernel (#133).
 - Reject catalogs whose smoke is not inert: fire that goes out becomes smoke
