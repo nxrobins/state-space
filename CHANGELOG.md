@@ -255,6 +255,8 @@ date of the last change in the section.
 - Supervised vitest runs stream progress, so the supervisor's stall limit no longer
   stops a healthy run (#36).
 - Slab wind reaches only the parcel it pushes (#61).
+- Allow the battlefield benchmark's capture 240 seconds of silence instead of 100, which
+  stopped healthy runs on slower hosted runners (#147).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 
