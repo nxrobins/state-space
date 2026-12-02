@@ -20,6 +20,7 @@ from scripts.verification_health import HostHealth, GpuMonitor, gpu_sample, heal
 from scripts.verification_watchdog import IndependentWatchdog
 from scripts.verification_journal import durable_json
 from scripts.verification_host import assert_host_allowed, host_directory
+from scripts.verification_job import live_job
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,6 +96,56 @@ def assert_recovery_enabled(state):
                            'No workload was launched. Review the incident before re-enabling recovery.')
 
 
+def other_worktree_holds(root=ROOT):
+    """Hold paths of every other worktree of this repository.
+
+    An incident belongs to the machine, but its hold file sits in one checkout's ignored
+    dist/. Git records each worktree in plain files, so the others are found without
+    running git. An unreadable record is skipped: a pruned worktree has no hold to honor.
+    """
+    holds = []
+    try:
+        root = Path(root).resolve()
+        git = root / '.git'
+        common = git
+        if git.is_file():
+            text = git.read_text(encoding='utf-8').strip()
+            if not text.startswith('gitdir:'):
+                return holds
+            linked = Path(text[7:].strip())
+            linked = linked if linked.is_absolute() else root / linked
+            pointer = linked / 'commondir'
+            common = (linked / pointer.read_text(encoding='utf-8').strip()).resolve() if pointer.is_file() else linked
+        if not common.is_dir():
+            return holds
+        checkouts = [common.parent]
+        for record in sorted((common / 'worktrees').glob('*/gitdir')):
+            try:
+                checkouts.append(Path(record.read_text(encoding='utf-8').strip()).parent.resolve())
+            except OSError:
+                continue
+        for checkout in checkouts:
+            if checkout != root and checkout / 'dist/verification/safety-hold.json' not in holds:
+                holds.append(checkout / 'dist/verification/safety-hold.json')
+    except OSError:
+        pass
+    return holds
+
+
+def assert_other_worktrees_released(root=ROOT):
+    """A hold in any worktree of this repository stops runtime work in all of them."""
+    for hold in other_worktree_holds(root):
+        if not hold.exists():
+            continue
+        try:
+            released = json.loads(hold.read_text(encoding='utf-8')).get('blockRecovery') is False
+        except (OSError, ValueError, TypeError, AttributeError):
+            released = False
+        if not released:
+            raise RuntimeError('Verification suspended: another checkout of this repository holds an unresolved '
+                               f'incident. No workload was launched. Review {hold} before resuming.')
+
+
 def assert_runtime_not_blocked(root=ROOT):
     """Leaf entries also honor a hard incident block, even inside a job."""
     assert_host_allowed(root)
@@ -104,6 +155,7 @@ def assert_runtime_not_blocked(root=ROOT):
             assert_recovery_enabled(json.loads(hold.read_text(encoding='utf-8')))
         except (ValueError, TypeError, AttributeError):
             raise RuntimeError('Verification suspended: invalid incident hold') from None
+    assert_other_worktrees_released(root)
 
 
 def assert_verification_allowed(root=ROOT, *, command=None, kind=None, timeout=None):
@@ -115,6 +167,7 @@ def assert_verification_allowed(root=ROOT, *, command=None, kind=None, timeout=N
     Static inspection and isolated supervisor unit tests need no runtime job.
     """
     assert_host_allowed(root)
+    assert_other_worktrees_released(root)
     hold = root / 'dist/verification/safety-hold.json'
     if hold.exists():
         # Recovery is one exact command, consumed before launch. The global hold
@@ -268,7 +321,9 @@ class WindowsJob:
 def guarded_entry(kind, timeout=600, *, module=None, structured_progress=False):
     """Re-enter this Python module under the supervisor when invoked directly."""
     assert_runtime_not_blocked(ROOT)
-    if not os.environ.get('STATE_SPACE_VERIFICATION_JOB'):
+    # The variable alone proves nothing: a shell can set it. Outside the job it names, launch
+    # under a real supervisor as if it were unset.
+    if not live_job():
         module = module or 'scripts.' + Path(sys.argv[0]).stem
         command = [sys.executable, '-m', 'scripts.verification_guard', '--kind', kind,
                    '--timeout', str(timeout), *(['--structured-progress'] if structured_progress else []),

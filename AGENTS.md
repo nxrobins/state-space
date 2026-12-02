@@ -24,8 +24,9 @@ If it exists and its `blockRecovery` is anything but `false`:
   Run them one at a time; the host is under review.
 - Get test results from CI: open a pull request and read its checks.
 
-The hold file belongs to one checkout. If any checkout or worktree of this
-repository on the host has one, treat it as applying to all of them.
+The hold file belongs to one checkout. The supervisor and the hold checks refuse
+in every worktree of that repository. A separate clone is not checked by the tools,
+so if any checkout on the host has a hold, treat it as applying to all of them.
 
 ## 2. Verify a change
 
