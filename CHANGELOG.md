@@ -15,6 +15,8 @@ date of the last change in the section.
 
 ### Added
 
+- Record a Windows native GPU regression run on an RTX 4090: 63 Python GPU tests, the three native fixtures and five structural browser stages (#140).
+
 - Add a one-worker, two-choice crossing preview with stale-selection rejection and separate prepared and fresh latency receipts (#131).
 
 - Pin density-kernel cube rounding to the Linux x64 reference and check exact v1 and v2 replay across runtimes (#130).
