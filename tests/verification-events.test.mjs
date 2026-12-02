@@ -45,6 +45,11 @@ test('a hold in another worktree of the repository blocks unless it is released'
     assert.deepEqual(otherWorktreeHolds(main), [join(linked, held)]);
     assert.deepEqual(otherWorktreeHolds(linked), [join(main, held)]);
     assert.deepEqual(otherWorktreeHolds(base), []);
+    // A checkout recognises itself however its path is spelled.
+    if (process.platform === 'win32') {
+      assert.deepEqual(otherWorktreeHolds(main.toUpperCase()).length, 1);
+      assert.ok(!otherWorktreeHolds(linked.toUpperCase()).some((path) => /linked/i.test(path)));
+    }
     const own = pathToFileURL(join(main, held));
     assert.doesNotThrow(() => assertRuntimeNotBlocked(own, otherWorktreeHolds(main)));
     for (const text of ['{"blockRecovery":true}', '{"reason":"freeze"}', '{broken', 'null']) {

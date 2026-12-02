@@ -1,10 +1,21 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pythonInterpreter } from '../engine/test-support/python-interpreter.mjs';
 export const SAFETY_HOLD = new URL('../dist/verification/safety-hold.json', import.meta.url);
 const HOLD_PATH = 'dist/verification/safety-hold.json';
+/** One spelling per directory: links resolved, and case folded where the file system
+ * ignores it. path.resolve alone would let a checkout fail to recognise itself. */
+function canonical(path) {
+  let real = resolve(path);
+  try {
+    real = realpathSync.native(real);
+  } catch {
+    /* a pruned worktree has no directory to resolve */
+  }
+  return process.platform === 'win32' || process.platform === 'darwin' ? real.toLowerCase() : real;
+}
 /** Hold paths of every other worktree of this repository, read from Git's own records
  * without running git. An unreadable record is skipped: a pruned worktree has no hold. */
 export function otherWorktreeHolds(root = fileURLToPath(new URL('../', import.meta.url))) {
@@ -32,9 +43,12 @@ export function otherWorktreeHolds(root = fileURLToPath(new URL('../', import.me
           /* pruned or unreadable worktree record */
         }
       }
+    const seen = new Set([canonical(root)]);
     for (const checkout of checkouts) {
-      const hold = join(checkout, HOLD_PATH);
-      if (resolve(checkout) !== root && !holds.includes(hold)) holds.push(hold);
+      const key = canonical(checkout);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      holds.push(join(checkout, HOLD_PATH));
     }
   } catch {
     /* not a Git checkout: there are no other worktrees to honor */
