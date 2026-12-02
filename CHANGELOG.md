@@ -180,6 +180,8 @@ date of the last change in the section.
   retain progress (#119).
 - Keep both game clients playable through denied or full browser storage and
   show when saves are unavailable (#119).
+- Start the web full-frame benchmark from a button instead of on page load; the
+  measurement harness opens it with `?autostart` (#145).
 
 - Preserve self-hosted verification incident state and receipts outside fresh
   workflow checkouts, inspect linked checkout holds, and exclude GPU tests before

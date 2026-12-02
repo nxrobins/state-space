@@ -156,7 +156,8 @@ uses the completed absolute tick, so pausing also freezes cosmetic flicker.
 Paused and unchanged displays keep their image; resizing, edits, and toggles
 request a fresh render. Status text updates four times per second.
 
-The [full-frame benchmark](http://127.0.0.1:8765/web/benchmark.html) compares plain,
+The [full-frame benchmark](http://127.0.0.1:8765/web/benchmark.html) starts when you press
+Start benchmark (the measurement harness opens it with `?autostart`). It compares plain,
 styled, and alternating views on the bridge, a fully emissive lava field, the
 lighting gallery, lagoon, haze, heat, and pressure scenes at 256 × 256. The lagoon
 adds a water-disabled comparison; the chambers add a haze-disabled comparison.

@@ -499,6 +499,23 @@ test('site assembly publishes only referenced, allowed files and reports every b
   }
 });
 
+// The page is on the hosted site and one click from the showcase.
+test('the full-frame benchmark waits for a visitor and the harness asks for autostart', () => {
+  const page = readFileSync(new URL('../web/benchmark.html', import.meta.url), 'utf8'),
+    script = page.slice(page.indexOf('<script type="module">'), page.indexOf('</script>'));
+  assert.match(page, /<button id="start" type="button">/);
+  // One start is behind the query parameter and the other is a click; nothing else calls run.
+  assert.ok(script.includes("if (new URLSearchParams(location.search).has('autostart')) run();"));
+  assert.ok(script.includes("else start.addEventListener('click', run, { once: true });"));
+  assert.equal(script.split('run()').length - 1, 2);
+  assert.equal(script.split('benchmarkFrames(').length - 1, 1);
+  assert.ok(
+    readFileSync(new URL('../scripts/benchmark_frames.py', import.meta.url), 'utf8').includes(
+      "benchmark.html?autostart'",
+    ),
+  );
+});
+
 test('the landing page links every published demo', () => {
   const html = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
   for (const { entry } of DEMOS)
