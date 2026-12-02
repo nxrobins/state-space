@@ -93,6 +93,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Check in the CPU suite that the TypeScript and compiled structural planners equal the
+  Python planner on every corpus scene and step, not only that broken planners differ (#141).
+
 - The README opens with an "At a glance" table of measured results, each
   linked to its report, and the demo site's landing page lists four of them.
   No result or claim is new (#101).
