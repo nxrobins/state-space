@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-11-06)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
 
 ### Added
 
@@ -90,6 +90,19 @@ date of the last change in the section.
   before running anything, how to verify a change, the exactness rules, the
   files whose bytes matter, evidence and claim rules, pull-request conventions
   and scope. `CLAUDE.md` imports it (#100).
+- A collision reference harness with a CPU-scoped containment launcher and its
+  write-ups, and exact-behaviour changes to the rigid kernel: owned parcels are
+  reused, clearly separated cuboid pairs are rejected early and per-solve contact
+  terms are cached (#104).
+- 36 frozen liquid and contact cases with a per-tick digest, a command that checks
+  them, and a supervised CPU profile for those ticks (#111).
+- An opt-in `experimental/3d/multiphysics` entry with conservation, cuboid collision
+  and DC circuit references, over a private coupled-physics foundation (#69).
+- `setStyle()` and `inspectStyle()` on the shared chunked renderer, with an opt-in
+  geological terrain profile (#73).
+- A manually dispatched GPU verification workflow; native GPU tests skip on a host
+  without an adapter (#37).
+- Dependabot for npm, uv and GitHub Actions (#38).
 
 ### Changed
 
@@ -152,6 +165,22 @@ date of the last change in the section.
   the bulk Python planner (`tests.structure_cpu_cases`) instead of the native
   transport. `tests/test_enthalpy*.py` import `tests.enthalpy_cases`, so
   `python -m unittest tests.test_enthalpy` resolves (#92).
+- Cinematic is the default naturalistic terrain style. Classic and Geological remain
+  selectable, and an omitted profile or `setStyle({})` selects Cinematic (#103).
+- The rigid contact solve has its own sweep limit, and the liquid's inelastic
+  constraint loss is paid as heat instead of being booked as numerical error. This
+  changes the physical model; the frozen cases were re-recorded with it (#111).
+- Five exact-behaviour changes reduce the work of a liquid and contact tick; the
+  frozen cases are unchanged (#112).
+- Coupled fluid projection caches frozen constraint geometry and skips zero-rate
+  viscosity work (#70).
+- TypeScript 7 runs type checks and SDK declarations; compiler-API consumers use the
+  pinned TypeScript 6 compatibility package (#50).
+- Development and CI use CPython 3.13 (#40), and CI runs the configured Ruff rules
+  (#39).
+- Dependency updates: ruff 0.17.6 (#108), setup-uv 10.4.0 (#113), anthropic 2.11.0
+  (#114), and Vite, Vitest and Prettier development bumps for the SDK and both games
+  (#115, #116, #117).
 
 ### Fixed
 
@@ -221,6 +250,11 @@ date of the last change in the section.
 - Default water stays liquid at the reference temperature (#15).
 - Historical source-hash collectors retain nested modules (#33).
 - Frame-clock wording in the heat performance report (#12).
+- Windows tooling: link fixtures use directory junctions, and volume evidence reports
+  use repository paths (#110).
+- Supervised vitest runs stream progress, so the supervisor's stall limit no longer
+  stops a healthy run (#36).
+- Slab wind reaches only the parcel it pushes (#61).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 
