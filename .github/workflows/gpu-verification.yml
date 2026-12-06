@@ -79,7 +79,7 @@ jobs:
         # The supervisor applies the same host preflight, deadline and sampled RSS
         # limits as the CPU suites; the gpu kind also samples NVIDIA telemetry when
         # nvidia-smi exists. The runner must be idle when the job starts.
-        run: uv run python -B -m scripts.verification_guard --kind gpu --timeout 600 -- uv run --no-sync python -B -m unittest discover -s tests -p 'test_*.py' -v
+        run: uv run python -B -m scripts.verification_guard --kind gpu --timeout 600 --stall 120 -- uv run --no-sync python -B -m unittest discover -s tests -p 'test_*.py' -v
       - name: Native conformance fixture
         run: npm run test:native -- --file engine/conformance.test.ts
       - name: Native structure fixture

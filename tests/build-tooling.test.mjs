@@ -208,6 +208,30 @@ test('lint distinguishes browser module URLs and tooling tests from application 
   );
 });
 
+// Example pages show data from files a visitor loads, such as parcel ids in a saved world.
+test('example lint rejects HTML string sinks and accepts node construction', () => {
+  for (const source of [
+    "select.innerHTML = ids.map((id) => `<option>${id}</option>`).join('');",
+    "panel.innerHTML += '<p>' + label + '</p>';",
+    'panel.outerHTML = markup;',
+    "list.insertAdjacentHTML('beforeend', markup);",
+  ])
+    assert.ok(
+      lintSource(source, 'examples/app/page.ts').some((error) => error.startsWith('SS050')),
+      source,
+    );
+  assert.deepEqual(
+    lintSource(
+      'select.replaceChildren(...ids.map((id) => new Option(id, id)));',
+      'examples/app/page.ts',
+    ),
+    [],
+  );
+  assert.deepEqual(lintSource('const markup = panel.innerHTML;', 'examples/app/page.ts'), []);
+  // Engine modules render nothing from imported files, so the rule is scoped to examples.
+  assert.deepEqual(lintSource("host.innerHTML = '';", 'engine/view.ts'), []);
+});
+
 test('structural lint rejects syntax its compatibility parser cannot understand', () => {
   assert.ok(lintSource('export const =').some((issue) => issue.startsWith('SS049')));
   assert.deepEqual(lintSource('export const valid = 1;'), []);
@@ -473,6 +497,23 @@ test('site assembly publishes only referenced, allowed files and reports every b
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// The page is on the hosted site and one click from the showcase.
+test('the full-frame benchmark waits for a visitor and the harness asks for autostart', () => {
+  const page = readFileSync(new URL('../web/benchmark.html', import.meta.url), 'utf8'),
+    script = page.slice(page.indexOf('<script type="module">'), page.indexOf('</script>'));
+  assert.match(page, /<button id="start" type="button">/);
+  // One start is behind the query parameter and the other is a click; nothing else calls run.
+  assert.ok(script.includes("if (new URLSearchParams(location.search).has('autostart')) run();"));
+  assert.ok(script.includes("else start.addEventListener('click', run, { once: true });"));
+  assert.equal(script.split('run()').length - 1, 2);
+  assert.equal(script.split('benchmarkFrames(').length - 1, 1);
+  assert.ok(
+    readFileSync(new URL('../scripts/benchmark_frames.py', import.meta.url), 'utf8').includes(
+      "benchmark.html?autostart'",
+    ),
+  );
 });
 
 test('the landing page links every published demo', () => {

@@ -151,6 +151,11 @@ def _validate_catalog(catalog: dict) -> None:
                 raise ValueError(f"Transition target without a threshold: {record['name']}.{target}")
         if props["fuel_energy"] and not all(props[f] for f in ("flash_point", "burns_into", "smoke_product")):
             raise ValueError(f"Incomplete combustion definition: {record['name']}")
+    # Fire that goes out becomes smoke and keeps its energy, whichever products the fuels
+    # declare. That built-in edge needs the same inert target as a declared product.
+    smoke = by_id[builtin_names.index("smoke")]["properties"]
+    if smoke["fuel_energy"] or smoke["oxidizer"] or smoke["phase_energy"]:
+        raise ValueError("Fire extinction requires inert smoke with zero phase offset")
 
     from engine.thermal_registry import thermodynamics_from_catalog
     thermodynamics_from_catalog(catalog)

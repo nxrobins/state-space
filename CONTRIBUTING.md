@@ -70,8 +70,9 @@ use that reporter; the native macOS stages keep their own fixed commands.
 A host that records an incident keeps an ignored `dist/verification/safety-hold.json`.
 While its `blockRecovery` is anything but `false`, `npm test`, the supervisor, the
 benchmarks and the direct verifiers refuse to start their workloads (`npm test` still
-builds the SDK first); type checks, lint and formatting still run. The hold belongs to that checkout's `dist/`: another worktree on the same
-host does not see it.
+builds the SDK first); type checks, lint and formatting still run. The hold file lives in one checkout's `dist/`, and every worktree of the same repository on
+that host honors it. A separate clone does not see it unless the host uses the
+[durable host state](docs/GPU_RUNNER.md).
 
 Run `npm run verify:packages` when changing public types, exports, build metadata,
 or module placement. It installs both packages in independent projects and checks

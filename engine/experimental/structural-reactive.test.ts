@@ -112,6 +112,44 @@ describe('ca-3d-m6 law binding', () => {
     copy.restore(m6.snapshot());
     expect({ ...copy.snapshot(), chunkSize: 4 }).toEqual(m6.snapshot());
   });
+  test('an energy edit cannot take a fuel below its chemical energy', () => {
+    const m6 = world(8, 4, thermal),
+      at = 2 + 8 * (2 + 8 * 2),
+      floor = Number(WOOD_CHEMICAL_Q),
+      refused = 'cannot consume chemical fuel';
+    m6.setCell(2, 2, 2, MAT.WOOD, 0);
+    expect(m6.energyQ[at]).toBeGreaterThanOrEqual(floor);
+    const before = m6.snapshot();
+    expect(() => m6.setEnergy(2, 2, 2, floor - 1)).toThrow(refused);
+    expect(() => m6.setEnergy(2, 2, 2, 0)).toThrow(refused);
+    // The floor follows what the cell holds when the edit runs, in batch order.
+    expect(() =>
+      m6.edit([
+        { kind: 'material', x: 3, y: 2, z: 2, material: MAT.WOOD, thermal: 0 },
+        { kind: 'energy', x: 3, y: 2, z: 2, energyQ: 0 },
+      ]),
+    ).toThrow(refused);
+    expect(() =>
+      m6.step(1, { edits: [{ kind: 'energy', x: 2, y: 2, z: 2, energyQ: floor - 1 }] }),
+    ).toThrow(refused);
+    expect(m6.snapshot()).toEqual(before);
+    // At the floor and above it the edit is accepted. Air has no chemical energy, so a cell
+    // cleared earlier in the same batch may be taken to zero.
+    m6.setEnergy(2, 2, 2, floor);
+    expect(m6.energyQ[at]).toBe(floor);
+    m6.edit([
+      { kind: 'material', x: 3, y: 2, z: 2, material: MAT.WOOD, thermal: 0 },
+      { kind: 'material', x: 3, y: 2, z: 2, material: MAT.AIR, thermal: 0 },
+      { kind: 'energy', x: 3, y: 2, z: 2, energyQ: 0 },
+      { kind: 'energy', x: 2, y: 2, z: 2, energyQ: floor + 5 * ENERGY_SCALE },
+    ]);
+    // The world accepts its own snapshot and keeps an exact ledger through the edits.
+    const copy = world(8, 4, thermal);
+    copy.restore(m6.snapshot());
+    expect(copy.snapshot()).toEqual(m6.snapshot());
+    m6.step(4);
+    expect(m6.energyBalance().driftQ).toBe(0n);
+  });
   test('rejects objects that are not validated reactive registries and ambiguous fuels', () => {
     expect(() => structuralLaw3D({})).toThrow('validated');
     expect(() => structuralLaw3D({ ...thermal })).toThrow('validated');

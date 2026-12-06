@@ -11,11 +11,16 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-11-06)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
 
 ### Added
 
 - Profile late four-tick battlefield forecasts and reuse unchanged rigid contact geometry within each step (#132).
+
+- Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
+  below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
+
+- Record a Windows native GPU regression run on an RTX 4090: 63 Python GPU tests, the three native fixtures and five structural browser stages (#140).
 
 - Add a one-worker, two-choice crossing preview with stale-selection rejection and separate prepared and fresh latency receipts (#131).
 
@@ -90,8 +95,24 @@ date of the last change in the section.
   before running anything, how to verify a change, the exactness rules, the
   files whose bytes matter, evidence and claim rules, pull-request conventions
   and scope. `CLAUDE.md` imports it (#100).
+- A collision reference harness with a CPU-scoped containment launcher and its
+  write-ups, and exact-behaviour changes to the rigid kernel: owned parcels are
+  reused, clearly separated cuboid pairs are rejected early and per-solve contact
+  terms are cached (#104).
+- 36 frozen liquid and contact cases with a per-tick digest, a command that checks
+  them, and a supervised CPU profile for those ticks (#111).
+- An opt-in `experimental/3d/multiphysics` entry with conservation, cuboid collision
+  and DC circuit references, over a private coupled-physics foundation (#69).
+- `setStyle()` and `inspectStyle()` on the shared chunked renderer, with an opt-in
+  geological terrain profile (#73).
+- A manually dispatched GPU verification workflow; native GPU tests skip on a host
+  without an adapter (#37).
+- Dependabot for npm, uv and GitHub Actions (#38).
 
 ### Changed
+
+- Check in the CPU suite that the TypeScript and compiled structural planners equal the
+  Python planner on every corpus scene and step, not only that broken planners differ (#141).
 
 - The README opens with an "At a glance" table of measured results, each
   linked to its report, and the demo site's landing page lists four of them.
@@ -149,8 +170,42 @@ date of the last change in the section.
   the bulk Python planner (`tests.structure_cpu_cases`) instead of the native
   transport. `tests/test_enthalpy*.py` import `tests.enthalpy_cases`, so
   `python -m unittest tests.test_enthalpy` resolves (#92).
+- Cinematic is the default naturalistic terrain style. Classic and Geological remain
+  selectable, and an omitted profile or `setStyle({})` selects Cinematic (#103).
+- The rigid contact solve has its own sweep limit, and the liquid's inelastic
+  constraint loss is paid as heat instead of being booked as numerical error. This
+  changes the physical model; the frozen cases were re-recorded with it (#111).
+- Five exact-behaviour changes reduce the work of a liquid and contact tick; the
+  frozen cases are unchanged (#112).
+- Coupled fluid projection caches frozen constraint geometry and skips zero-rate
+  viscosity work (#70).
+- TypeScript 7 runs type checks and SDK declarations; compiler-API consumers use the
+  pinned TypeScript 6 compatibility package (#50).
+- Development and CI use CPython 3.13 (#40), and CI runs the configured Ruff rules
+  (#39).
+- Dependency updates: ruff 0.17.6 (#108), setup-uv 10.4.0 (#113), anthropic 2.11.0
+  (#114), and Vite, Vitest and Prettier development bumps for the SDK and both games
+  (#115, #116, #117).
 
 ### Fixed
+
+- Let the GPU workflow's Python step pass on a runner configured as documented: tests that
+  mock subprocess no longer inherit the runner's host-state directory, collision evidence
+  tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
+- Let the Windows structural browser verifier record a pass for the `ca-3d-m6`
+  probes, which report their GPU adapter per fixture (#134).
+- Refuse energy edits that would take a fuel cell below its chemical energy in
+  `ca-3d-m6` structural worlds, on the CPU and in the GPU edit kernel (#133).
+- Reject catalogs whose smoke is not inert: fire that goes out becomes smoke
+  whether or not a fuel names it as a product (#133).
+- Acknowledge a multiphysics Worker cancel that crosses its preview's failure
+  instead of closing the Worker (#133).
+- Build the multiphysics builder's lists and ledger from DOM nodes, so parcel ids
+  from a loaded save cannot reach the page as markup, and lint example pages for
+  HTML string sinks (#133).
+- Honor an incident hold from any worktree of the repository in the supervisor and both
+  hold checks, and on Windows accept `STATE_SPACE_VERIFICATION_JOB` only from a process
+  inside the job it names (#144).
 
 - Run all 36 frozen liquid/contact cases in CI on the recorded Node/V8 runtime
   and retain complete comparison records (#119).
@@ -162,6 +217,8 @@ date of the last change in the section.
   retain progress (#119).
 - Keep both game clients playable through denied or full browser storage and
   show when saves are unavailable (#119).
+- Start the web full-frame benchmark from a button instead of on page load; the
+  measurement harness opens it with `?autostart` (#145).
 
 - Preserve self-hosted verification incident state and receipts outside fresh
   workflow checkouts, inspect linked checkout holds, and exclude GPU tests before
@@ -201,6 +258,13 @@ date of the last change in the section.
 - Default water stays liquid at the reference temperature (#15).
 - Historical source-hash collectors retain nested modules (#33).
 - Frame-clock wording in the heat performance report (#12).
+- Windows tooling: link fixtures use directory junctions, and volume evidence reports
+  use repository paths (#110).
+- Supervised vitest runs stream progress, so the supervisor's stall limit no longer
+  stops a healthy run (#36).
+- Slab wind reaches only the parcel it pushes (#61).
+- Allow the battlefield benchmark's capture 240 seconds of silence instead of 100, which
+  stopped healthy runs on slower hosted runners (#147).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 

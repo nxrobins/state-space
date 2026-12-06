@@ -4,29 +4,29 @@ import { createWorkerBus } from '../../test-support/worker-bus.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { seedThermalParcel3D } from './thermal.js';
 import { createMultiphysicsSnapshot3D, type MultiphysicsSnapshot3D } from './model.js';
-import { createMultiphysicsWorld3D } from './world.js';
+import { createMultiphysicsWorld3D, type MultiphysicsEdit3D } from './world.js';
 import { createMultiphysicsDemonstration3D } from './demonstrations.js';
 import { createMultiphysicsWorkerHost3D } from './worker-host.js';
 import { createMultiphysicsWorkerClient3D } from './worker-client.js';
-import type { MultiphysicsWorkerMessage3D } from './worker-wire.js';
+import { message, type MultiphysicsWorkerMessage3D } from './worker-wire.js';
 let profiles: MultiphysicsProfiles3D;
 beforeAll(async () => {
   profiles = await createMultiphysicsProfiles3D();
 });
+const spinningCopper = () =>
+  createMultiphysicsSnapshot3D(profiles, {
+    parcels: [
+      seedThermalParcel3D(profiles, {
+        id: 'a',
+        material: 'copper',
+        owner: 'start',
+        center: [0, 2, 0],
+        angularVelocity: [0, 1, 0],
+      }),
+    ],
+  });
 function setup(work = 7, source?: MultiphysicsSnapshot3D) {
-  const initial =
-    source ??
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: [
-        seedThermalParcel3D(profiles, {
-          id: 'a',
-          material: 'copper',
-          owner: 'start',
-          center: [0, 2, 0],
-          angularVelocity: [0, 1, 0],
-        }),
-      ],
-    });
+  const initial = source ?? spinningCopper();
   const bus = createWorkerBus<MultiphysicsWorkerMessage3D>(10000);
   const host = createMultiphysicsWorkerHost3D(bus.ports[1], profiles, initial, {
     work,
@@ -148,6 +148,109 @@ test('cancellation wins a ready reply already queued for delivery', async () => 
     expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(h.initial);
   } finally {
     h.close();
+  }
+});
+test('a cancel that crosses a failed preview is acknowledged and leaves the Worker usable', async () => {
+  // The page sends cancel while the preview's error reply is still on its way.
+  const crossing = async (
+    h: ReturnType<typeof setup>,
+    edits: readonly MultiphysicsEdit3D[],
+    reason: RegExp,
+  ) => {
+    await h.bus.settle(h.client.ready);
+    h.bus.config.hold = (m, side) => side === 1 && m.kind === 'error';
+    const rejected = expect(h.client.preview(edits, 1)).rejects.toThrow(reason);
+    let sliced = false;
+    await h.bus.until(() => {
+      sliced ||= h.bus.tasks.some((t) => t.kind === 'slice');
+      return h.bus.held.length === 1;
+    });
+    const cancel = h.client.cancel();
+    h.bus.config.hold = () => false;
+    h.bus.config.scheduleFailure = false;
+    h.bus.releaseHeld();
+    await h.bus.settle(cancel);
+    await rejected;
+    expect(h.bus.closed).toEqual([false, false]);
+    expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(h.initial);
+    return sliced;
+  };
+  // Rejected in the request itself, before any slice of work is scheduled.
+  const unscheduled = setup();
+  try {
+    unscheduled.bus.config.scheduleFailure = true;
+    expect(await crossing(unscheduled, [], /Scheduler/)).toBe(false);
+    const fresh = await unscheduled.bus.settle(unscheduled.client.preview([], 0));
+    expect((await unscheduled.bus.settle(unscheduled.client.commit(fresh))).revision).toBe(1);
+  } finally {
+    unscheduled.close();
+  }
+  const edited = setup();
+  try {
+    await crossing(edited, [{ kind: 'remove', ids: ['absent'] }], /absent/);
+    const fresh = await edited.bus.settle(edited.client.preview([], 0));
+    expect((await edited.bus.settle(edited.client.commit(fresh))).revision).toBe(1);
+  } finally {
+    edited.close();
+  }
+  // Rejected inside a later slice: two solids that already overlap pass admission and fail
+  // their first tick.
+  const overlapping = setup(
+    7,
+    createMultiphysicsSnapshot3D(profiles, {
+      parcels: ['a', 'b'].map((id, i) =>
+        seedThermalParcel3D(profiles, {
+          id,
+          material: 'ice',
+          owner: 'start',
+          center: [0.9 * i, 3, 0],
+          temperature: 10,
+        }),
+      ),
+      settings: { gravity: [0, 0, 0], dt: 0.001 },
+    }),
+  );
+  try {
+    expect(await crossing(overlapping, [], /penetration/)).toBe(true);
+  } finally {
+    overlapping.close();
+  }
+});
+test('the host acknowledges one crossed cancel and still rejects every other stale cancel', async () => {
+  const bus = createWorkerBus<MultiphysicsWorkerMessage3D>(10000);
+  const host = createMultiphysicsWorkerHost3D(bus.ports[1], profiles, spinningCopper(), {
+    work: 7,
+    schedule: bus.schedule,
+  });
+  let seq = 0;
+  const ask = async (kind: string, payload: unknown) => {
+    const from = bus.sent[1].length;
+    bus.ports[0].send(message(++seq, kind, payload));
+    await bus.until(() => bus.sent[1].length > from);
+    return bus.sent[1].slice(from).map((m) => [m.seq, m.kind, m.payload]);
+  };
+  const failedPreview = async () => {
+    bus.config.scheduleFailure = true;
+    const replies = await ask('preview', { base: 0, edits: [], ticks: 1 });
+    bus.config.scheduleFailure = false;
+    expect(replies).toEqual([[seq, 'error', { message: expect.stringMatching(/Scheduler/) }]]);
+    return seq;
+  };
+  const stale = [expect.any(Number), 'error', { message: 'Stale Worker cancellation.' }];
+  try {
+    await ask('hello', null);
+    const first = await failedPreview();
+    // Acknowledged on its own: the failed preview has already had its reply.
+    expect(await ask('cancel', { target: first })).toEqual([[seq, 'cancel', null]]);
+    expect(await ask('cancel', { target: first })).toEqual([stale]);
+    const second = await failedPreview();
+    await ask('snapshot', null);
+    expect(await ask('cancel', { target: second })).toEqual([stale]);
+    const third = await failedPreview();
+    expect(await ask('cancel', { target: third - 1 })).toEqual([stale]);
+    expect(bus.closed[1]).toBe(false);
+  } finally {
+    host.close();
   }
 });
 test('bad edits reject atomically; busy operations do not create a request queue', async () => {

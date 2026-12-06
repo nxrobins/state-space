@@ -37,7 +37,10 @@ jobs:
       - run: uv sync --locked
       - run: npm ci
       - run: npm run build:sdk
-      - run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 100 -- node scripts/battlefield/capture.mjs
+      # The capture prints once, at the end, and takes 67 to 89 seconds on a hosted runner.
+      # A 100-second silence limit stopped healthy runs at 101 and 102 seconds; the 300-second
+      # timeout still bounds the job.
+      - run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/capture.mjs
       - name: Profile fresh and partially prepared four-tick forecasts
         run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 100 -- node scripts/battlefield/profile-forecasts.mjs dist/verification/battlefield/capture-*/native/choices.json
       - name: Retain timings, source-bound native packet and supervisor evidence

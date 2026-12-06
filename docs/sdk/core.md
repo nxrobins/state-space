@@ -154,7 +154,8 @@ No implicit reinterpretation or migration is performed.
 
 Phase families require monotone phase energy, matching latent heat, preserved
 fuel/oxidizer identity, correct reverse targets, and separated reverse thresholds.
-Combustion requires valid inert products. Undefined targets, malformed numeric
+Combustion requires valid inert products. Smoke is held to the same rule even when no
+fuel names it, because fire that goes out becomes smoke. Undefined targets, malformed numeric
 values, missing properties, duplicate identities, and layout changes are rejected.
 Materials customize existing physical rules; this is not arbitrary shader-plugin
 loading. Existing special handling of air, fire, water, and smoke retains its

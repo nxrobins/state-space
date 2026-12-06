@@ -12,7 +12,21 @@ from scripts import verification_browser
 from scripts import verify_volume_m5_browser
 from scripts.verification_browser import PersistentBrowser
 from scripts.verification_guard import DurableProgress, drain_output
-from scripts.verify_volume_m5_browser import finish_resources
+from scripts.verify_volume_m5_browser import finish_resources, hardware_backend
+
+
+class HardwareBackendTests(unittest.TestCase):
+    def test_accepts_top_level_and_per_fixture_hardware_adapters_only(self):
+        hardware, fallback = {'isFallbackAdapter': False}, {'isFallbackAdapter': True}
+        self.assertTrue(hardware_backend({'backendInfo': hardware}))
+        # The ca-3d-m6 probes report one adapter per fixture and none at the top level.
+        self.assertTrue(hardware_backend({'results': [{'backendInfo': hardware}, {'backendInfo': hardware}]}))
+        for result in ({}, {'backendInfo': fallback}, {'backendInfo': {}}, {'backendInfo': 'nvidia'},
+                       {'results': []}, {'results': 'none'}, {'results': [{'backendInfo': hardware}, {}]},
+                       {'results': [{'backendInfo': hardware}, {'backendInfo': fallback}]},
+                       {'results': [None]}, {'backendInfo': fallback, 'results': [{'backendInfo': hardware}]}):
+            with self.subTest(result=result):
+                self.assertFalse(hardware_backend(result))
 
 
 def fake_client():
@@ -162,6 +176,25 @@ class DurableProgressTests(unittest.TestCase):
         for sequence, job in ((0, 'job'), (2, 'job'), (1, 'other')):
             with self.subTest(sequence=sequence, job=job), self.assertRaises(RuntimeError):
                 DurableProgress('job').feed(('STATE_SPACE_PROGRESS ' + json.dumps({'job': job, 'sequence': sequence}) + '\n').encode())
+
+
+_HOST_STATE = {}
+
+
+def setUpModule():
+    # A GPU runner sets STATE_SPACE_HOST_STATE_DIR for every step. These tests mock subprocess and
+    # use temporary roots, so the host preflight would find no worktrees, or would contend for the
+    # lease the enclosing supervisor already holds. tests/test_verification_host.py covers that
+    # preflight with a directory of its own.
+    import os
+    if 'STATE_SPACE_HOST_STATE_DIR' in os.environ:
+        _HOST_STATE['value'] = os.environ.pop('STATE_SPACE_HOST_STATE_DIR')
+
+
+def tearDownModule():
+    import os
+    if 'value' in _HOST_STATE:
+        os.environ['STATE_SPACE_HOST_STATE_DIR'] = _HOST_STATE.pop('value')
 
 
 if __name__ == '__main__':

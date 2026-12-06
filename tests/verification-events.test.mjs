@@ -3,11 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installVerificationJournal } from '../examples/structural-cavern/verification-events.js';
 import { Connection, validateRequest, withDeadline } from '../scripts/verification_browser.mjs';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertRuntimeNotBlocked } from '../scripts/verification_guard.mjs';
+import { assertRuntimeNotBlocked, otherWorktreeHolds } from '../scripts/verification_guard.mjs';
 
 test('the shared hold check blocks hard and damaged holds and allows a missing or released one', () => {
   const directory = mkdtempSync(join(tmpdir(), 'state-space-hold-'));
@@ -24,6 +24,46 @@ test('the shared hold check blocks hard and damaged holds and allows a missing o
       assert.doesNotThrow(() => assertRuntimeNotBlocked(hold(allowed)), allowed);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a hold in another worktree of the repository blocks unless it is released', () => {
+  const base = mkdtempSync(join(tmpdir(), 'state-space-worktrees-'));
+  try {
+    const main = join(base, 'main'),
+      linked = join(base, 'linked'),
+      record = join(main, '.git', 'worktrees', 'linked'),
+      held = 'dist/verification/safety-hold.json';
+    mkdirSync(record, { recursive: true });
+    mkdirSync(join(main, '.git', 'worktrees', 'stale'));
+    mkdirSync(join(linked, 'dist', 'verification'), { recursive: true });
+    mkdirSync(join(main, 'dist', 'verification'), { recursive: true });
+    writeFileSync(join(linked, '.git'), 'gitdir: ' + record.replaceAll('\\', '/') + '\n');
+    writeFileSync(join(record, 'gitdir'), join(linked, '.git') + '\n');
+    writeFileSync(join(record, 'commondir'), '../..\n');
+    // Each checkout finds the other and never itself; a record with no gitdir is skipped.
+    assert.deepEqual(otherWorktreeHolds(main), [join(linked, held)]);
+    assert.deepEqual(otherWorktreeHolds(linked), [join(main, held)]);
+    assert.deepEqual(otherWorktreeHolds(base), []);
+    // A checkout recognises itself however its path is spelled.
+    if (process.platform === 'win32') {
+      assert.deepEqual(otherWorktreeHolds(main.toUpperCase()).length, 1);
+      assert.ok(!otherWorktreeHolds(linked.toUpperCase()).some((path) => /linked/i.test(path)));
+    }
+    const own = pathToFileURL(join(main, held));
+    assert.doesNotThrow(() => assertRuntimeNotBlocked(own, otherWorktreeHolds(main)));
+    for (const text of ['{"blockRecovery":true}', '{"reason":"freeze"}', '{broken', 'null']) {
+      writeFileSync(join(linked, held), text);
+      assert.throws(
+        () => assertRuntimeNotBlocked(own, otherWorktreeHolds(main)),
+        /another checkout/,
+        text,
+      );
+    }
+    writeFileSync(join(linked, held), '{"blockRecovery":false}');
+    assert.doesNotThrow(() => assertRuntimeNotBlocked(own, otherWorktreeHolds(main)));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });
 
