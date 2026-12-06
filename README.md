@@ -357,7 +357,8 @@ after every command, so a run that is stopped keeps the commands it finished and
 stays marked incomplete. It holds the source hashes, the identity of the adapter
 the Python engines were given, and each command as `python`, `npm` or `node` with
 its arguments; this host's checkout, home and temporary directories appear as
-placeholders. When a supervisor refuses or stops a stage, the gate ends there
+placeholders. The receipts and logs beside the report are raw output and can
+name host paths. When a supervisor refuses or stops a stage, the gate ends there
 and starts no later stage.
 
 `uv run python -m engine.verify --only cpu` runs that one stage as a preflight

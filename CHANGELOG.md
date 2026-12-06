@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-06)
 
 ### Added
 
@@ -109,6 +109,13 @@ date of the last change in the section.
 
 ### Changed
 
+- `python -m engine.verify` runs the release gate as four supervised stages (`cpu`, `native`,
+  `clients`, `evaluation`), one supervisor job each, and is started outside a verification
+  job. `--only` runs chosen stages as a preflight that is never a release result. The gate
+  report, the SDK report and the evaluation output default to the ignored
+  `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py` and
+  `test_invariants.py` run in the Python suite instead of as gate commands.
+
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
 
@@ -187,6 +194,15 @@ date of the last change in the section.
 
 ### Fixed
 
+- Let the release gate run to its end. Its step deadlines added up to more than the
+  supervisor's 1,800-second limit for the one job it ran in; each stage now fits a job of
+  its own. A step's deadline ends its whole process tree, where a Windows `npm.cmd` step
+  kept the gate waiting after its timeout, and the heartbeat stops once a step is past its
+  deadline. The report is replaced whole on every save and records `python`, `npm` or
+  `node` and placeholders instead of host paths.
+- A required GPU must be a hardware adapter: with `STATE_SPACE_REQUIRE_GPU=1` a software
+  adapter fails the test instead of counting as a GPU, and the gate report records the
+  adapter's identity.
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence
   tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
