@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Crossing Mission · State Space</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="wordmark">
+          <span class="mark">◈</span> STATE SPACE <span class="tag">CROSSING MISSION</span>
+        </div>
+        <span class="status" id="status" role="status">Starting…</span>
+      </header>
+      <div class="workspace">
+        <section class="viewport">
+          <div class="viewbar">
+            <span id="view-label">COMMITTED WORLD</span><span id="tick-label">TICK 0</span>
+          </div>
+          <canvas id="world" width="1100" height="680" aria-label="The crossing"></canvas>
+          <div class="row playback">
+            <button id="play" type="button" disabled>Play</button>
+            <input
+              id="scrub"
+              type="range"
+              min="0"
+              max="0"
+              step="1"
+              value="0"
+              disabled
+              aria-label="Tick within the turn on show"
+            />
+          </div>
+          <div class="legend">
+            <span><i class="unit"></i>Heavy unit</span>
+            <span><i class="engineer"></i>Engineer</span>
+            <span><i class="bank"></i>Far bank</span>
+            <span id="joint" class="joint intact">Joint</span>
+            <span>Dots mark the path of the turn on show</span>
+            <span class="gesture">Drag to orbit · scroll to zoom</span>
+          </div>
+          <p class="notice" id="notice" role="alert"></p>
+        </section>
+        <aside>
+          <div class="panel">
+            <h2>Mission</h2>
+            <p id="objective"></p>
+            <p id="turn" class="quiet"></p>
+            <p id="verdict" class="verdict" role="status" hidden></p>
+          </div>
+          <div class="panel">
+            <h2>Orders</h2>
+            <div id="orders" class="orders"></div>
+            <label class="check">
+              <input type="checkbox" id="prepare" checked disabled />
+              Forecast the likely orders while I decide
+            </label>
+          </div>
+          <div class="panel">
+            <h2 id="forecast-title">Choose an order to see its forecast before you commit.</h2>
+            <progress
+              id="progress"
+              max="1"
+              value="0"
+              hidden
+              aria-label="Forecast progress"
+            ></progress>
+            <p id="forecast-verdict" class="forecast-verdict" role="status"></p>
+            <ul id="forecast-events"></ul>
+            <p id="forecast-timing" class="quiet"></p>
+            <div class="row">
+              <button id="commit" type="button" class="primary" disabled>Commit order</button>
+              <button id="cancel" type="button" disabled>Cancel forecast</button>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Committed turns</h2>
+            <ol id="log"></ol>
+          </div>
+          <div class="panel">
+            <div class="row">
+              <button id="save" type="button" disabled>Export save</button>
+              <label class="file"
+                >Load save<input type="file" id="load" accept="application/json,.json" disabled
+              /></label>
+              <button id="restart" type="button" disabled>New mission</button>
+            </div>
+            <p class="quiet">
+              A save is the committed turn boundary: the full world and the orders so far. The Node
+              client reads the same file.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
