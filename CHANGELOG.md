@@ -15,6 +15,8 @@ date of the last change in the section.
 
 ### Added
 
+- Profile late four-tick battlefield forecasts and reuse unchanged rigid contact geometry within each step (#132).
+
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
 
