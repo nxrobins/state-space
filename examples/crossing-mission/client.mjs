@@ -216,15 +216,17 @@ export function createMissionClient(transport, { now = () => performance.now() }
       if (state.busy || !chosen || !['forecasting', 'ready'].includes(state.phase))
         throw Error('No forecast to cancel.');
       const { generation } = boundary;
-      set({
-        phase: idle(),
-        selected: null,
-        menu: chosen.forecast ? state.menu : menuWith(chosen.order, { state: 'paused' }),
-      });
+      set({ phase: idle(), selected: null });
       const reply = await ask({ kind: 'cancel', generation, requestId: chosen.requestId });
-      // The forecast may have finished while the cancel was on its way.
-      if (reply.state === 'ready' && boundary.generation === generation)
-        set({ menu: menuWith(chosen.order, { ticks: reply.ticks, state: 'ready' }) });
+      // The order's card follows the Worker, not the click: progress posted before the Worker
+      // read the cancel arrives first, and the forecast may even have finished. The answer
+      // says where it stands.
+      if (
+        reply.state !== 'gone' &&
+        boundary.generation === generation &&
+        state.selected?.order !== chosen.order
+      )
+        set({ menu: menuWith(chosen.order, { ticks: reply.ticks, state: reply.state }) });
       return reply;
     },
     /** Publish the ready forecast as the turn. Resolves the committed turn with its frames. */

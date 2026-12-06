@@ -795,6 +795,30 @@ test('the client tracks progress, cancellation and competing choices', async () 
   await assert.rejects(client.start(), /closed/);
 });
 
+test('a cancelled forecast stands where the Worker says it stopped', async () => {
+  const { client, tasks } = clientOver({ manual: true });
+  const cross = () => client.state.menu.find((entry) => entry.order === 'cross');
+  const stopped = { order: 'cross', legal: true, likely: false, ticks: 2, state: 'paused' };
+  await client.start({ prepare: false });
+  const asked = client.choose('cross');
+  await until(() => tasks.length === 1, 'the forecast to be scheduled');
+  // Two ticks are computed and posted, but not yet delivered, when the player cancels.
+  for (let i = 0; i < 4; i++) tasks.shift()();
+  assert.equal(client.state.selected.ticks, 0);
+  const stopping = client.cancel();
+  // The choice is put down at once. The card waits for the Worker to say where it stopped.
+  assert.equal(client.state.phase, 'choosing');
+  assert.equal(client.state.selected, null);
+  assert.deepEqual(cross(), { ...stopped, ticks: 0, state: 'running' });
+  assert.deepEqual(await stopping, { order: 'cross', ticks: 2, state: 'paused' });
+  // The answer follows that progress and comes before the forecast's own reply.
+  assert.deepEqual(cross(), stopped);
+  assert.equal((await asked).status, 'cancelled');
+  for (let i = 0; i < 4; i++) await turnOf();
+  assert.deepEqual(cross(), stopped);
+  client.close();
+});
+
 test('a late reply from an earlier boundary cannot clear a new choice', async () => {
   const { client, tasks } = clientOver({ manual: true });
   await client.start({ prepare: false });
