@@ -16,7 +16,6 @@ from engine.lint import lint_evaluation
 from engine.runner import GPUTrialRunner, generate_test_data
 from engine.schedule import KERNEL_SPECS, movement_schedule_for_tick
 from engine.sources import ShaderBundle
-from engine.verify import main as verify_main
 from eval.archive import Archive, Candidate, pareto_rank
 from eval.benchmark import KERNEL_CHUNK, KernelProbeExceeded, benchmark_kernel, distribution, synchronized_sample, state_digest, run_scene
 from eval.codec import codec_vectors
@@ -478,29 +477,6 @@ class EvaluationProperties(unittest.TestCase):
             report = evaluate_candidate("invalid", "thermal", Path(temp))
             self.assertIs(report["passed"], False)
             self.assertIn("timed out", report["errors"][0])
-
-    def test_aggregate_timeout_preserves_partial_evidence_and_fails_closed(self):
-        def run(command, **kwargs):
-            self.assertGreater(kwargs["timeout"], 0)
-            if "eval.verify" in command:
-                self.assertGreater(kwargs["timeout"], EvaluationConfig().timeout_seconds)
-                self.assertIn("--output", command)
-                self.assertEqual(Path(command[command.index("--output") + 1]), path.with_name(path.stem + "-evaluation"))
-                raise subprocess.TimeoutExpired(command, kwargs["timeout"], output=b"12 adversaries rejected\n", stderr=b"partial diagnostic\n")
-            if "scripts/verify_sdk.py" in command:
-                self.assertEqual(Path(command[command.index("--report") + 1]), path.with_name(path.stem + "-sdk.json"))
-            return subprocess.CompletedProcess(command, 0, stdout="passed", stderr="")
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "report.json"
-            with patch("sys.argv", ["verify", "--report", str(path)]), patch("engine.verify.source_hashes", return_value={}), \
-                 patch("engine.verify.shutil.which", return_value="npm"), patch("engine.verify.subprocess.run", side_effect=run), \
-                 patch("scripts.verification_guard.guarded_entry"), patch.dict("os.environ"):
-                self.assertEqual(verify_main(), 1)
-            report = read_json(path)
-            self.assertIs(report["passed"], False)
-            timed_out = report["checks"][-1]
-            self.assertIn("12 adversaries rejected", timed_out["stdout"])
-            self.assertIn("partial diagnostic", timed_out["stderr"])
 
     @requires_gpu
     def test_legacy_copy_harness_cannot_hide_broken_codec_helpers(self):

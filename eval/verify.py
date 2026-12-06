@@ -138,7 +138,8 @@ def verify(directory: Path) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "docs/checkpoints/latest-evaluation")
+    # Raw output belongs under the ignored dist/verification, never beside the tracked checkpoints.
+    parser.add_argument("--output", type=Path, default=ROOT / "dist/verification/latest-evaluation")
     parser.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
     result = verify(args.output)
