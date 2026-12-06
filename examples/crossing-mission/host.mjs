@@ -160,7 +160,8 @@ export function createMissionHost({
   function open({ save, prepare: flag }) {
     if (flag !== undefined && typeof flag !== 'boolean') throw Error('Invalid mission start.');
     // A rejected save throws here and leaves the current mission and its forecasts in place.
-    const next = createMission(save ?? undefined);
+    // Only a missing save starts a new mission; null is a save, and the mission refuses it.
+    const next = createMission(save);
     retire();
     mission = next;
     if (flag !== undefined) prepare = flag;

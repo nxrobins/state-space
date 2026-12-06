@@ -261,8 +261,8 @@ export function createMissionClient(transport, { now = () => performance.now() }
     },
     /** Resume from exported text. The current mission stays if the text is rejected. */
     load(saved) {
-      if (typeof saved !== 'string' || saved.length > MAX_SAVE_BYTES)
-        return Promise.reject(Error('Save file is too large.'));
+      if (typeof saved !== 'string') return Promise.reject(Error('Save file is not text.'));
+      if (saved.length > MAX_SAVE_BYTES) return Promise.reject(Error('Save file is too large.'));
       let save;
       try {
         save = JSON.parse(saved);
