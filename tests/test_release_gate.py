@@ -79,6 +79,13 @@ class GateCase(unittest.TestCase):
         self.steps = []     # (command, options, STATE_SPACE_REQUIRE_GPU) for every step that started.
         self.launched = []  # Stages whose job was started.
         self.during_step = lambda index: None
+        # The gate saves its report after every step. These tests check what the report says,
+        # not that each save reached the disk, and together they would make some 300 synchronous
+        # flushes: seconds on a slow drive, and slower flushes for whichever test runs next.
+        # ReportWriteTests keeps the real flush.
+        flush = mock.patch.object(os, 'fsync', lambda descriptor: None)
+        flush.start()
+        self.addCleanup(flush.stop)
 
     def step(self, command, **options):
         self.steps.append((list(command), options, os.environ.get('STATE_SPACE_REQUIRE_GPU')))
@@ -216,6 +223,27 @@ class ReportWriteTests(unittest.TestCase):
             self.assertEqual(verify.load_report(path), first)
             verify.save_report(path, {'checks': [], 'complete': True})
             self.assertEqual(verify.load_report(path), {'checks': [], 'complete': True})
+
+    def test_report_reaches_the_disk_before_it_replaces_the_last_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'gate.json'
+            verify.save_report(path, {'complete': False})
+            order = []
+            flushed, replaced = os.fsync, Path.replace
+
+            def flush(descriptor):
+                order.append(('flush', verify.load_report(path)))
+                return flushed(descriptor)
+
+            def replace(self, target):
+                order.append(('replace', Path(target).name))
+                return replaced(self, target)
+
+            with mock.patch.object(os, 'fsync', flush), mock.patch.object(Path, 'replace', replace):
+                verify.save_report(path, {'complete': True})
+            # The new report is flushed under another name while the last one is still in place.
+            self.assertEqual(order, [('flush', {'complete': False}), ('replace', 'gate.json')])
+            self.assertEqual(verify.load_report(path), {'complete': True})
 
     def test_stage_records_real_steps(self):
         # Starts two short Python processes through the real step runner.
