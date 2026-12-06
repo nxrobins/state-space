@@ -39,6 +39,7 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
         'examples/first-person/game.test.mjs',
         'examples/cavern/game.test.mjs',
         'examples/active-cavern/game.test.mjs',
+        'examples/crossing-mission/page.test.mjs',
       ],
       [
         '--test',
