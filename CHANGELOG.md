@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-06)
 
 ### Added
 
@@ -263,6 +263,11 @@ date of the last change in the section.
 - Slab wind reaches only the parcel it pushes (#61).
 - Allow the battlefield benchmark's capture 240 seconds of silence instead of 100, which
   stopped healthy runs on slower hosted runners (#147).
+- The verification journal's tests no longer fail when a real file create or flush is
+  slow: a journal a test appends to is built with the journal's own three-second
+  deadline, and the half-second deadline applies only where the flush is patched or the
+  record is refused before it is written. A new test covers the startup deadline with a
+  patched flush (#152).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 
