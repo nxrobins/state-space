@@ -109,6 +109,10 @@ date of the last change in the section.
 
 ### Changed
 
+- Allow the supervised unit suite 240 seconds instead of 120, in `npm test` and in CI. Under
+  the supervisor's Windows CPU cap the suite finished within seconds of the old limit. The
+  smoke, native and legacy demo limits are unchanged (#153).
+
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
 

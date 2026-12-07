@@ -267,6 +267,17 @@ test('CPU verification includes every portable collision tooling suite exactly o
   assert.deepEqual(selected.sort(), suites);
 });
 
+// The unit suite's limit is sized for a host where the supervisor caps the job's CPU.
+// Changing it must not move the smoke limit or the GPU and legacy demo limits.
+test('only the unit suite has the long supervisor limit', () => {
+  const native = ['node', 'verify_checks.mjs', '--suite', 'native', '--file', 'engine/sdk.test.ts'];
+  const demos = selectChecks('demos', [], { STATE_SPACE_RUN_LEGACY_DEMOS: 'isolated-host' });
+  assert.equal(selectChecks('smoke').timeout, 30);
+  assert.equal(selectChecks('unit').timeout, 240);
+  assert.equal(selectChecks('native', native).timeout, 120);
+  assert.equal(demos.timeout, 120);
+});
+
 test('supervised vitest checks select a reporter that streams one mark per completed test', () => {
   for (const suite of ['smoke', 'unit']) {
     const vitest = selectChecks(suite).checks.filter((args) => args[0] === VITEST);
