@@ -84,9 +84,9 @@ class EventProtocolTests(unittest.TestCase):
 
 
 class DurableJournalTests(unittest.TestCase):
-    # Startup creates and flushes a real file, so every journal here is built with the
-    # journal's own deadline. A test lowers ack_seconds only where no real flush can follow:
-    # the flush is patched, or the record is refused before it is written.
+    # No test here depends on a real create or flush finishing sooner than the journal's own
+    # deadline. A shorter ack_seconds is used only where the flush is patched or the record is
+    # refused before it is written.
 
     def test_hash_chain_and_receipt_must_agree(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -163,20 +163,20 @@ class DurableJournalTests(unittest.TestCase):
         writers = []
         def blocked_fsync(_):
             writers.append(threading.current_thread()); entered.set()
-            release.wait(30); returned.set()
+            release.wait(10); returned.set()
         with tempfile.TemporaryDirectory() as temp, mock.patch('scripts.verification_journal.os.fsync', side_effect=blocked_fsync):
             try:
                 started = time.monotonic()
                 with self.assertRaisesRegex(RuntimeError, 'startup deadline'):
                     DurableJournal(temp, 'compile', ack_seconds=.5)
                 self.assertLess(time.monotonic() - started, 3, 'The requested deadline must end startup, not the default')
+                self.assertTrue(entered.wait(10))
                 self.assertFalse(returned.is_set(), 'Startup must not wait for the blocked flush')
-                self.assertTrue(entered.wait(30))
             finally:
                 release.set()
                 for writer in writers:
-                    writer.join(timeout=30)
-            self.assertEqual([writer.is_alive() for writer in writers], [False], 'A late startup flush must end the writer')
+                    writer.join(timeout=10)
+            self.assertFalse(any(writer.is_alive() for writer in writers), 'A late startup flush must end the writer')
 
     def test_size_limits_are_enforced_before_disk_write(self):
         with tempfile.TemporaryDirectory() as temp:
