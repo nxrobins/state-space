@@ -4,6 +4,7 @@ import json
 import queue
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from scripts.verification_journal import DurableJournal, EventProtocol, validate_evidence
@@ -83,6 +84,10 @@ class EventProtocolTests(unittest.TestCase):
 
 
 class DurableJournalTests(unittest.TestCase):
+    # No test here depends on a real create or flush finishing sooner than the journal's own
+    # deadline. A shorter ack_seconds is used only where the flush is patched or the record is
+    # refused before it is written.
+
     def test_hash_chain_and_receipt_must_agree(self):
         with tempfile.TemporaryDirectory() as temp:
             journal = DurableJournal(temp, 'level-trajectory')
@@ -115,8 +120,9 @@ class DurableJournalTests(unittest.TestCase):
         def blocked_fsync(_):
             entered.set(); release.wait(3)
         with tempfile.TemporaryDirectory() as temp:
-            journal = DurableJournal(temp, 'compile', ack_seconds=.5)
+            journal = DurableJournal(temp, 'compile')
             try:
+                journal.ack_seconds = .5
                 with mock.patch('scripts.verification_journal.os.fsync', side_effect=blocked_fsync):
                     with self.assertRaisesRegex(RuntimeError, 'timed out'):
                         journal.append({'sequence': 1, 'event': {'kind': 'stage-start', 'probe': 'compile'}})
@@ -135,8 +141,10 @@ class DurableJournalTests(unittest.TestCase):
     def test_writer_error_and_queue_overflow_fail_closed(self):
         for cause in ('disk', 'queue'):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as temp:
-                journal = DurableJournal(temp, 'compile', ack_seconds=.5)
+                journal = DurableJournal(temp, 'compile')
                 try:
+                    if cause == 'disk':  # The queue case flushes for real before it publishes.
+                        journal.ack_seconds = .5
                     target = 'scripts.verification_journal.os.fsync' if cause == 'disk' else None
                     patch = mock.patch(target, side_effect=OSError('disk unavailable')) if target else mock.patch.object(journal.events, 'put_nowait', side_effect=queue.Full)
                     with patch, self.assertRaises(RuntimeError):
@@ -150,10 +158,31 @@ class DurableJournalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'disk unavailable'):
                 DurableJournal(temp, 'compile')
 
+    def test_startup_deadline_fails_closed_without_waiting_for_blocked_fsync(self):
+        entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+        writers = []
+        def blocked_fsync(_):
+            writers.append(threading.current_thread()); entered.set()
+            release.wait(10); returned.set()
+        with tempfile.TemporaryDirectory() as temp, mock.patch('scripts.verification_journal.os.fsync', side_effect=blocked_fsync):
+            try:
+                started = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, 'startup deadline'):
+                    DurableJournal(temp, 'compile', ack_seconds=.5)
+                self.assertLess(time.monotonic() - started, 2, 'The requested deadline must end startup, not the default')
+                self.assertTrue(entered.wait(10))
+                self.assertFalse(returned.is_set(), 'Startup must not wait for the blocked flush')
+            finally:
+                release.set()
+                for writer in writers:
+                    writer.join(timeout=10)
+            self.assertFalse(any(writer.is_alive() for writer in writers), 'A late startup flush must end the writer')
+
     def test_size_limits_are_enforced_before_disk_write(self):
         with tempfile.TemporaryDirectory() as temp:
-            journal = DurableJournal(temp, 'compile', ack_seconds=.5)
+            journal = DurableJournal(temp, 'compile')
             try:
+                journal.ack_seconds = .5
                 with mock.patch('scripts.verification_journal.MAX_JOURNAL_BYTES', 1), self.assertRaises(RuntimeError):
                     journal.append({'sequence': 1, 'event': {'kind': 'stage-start', 'probe': 'compile'}})
                 self.assertEqual(journal.path.stat().st_size, 0)
