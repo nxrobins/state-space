@@ -252,8 +252,24 @@ export function createMissionClient(transport, { now = () => performance.now() }
     },
     async setPrepare(prepare) {
       if (!boundary || state.busy) throw Error('The mission is busy.');
-      const reply = await ask({ kind: 'prepare', generation: boundary.generation, prepare });
-      set({ prepare: reply.prepare });
+      const { generation } = boundary;
+      const reply = await ask({ kind: 'prepare', generation, prepare });
+      // As with a cancel, the cards follow the Worker's answer: a part-done likely forecast
+      // goes on in the background or stops where it is. The chosen order's card is not moved.
+      const standing = boundary.generation === generation ? reply.standing : [];
+      set({
+        prepare: reply.prepare,
+        ...(standing.length
+          ? {
+              menu: state.menu.map((item) => {
+                const stand = standing.find((each) => each.order === item.order);
+                return stand && state.selected?.order !== item.order
+                  ? { ...item, ticks: stand.ticks, state: stand.state }
+                  : item;
+              }),
+            }
+          : {}),
+      });
       return reply.prepare;
     },
     /** The committed boundary as the mission's own JSON save, as the Node client reads it. */

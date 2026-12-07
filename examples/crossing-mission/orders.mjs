@@ -89,13 +89,14 @@ export function eventLines(events, { joint = null, frames = [] } = {}) {
   return lines.sort((a, b) => a[0] - b[0]).map(([, line]) => line);
 }
 
-/** What a legal order's card says about its forecast before the player has chosen it. */
-export function menuText(item, total) {
+/** What a legal order's card says about its forecast before the player has chosen it.
+ * `preparing` is whether the likely orders are being forecast in the background. */
+export function menuText(item, total, preparing = true) {
   if (!item.legal) return item.reason;
   if (item.state === 'ready') return 'Forecast ready';
   if (item.state === 'running') return `Forecasting: tick ${item.ticks} of ${total}`;
   if (item.state === 'paused')
     return `Stopped at tick ${item.ticks} of ${total}; choose it to resume`;
   if (item.state === 'failed') return 'Forecast failed; choose it to try again';
-  return item.likely ? 'Queued for a background forecast' : 'Forecast on request';
+  return item.likely && preparing ? 'Queued for a background forecast' : 'Forecast on request';
 }

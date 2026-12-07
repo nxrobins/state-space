@@ -35,12 +35,15 @@
             />
           </div>
           <div class="legend">
-            <span><i class="unit"></i>Heavy unit</span>
-            <span><i class="engineer"></i>Engineer</span>
-            <span><i class="bank"></i>Far bank</span>
             <span id="joint" class="joint intact">Joint</span>
-            <span>Dots mark the path of the turn on show</span>
-            <span class="gesture">Drag to orbit · scroll to zoom</span>
+            <span id="view-key" class="view-key">
+              <span><i class="unit"></i>Heavy unit</span>
+              <span><i class="engineer"></i>Engineer</span>
+              <span><i class="bank"></i>Far bank</span>
+              <span><i class="water"></i>Water</span>
+              <span>Dots mark the path of the turn on show</span>
+              <span class="gesture">Drag to orbit · scroll to zoom</span>
+            </span>
           </div>
           <p class="notice" id="notice" role="alert"></p>
         </section>
@@ -68,6 +71,7 @@
               hidden
               aria-label="Forecast progress"
             ></progress>
+            <p id="forecast-progress" class="quiet" hidden></p>
             <p id="forecast-verdict" class="forecast-verdict" role="status"></p>
             <ul id="forecast-events"></ul>
             <p id="forecast-timing" class="quiet"></p>

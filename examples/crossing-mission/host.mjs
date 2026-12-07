@@ -245,7 +245,18 @@ export function createMissionHost({
     if (typeof flag !== 'boolean') throw Error('Invalid preparation setting.');
     prepare = flag;
     arm();
-    return { prepare };
+    // Where each part-done likely forecast now stands: it goes on in the background, or it
+    // keeps its ticks and waits to be chosen. The setting does not move the chosen order's
+    // forecast, nor one the player stopped.
+    const standing = likely
+      .map((order) => entries.get(order))
+      .filter((e) => unfinished(e) && e.frames.length && !e.paused && selected?.entry !== e)
+      .map((e) => ({
+        order: e.order,
+        ticks: e.frames.length,
+        state: prepare ? 'running' : 'paused',
+      }));
+    return { prepare, standing };
   }
 
   return Object.freeze({

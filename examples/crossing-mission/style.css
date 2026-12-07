@@ -120,6 +120,16 @@ canvas[hidden] {
 .bank {
   background: #529e80;
 }
+.water {
+  background: #3875db;
+}
+/* The key to the 3D view. It is hidden when the mission plays as text. */
+.view-key {
+  display: contents;
+}
+.view-key[hidden] {
+  display: none;
+}
 .joint.intact::before {
   background: #ffc740;
 }

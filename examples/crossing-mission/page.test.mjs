@@ -287,6 +287,19 @@ test('the page describes exactly the orders the mission offers', () => {
   assert.deepEqual([...LIKELY_FIRST].sort(), [...briefing.orders].sort());
 });
 
+test('an order card promises a background forecast only while those are on', () => {
+  const likely = { order: 'move-engineer', legal: true, likely: true, ticks: 0, state: 'idle' };
+  assert.equal(menuText(likely, TURN), 'Queued for a background forecast');
+  assert.equal(menuText(likely, TURN, false), 'Forecast on request');
+  assert.equal(menuText({ ...likely, likely: false }, TURN), 'Forecast on request');
+  // What a forecast has already done is said either way.
+  assert.equal(menuText({ ...likely, ticks: 4, state: 'ready' }, TURN, false), 'Forecast ready');
+  assert.equal(
+    menuText({ ...likely, ticks: 2, state: 'paused' }, TURN, false),
+    'Stopped at tick 2 of 4; choose it to resume',
+  );
+});
+
 test('a turn boundary lists every order with the rule that forbids it', () => {
   const bench = manualHost();
   const boundary = bench.host.handle({ kind: 'open' });
@@ -346,12 +359,71 @@ test('the likely orders are forecast in turn while the player decides', () => {
   assert.equal(idle.tasks.length, 0);
   assert.deepEqual(idle.host.handle({ kind: 'prepare', generation: 1, prepare: true }), {
     prepare: true,
+    standing: [],
   });
   assert.equal(idle.tasks.length, 1);
   assert.throws(
     () => idle.host.handle({ kind: 'prepare', generation: 1, prepare: 1 }),
     /Invalid preparation/,
   );
+});
+
+test('the preparation setting says where the part-done likely forecasts stand', async () => {
+  const bench = manualHost();
+  bench.host.handle({ kind: 'open' });
+  // A tick of the approach. The rush has started and has no tick to show yet.
+  bench.slices(3);
+  assert.deepEqual(bench.host.handle({ kind: 'prepare', generation: 1, prepare: false }), {
+    prepare: false,
+    standing: [{ order: 'move-engineer', ticks: 1, state: 'paused' }],
+  });
+  // The slice that was already scheduled finds nothing to do, and none follows it.
+  const posts = bench.posted.length;
+  assert.equal(bench.drain(), 1);
+  assert.equal(bench.posted.length, posts, 'a stopped forecast does no further work');
+  // Switched back on, both go on from where they stopped.
+  assert.deepEqual(bench.host.handle({ kind: 'prepare', generation: 1, prepare: true }), {
+    prepare: true,
+    standing: [{ order: 'move-engineer', ticks: 1, state: 'running' }],
+  });
+  assert.equal(bench.drain(), 13);
+  assert.deepEqual(
+    bench.posted.slice(-2).map((p) => [p.order, p.ticks, p.state]),
+    [
+      ['move-engineer', TURN, 'ready'],
+      ['advance-together', TURN, 'ready'],
+    ],
+  );
+  assert.deepEqual(bench.host.handle({ kind: 'prepare', generation: 1, prepare: false }), {
+    prepare: false,
+    standing: [],
+  });
+
+  // The setting moves neither the chosen order's forecast nor one the player stopped.
+  const other = manualHost();
+  other.host.handle({ kind: 'open' });
+  other.slices(4);
+  const chosen = forecastOf(other, 1, 'advance-together', 1);
+  const approach = { order: 'move-engineer', ticks: 1 };
+  assert.deepEqual(other.host.handle({ kind: 'prepare', generation: 1, prepare: false }), {
+    prepare: false,
+    standing: [{ ...approach, state: 'paused' }],
+  });
+  assert.deepEqual(other.host.handle({ kind: 'cancel', generation: 1, requestId: 1 }), {
+    order: 'advance-together',
+    ticks: 1,
+    state: 'paused',
+  });
+  assert.equal((await chosen).status, 'cancelled');
+  assert.deepEqual(other.host.handle({ kind: 'prepare', generation: 1, prepare: true }), {
+    prepare: true,
+    standing: [{ ...approach, state: 'running' }],
+  });
+  // Only the approach goes on in the background; the stopped rush waits to be chosen.
+  assert.equal(other.drain(), 6);
+  const last = other.posted.at(-1);
+  assert.deepEqual([last.order, last.ticks, last.state], ['move-engineer', TURN, 'ready']);
+  assert.ok(other.posted.every((p) => p.order !== 'advance-together' || p.ticks === 1));
 });
 
 test('a forecast is answered from what is prepared, in flight or computed on request', async () => {
@@ -819,6 +891,47 @@ test('a cancelled forecast stands where the Worker says it stopped', async () =>
   client.close();
 });
 
+test('the likely cards follow the Worker when preparation is switched off and on', async () => {
+  const { client, tasks } = clientOver({ manual: true });
+  const item = (order) => client.state.menu.find((entry) => entry.order === order);
+  const label = (order) => menuText(item(order), TURN, client.state.prepare);
+  await client.start();
+  assert.equal(client.state.prepare, true);
+  // A tick of the approach reaches the client. The rush has started and has no tick yet.
+  for (let i = 0; i < 3; i++) tasks.shift()();
+  for (let i = 0; i < 4; i++) await turnOf();
+  assert.equal(label('move-engineer'), 'Forecasting: tick 1 of 4');
+  assert.equal(label('advance-together'), 'Queued for a background forecast');
+
+  assert.equal(await client.setPrepare(false), false);
+  assert.deepEqual(item('move-engineer'), {
+    order: 'move-engineer',
+    legal: true,
+    likely: true,
+    ticks: 1,
+    state: 'paused',
+  });
+  assert.equal(label('move-engineer'), 'Stopped at tick 1 of 4; choose it to resume');
+  assert.equal(label('advance-together'), 'Forecast on request');
+
+  assert.equal(await client.setPrepare(true), true);
+  assert.equal(label('move-engineer'), 'Forecasting: tick 1 of 4');
+  assert.equal(label('advance-together'), 'Queued for a background forecast');
+
+  // An order chosen while the setting is on its way to the Worker keeps its own card.
+  const switching = client.setPrepare(false);
+  const asked = client.choose('move-engineer');
+  assert.equal(await switching, false);
+  assert.equal(client.state.selected.order, 'move-engineer');
+  assert.equal(item('move-engineer').state, 'running');
+  const reply = await drive(tasks, asked);
+  assert.equal(reply.status, 'ready');
+  assert.equal(reply.path, 'in-flight');
+  assert.equal(item('move-engineer').state, 'ready');
+  assert.equal(label('advance-together'), 'Forecast on request');
+  client.close();
+});
+
 test('a late reply from an earlier boundary cannot clear a new choice', async () => {
   const { client, tasks } = clientOver({ manual: true });
   await client.start({ prepare: false });
@@ -972,8 +1085,23 @@ test('the painter lays frames over the committed scene in the view layout', () =
   );
 });
 
-/** The page over the real markup, a stand-in Worker and a view that records what it is shown. */
-function openPage({ hold = null, view = true } = {}) {
+/** Count the times `node`'s text is set from here on, whatever the words. */
+function countWrites(node) {
+  let content = node.textContent,
+    count = 0;
+  Object.defineProperty(node, 'textContent', {
+    get: () => content,
+    set(value) {
+      content = value;
+      count++;
+    },
+  });
+  return () => count;
+}
+
+/** The page over the real markup, a stand-in Worker and a view that records what it is shown.
+ * With `manual`, the Worker's slices run only when the check takes them from `workers[0].tasks`. */
+function openPage({ hold = null, view = true, manual = false } = {}) {
   const document = createFakeDocument(
     readFileSync(new URL('./index.html', import.meta.url), 'utf8'),
   );
@@ -988,7 +1116,7 @@ function openPage({ hold = null, view = true } = {}) {
       if (hold) throw Error(hold);
     },
     createWorker() {
-      const fake = fakeWorker();
+      const fake = fakeWorker({ manual });
       workers.push(fake);
       return fake.worker;
     },
@@ -1057,6 +1185,7 @@ test('the page plays a mission through its controls', async () => {
   assert.equal(page.text('tick-label'), 'TICK 0');
   assert.equal(page.text('joint'), 'Joint not reinforced · strength 135');
   assert.equal(page.at('joint').className, 'joint intact');
+  assert.equal(page.at('view-key').hidden, false, 'the key to the 3D view is on show');
   assert.equal(page.text('log'), 'No orders committed yet.');
   assert.deepEqual(
     page.at('orders').children.map((node) => [node.dataset.order, node.disabled]),
@@ -1259,16 +1388,22 @@ test('the page plays a mission through its controls', async () => {
   assert.equal(page.text('log'), 'No orders committed yet.');
   assert.equal(state().prepare, false, 'a new mission keeps the preparation setting');
   assert.ok(state().menu.every((item) => item.ticks === 0));
+  // With background forecasts off, no card promises one.
+  for (const order of ['move-engineer', 'advance-together', 'cross', 'hold'])
+    assert.match(textOf(page.order(order)), /Forecast on request$/);
 
-  // The camera is presentation only.
-  const before = page.presented.length;
+  // The camera is presentation only, and a frame that changes no words rewrites none.
+  const before = page.presented.length,
+    statusWrites = countWrites(page.at('status')),
+    turnWrites = countWrites(page.at('turn'));
   page.app.orbit(1.2);
   page.at('world').dispatch('wheel', { deltaY: -200 });
   page.draw();
   assert.equal(page.presented.length, before + 1);
   assert.equal(page.presented.at(-1).camera.yaw, 1.2);
-  assert.ok(page.presented.at(-1).camera.zoom > 1.3);
+  assert.ok(page.presented.at(-1).camera.zoom > page.presented[0].camera.zoom);
   assert.equal(page.presented.at(-1).scene, page.presented.at(-2).scene);
+  assert.equal(statusWrites() + turnWrites(), 0);
 
   await page.app.close();
   assert.ok(page.workers.every((fake) => fake.terminated()));
@@ -1279,6 +1414,7 @@ test('the page plays as text when the view cannot open', async () => {
   assert.equal(await page.app.ready, true);
   await page.settle();
   assert.equal(page.at('world').hidden, true);
+  assert.equal(page.at('view-key').hidden, true, 'no key or gestures for a view that is not there');
   assert.equal(
     page.text('notice'),
     'No 3D view: This browser has no WebGPU. The mission still plays as text.',
@@ -1303,5 +1439,99 @@ test('the page plays as text when the view cannot open', async () => {
   assert.equal(page.presented.length, 0);
   await assert.rejects(page.app.choose('hold'), /not waiting for an order/);
   await assert.rejects(page.app.load('{'), /^Error: Save rejected: Save file is not valid JSON\./);
+  await page.app.close();
+});
+
+test('a running forecast counts its ticks outside the live regions', async () => {
+  const page = openPage({ manual: true });
+  assert.equal(await page.app.ready, true);
+  const state = () => page.app.client.state,
+    { tasks } = page.workers[0];
+  /** Take `count` slices, then draw. A slice is one advance of the stand-in: half a tick. */
+  const slices = async (count) => {
+    for (let i = 0; i < count; i++) {
+      await until(() => tasks.length === 1, 'the next slice to be scheduled');
+      tasks.shift()();
+    }
+    await page.settle();
+  };
+  await page.settle();
+  // Nothing has run yet: the likely orders wait their turn and the others wait to be asked.
+  assert.match(textOf(page.order('move-engineer')), /Queued for a background forecast$/);
+  assert.match(textOf(page.order('cross')), /Forecast on request$/);
+  assert.equal(page.at('forecast-progress').hidden, true);
+
+  page.order('cross').click();
+  await page.settle();
+  await slices(4);
+  assert.equal(state().phase, 'forecasting');
+  assert.equal(page.text('status'), 'Forecasting Cross…');
+  assert.equal(page.at('progress').hidden, false);
+  assert.equal(page.at('forecast-progress').hidden, false);
+  assert.equal(page.text('forecast-progress'), 'Forecasting tick 2 of 4…');
+  assert.equal(page.text('forecast-verdict'), '');
+  assert.match(textOf(page.order('cross')), /Forecasting: tick 2 of 4$/);
+
+  // Another tick moves the count and nothing that a screen reader announces.
+  const statusWrites = countWrites(page.at('status')),
+    verdictWrites = countWrites(page.at('forecast-verdict'));
+  await slices(2);
+  assert.equal(page.text('forecast-progress'), 'Forecasting tick 3 of 4…');
+  assert.equal(statusWrites() + verdictWrites(), 0);
+
+  // The verdict is written once, when the forecast is ready, and the count goes away.
+  await slices(2);
+  assert.equal(state().phase, 'ready');
+  assert.equal(page.at('progress').hidden, true);
+  assert.equal(page.at('forecast-progress').hidden, true);
+  assert.equal(page.text('forecast-progress'), '');
+  assert.equal(
+    page.text('forecast-verdict'),
+    'If committed: Mission lost: the deck fractured under the heavy unit on tick 2.',
+  );
+  assert.equal(verdictWrites(), 1);
+  assert.equal(statusWrites(), 1);
+  await page.app.close();
+});
+
+test('switching background forecasts off stops the likely cards where they are', async () => {
+  const page = openPage({ manual: true });
+  assert.equal(await page.app.ready, true);
+  const { tasks } = page.workers[0],
+    likely = ['move-engineer', 'advance-together'];
+  const slices = async (count) => {
+    for (let i = 0; i < count; i++) {
+      await until(() => tasks.length === 1, 'the next slice to be scheduled');
+      tasks.shift()();
+    }
+    await page.settle();
+  };
+  const switchTo = async (on) => {
+    page.at('prepare').checked = on;
+    page.at('prepare').dispatch('change');
+    await page.settle();
+    assert.equal(page.app.client.state.prepare, on);
+  };
+  await page.settle();
+  // A tick of each likely order.
+  await slices(4);
+  for (const order of likely) assert.match(textOf(page.order(order)), /Forecasting: tick 1 of 4$/);
+
+  await switchTo(false);
+  for (const order of likely)
+    assert.match(textOf(page.order(order)), /Stopped at tick 1 of 4; choose it to resume$/);
+  assert.match(textOf(page.order('cross')), /Forecast on request$/);
+  // The slice that was already scheduled does nothing, and the cards stay as they are.
+  tasks.shift()();
+  await page.settle();
+  assert.equal(tasks.length, 0);
+  for (const order of likely)
+    assert.match(textOf(page.order(order)), /Stopped at tick 1 of 4; choose it to resume$/);
+
+  // Switched back on, both go on from where they stopped.
+  await switchTo(true);
+  for (const order of likely) assert.match(textOf(page.order(order)), /Forecasting: tick 1 of 4$/);
+  await slices(4);
+  for (const order of likely) assert.match(textOf(page.order(order)), /Forecasting: tick 2 of 4$/);
   await page.app.close();
 });

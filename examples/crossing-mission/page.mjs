@@ -48,6 +48,11 @@ export function startMissionPage({
     if (content) node.textContent = content;
     return node;
   };
+  /** Set text that a frame may repeat. A live region is announced again when it is rewritten,
+   * even with the same words, so unchanged text is left alone. */
+  const write = (node, content) => {
+    if (node.textContent !== content) node.textContent = content;
+  };
   const ui = {
     status: element('status'),
     viewLabel: element('view-label'),
@@ -56,6 +61,7 @@ export function startMissionPage({
     play: element('play'),
     scrub: element('scrub'),
     joint: element('joint'),
+    viewKey: element('view-key'),
     notice: element('notice'),
     objective: element('objective'),
     turn: element('turn'),
@@ -64,6 +70,7 @@ export function startMissionPage({
     prepare: element('prepare'),
     forecastTitle: element('forecast-title'),
     progress: element('progress'),
+    forecastProgress: element('forecast-progress'),
     forecastVerdict: element('forecast-verdict'),
     forecastEvents: element('forecast-events'),
     forecastTiming: element('forecast-timing'),
@@ -86,7 +93,7 @@ export function startMissionPage({
     handle = null,
     yaw = -0.45,
     pitch = 0.3,
-    zoom = 1.3,
+    zoom = 1.6,
     scene = null,
     sceneFor = [],
     stale = true,
@@ -176,13 +183,16 @@ export function startMissionPage({
   function renderMission(state) {
     const { mission, briefing } = state,
       over = mission.status !== 'active';
-    ui.objective.textContent = briefing.objective;
-    ui.turn.textContent = over
-      ? `Ended after turn ${mission.turnsUsed} of ${briefing.turnLimit} · tick ${state.tick}`
-      : `Turn ${mission.turnsUsed + 1} of ${briefing.turnLimit} · tick ${state.tick}`;
+    write(ui.objective, briefing.objective);
+    write(
+      ui.turn,
+      over
+        ? `Ended after turn ${mission.turnsUsed} of ${briefing.turnLimit} · tick ${state.tick}`
+        : `Turn ${mission.turnsUsed + 1} of ${briefing.turnLimit} · tick ${state.tick}`,
+    );
     ui.verdict.hidden = !over;
     ui.verdict.className = over ? `verdict ${mission.status}` : 'verdict';
-    ui.verdict.textContent = over ? verdictText(mission, state.turns.at(-1)?.events) : '';
+    write(ui.verdict, over ? verdictText(mission, state.turns.at(-1)?.events) : '');
   }
   function renderOrders(state) {
     const over = state.phase === 'over',
@@ -231,29 +241,39 @@ export function startMissionPage({
       card.button.disabled = !item.legal || !open;
       card.button.className = `order${chosen ? ' chosen' : ''}${item.legal ? '' : ' illegal'}`;
       card.button.setAttribute('aria-pressed', String(chosen));
-      card.status.textContent = menuText(item, state.turnTicks);
+      write(card.status, menuText(item, state.turnTicks, state.prepare));
       card.meter.style.width = `${Math.round(done)}%`;
     }
   }
   function renderForecast(state) {
     const chosen = state.selected,
       forecast = chosen?.forecast ?? null;
-    ui.forecastTitle.textContent = chosen
-      ? `Forecast · ${orderTitle(chosen.order)}`
-      : state.phase === 'over'
-        ? 'No further orders.'
-        : 'Choose an order to see its forecast before you commit.';
-    ui.progress.hidden = !chosen || !!forecast;
+    const running = !!chosen && !forecast;
+    write(
+      ui.forecastTitle,
+      chosen
+        ? `Forecast · ${orderTitle(chosen.order)}`
+        : state.phase === 'over'
+          ? 'No further orders.'
+          : 'Choose an order to see its forecast before you commit.',
+    );
+    ui.progress.hidden = !running;
     ui.progress.max = state.turnTicks || 1;
     ui.progress.value = chosen ? chosen.ticks : 0;
+    // The tick count changes many times a second, so it stays out of the live region below:
+    // that one speaks once, when the forecast has its verdict.
+    ui.forecastProgress.hidden = !running;
+    write(
+      ui.forecastProgress,
+      running ? `Forecasting tick ${chosen.ticks} of ${state.turnTicks}…` : '',
+    );
     ui.forecastVerdict.className = forecast
       ? `forecast-verdict ${forecast.verdict.status}`
       : 'forecast-verdict';
-    ui.forecastVerdict.textContent = forecast
-      ? `If committed: ${verdictText(forecast.verdict, forecast.events)}`
-      : chosen
-        ? `Forecasting tick ${chosen.ticks} of ${state.turnTicks}…`
-        : '';
+    write(
+      ui.forecastVerdict,
+      forecast ? `If committed: ${verdictText(forecast.verdict, forecast.events)}` : '',
+    );
     if (eventsFor !== forecast) {
       eventsFor = forecast;
       const lines = forecast
@@ -265,14 +285,17 @@ export function startMissionPage({
           : lines.map((line) => make('li', '', line))),
       );
     }
-    ui.forecastTiming.textContent = forecast
-      ? `Answered in ${Math.round(chosen.replyMs)} ms · ${pathText(chosen.path)} · ` +
-        `${forecast.work.toLocaleString('en-US')} work units`
-      : '';
+    write(
+      ui.forecastTiming,
+      forecast
+        ? `Answered in ${Math.round(chosen.replyMs)} ms · ${pathText(chosen.path)} · ` +
+            `${forecast.work.toLocaleString('en-US')} work units`
+        : '',
+    );
     ui.commit.disabled = state.busy || state.phase !== 'ready';
-    ui.commit.textContent = forecast ? `Commit: ${orderTitle(chosen.order)}` : 'Commit order';
+    write(ui.commit, forecast ? `Commit: ${orderTitle(chosen.order)}` : 'Commit order');
     ui.cancel.disabled = state.busy || !['forecasting', 'ready'].includes(state.phase);
-    ui.cancel.textContent = forecast ? 'Put aside' : 'Cancel forecast';
+    write(ui.cancel, forecast ? 'Put aside' : 'Cancel forecast');
   }
   function renderLog(state) {
     if (state.turns === logFor) return;
@@ -322,18 +345,20 @@ export function startMissionPage({
       opening = state.opening.joint ?? null,
       joint = frame ? frame.joint : base.joint,
       kind = jointState(joint, opening);
-    ui.viewLabel.textContent = label;
-    ui.tickLabel.textContent = `TICK ${frame ? frame.tick : base.tick}`;
+    write(ui.viewLabel, label);
+    write(ui.tickLabel, `TICK ${frame ? frame.tick : base.tick}`);
     ui.scrub.max = total;
     ui.scrub.value = cursor;
     ui.scrub.disabled = !total;
     ui.play.disabled = !total;
-    ui.play.textContent = playback ? 'Pause' : total && cursor >= total ? 'Replay' : 'Play';
+    write(ui.play, playback ? 'Pause' : total && cursor >= total ? 'Replay' : 'Play');
     ui.joint.className = `joint ${kind}`;
-    ui.joint.textContent =
+    write(
+      ui.joint,
       kind === 'broken'
         ? 'Joint broken'
-        : `Joint ${kind === 'reinforced' ? 'reinforced' : 'not reinforced'} · strength ${joint}`;
+        : `Joint ${kind === 'reinforced' ? 'reinforced' : 'not reinforced'} · strength ${joint}`,
+    );
     if (!view) return;
     const trail = whole && frames.length ? frames : null,
       inputs = [base, frame, trail, opening];
@@ -348,7 +373,7 @@ export function startMissionPage({
     }
   }
   function render(state) {
-    ui.status.textContent = statusText(state);
+    write(ui.status, statusText(state));
     renderControls(state);
     if (!state.mission) return;
     renderMission(state);
@@ -531,7 +556,9 @@ export function startMissionPage({
             invalidate();
           },
           (error) => {
+            // Without the view its key and its gestures describe nothing on the page.
             ui.canvas.hidden = true;
+            ui.viewKey.hidden = true;
             notice(`No 3D view: ${text(error)} The mission still plays as text.`);
           },
         );

@@ -219,6 +219,7 @@ async function openPage(name, { prepare = true } = {}) {
   await when((current) => current.phase === 'choosing', 'the opening boundary');
   assert.equal(app.view, null);
   assert.equal(at('world').hidden, true);
+  assert.equal(at('view-key').hidden, true, 'no key or gestures for a view that is not there');
   assert.equal(
     text('notice'),
     'No 3D view: This browser has no WebGPU. The mission still plays as text.',
@@ -232,6 +233,9 @@ async function openPage(name, { prepare = true } = {}) {
     assert.equal(state().prepare, false);
     assert.equal(at('prepare').checked, false);
     assert.ok(state().menu.every((entry) => entry.ticks === 0));
+    // No card promises a background forecast while those are off.
+    for (const entry of state().menu.filter((each) => each.legal))
+      assert.ok(textOf(card(entry.order)).endsWith('Forecast on request'), entry.order);
   }
   return page;
 }
@@ -459,6 +463,9 @@ try {
   assert.equal(page.text('view-label'), 'FORECASTING · NOT COMMITTED');
   assert.equal(page.at('progress').hidden, false);
   assert.equal(page.at('progress').max, TURN);
+  // The tick count is beside the bar; the forecast's live region waits for the verdict.
+  assert.match(page.text('forecast-progress'), /^Forecasting tick \d+ of 250…$/);
+  assert.equal(page.text('forecast-verdict'), '');
   assert.equal(page.text('cancel'), 'Cancel forecast');
   assert.equal(page.at('commit').disabled, true);
   page.press('cancel');
