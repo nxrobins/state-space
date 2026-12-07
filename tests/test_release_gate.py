@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import types
@@ -37,6 +38,15 @@ def strings(value):
     elif isinstance(value, list):
         for item in value:
             yield from strings(item)
+
+
+def holds_directory(text, directory):
+    """Whether text holds this directory, and not a longer name that only starts like it.
+
+    On Linux the temporary directory is /tmp and tempfile names its folders tmpXXXXXXXX, so a
+    scrubbed path reads <temp>/tmp08w5jz22: the characters "/tmp" are there, the directory is not.
+    """
+    return re.search(re.escape(directory) + r'(?![\w.-])', text) is not None
 
 
 class CutShort:
@@ -430,6 +440,9 @@ class GateRunTests(GateCase):
                 self.assertEqual((code, report['adapter'], report['passed']), (exit_code, expected, exit_code == 0))
 
     def test_report_names_no_host_directory(self):
+        # What a Linux run leaves of a folder that tempfile made in /tmp, and what a leak looks like.
+        self.assertFalse(holds_directory('<temp>/tmp08w5jz22/evidence/gate-sdk.json', '/tmp'))
+        self.assertTrue(holds_directory('see /tmp/tmp08w5jz22/evidence/gate-sdk.json', '/tmp'))
         places = (self.root, Path.home(), Path(tempfile.gettempdir()))
         leak = '\n'.join(f'{place / "private" / "file.txt"} {(place / "private").as_posix()}' for place in places)
         self.tools = {name: str(Path.home() / 'tools' / name) for name in TOOLS}
@@ -443,7 +456,7 @@ class GateRunTests(GateCase):
             place = Path(place)
             for spelling in (str(place), place.as_posix(), str(place).replace('\\', '\\\\')):
                 with self.subTest(spelling=spelling):
-                    self.assertEqual([text for text in found if spelling.lower() in text], [])
+                    self.assertEqual([text for text in found if holds_directory(text, spelling.lower())], [])
         for label in ('<checkout>', '<home>', '<temp>'):
             self.assertTrue(any(label in text for text in found), label)
         # The commands are the gate's own words for them, not this host's executables.
