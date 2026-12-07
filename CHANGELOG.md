@@ -114,7 +114,7 @@ date of the last change in the section.
   job. `--only` runs chosen stages as a preflight that is never a release result. The gate
   report, the SDK report and the evaluation output default to the ignored
   `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py` and
-  `test_invariants.py` run in the Python suite instead of as gate commands.
+  `test_invariants.py` run in the Python suite instead of as gate commands (#154).
 
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
@@ -199,10 +199,10 @@ date of the last change in the section.
   its own. A step's deadline ends its whole process tree, where a Windows `npm.cmd` step
   kept the gate waiting after its timeout, and the heartbeat stops once a step is past its
   deadline. The report is replaced whole on every save and records `python`, `npm` or
-  `node` and placeholders instead of host paths.
+  `node` and placeholders instead of host paths (#154).
 - A required GPU must be a hardware adapter: with `STATE_SPACE_REQUIRE_GPU=1` a software
   adapter fails the test instead of counting as a GPU, and the gate report records the
-  adapter's identity.
+  adapter's identity (#154).
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence
   tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
