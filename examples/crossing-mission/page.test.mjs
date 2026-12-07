@@ -575,7 +575,12 @@ test('a newer choice supersedes the one before it', async () => {
   const first = forecastOf(bench, 1, 'cross', 1);
   bench.slices(2);
   const second = forecastOf(bench, 1, 'hold', 2);
-  assert.deepEqual(await first, { requestId: 1, order: 'cross', status: 'superseded' });
+  assert.deepEqual(await first, {
+    requestId: 1,
+    order: 'cross',
+    status: 'superseded',
+    state: 'paused',
+  });
   bench.drain();
   assert.equal((await second).status, 'ready');
   assert.deepEqual(
@@ -583,6 +588,33 @@ test('a newer choice supersedes the one before it', async () => {
     [1],
     'the superseded forecast stops where it was',
   );
+
+  // A likely order left behind goes on in the background while those are being prepared.
+  const prepared = manualHost();
+  prepared.host.handle({ kind: 'open' });
+  const approach = forecastOf(prepared, 1, 'move-engineer', 1);
+  prepared.slices(2);
+  const crossing = forecastOf(prepared, 1, 'cross', 2);
+  assert.deepEqual(await approach, {
+    requestId: 1,
+    order: 'move-engineer',
+    status: 'superseded',
+    state: 'running',
+  });
+  prepared.drain();
+  assert.equal((await crossing).status, 'ready');
+  assert.deepEqual(
+    prepared.posted.filter((p) => p.state === 'ready').map((p) => p.order),
+    ['cross', 'move-engineer', 'advance-together'],
+    'the chosen order first, then the likely ones in the background',
+  );
+  // With preparation off it waits to be chosen again, as any other order does.
+  const idle = manualHost();
+  idle.host.handle({ kind: 'open', prepare: false });
+  const waiting = forecastOf(idle, 1, 'move-engineer', 1);
+  idle.slices(2);
+  forecastOf(idle, 1, 'cross', 2);
+  assert.equal((await waiting).state, 'paused');
 });
 
 test('commit publishes the chosen forecast and retires the rest', async () => {
@@ -929,6 +961,37 @@ test('the likely cards follow the Worker when preparation is switched off and on
   assert.equal(reply.path, 'in-flight');
   assert.equal(item('move-engineer').state, 'ready');
   assert.equal(label('advance-together'), 'Forecast on request');
+  client.close();
+});
+
+test('a likely order left for another choice goes on in the background', async () => {
+  const { client, tasks } = clientOver({ manual: true });
+  const item = (order) => client.state.menu.find((entry) => entry.order === order);
+  const label = (order) => menuText(item(order), TURN, client.state.prepare);
+  await client.start();
+  const first = client.choose('move-engineer');
+  // The Worker has the choice before any slice runs, so the first tick is the approach's.
+  for (let i = 0; i < 4; i++) await turnOf();
+  for (let i = 0; i < 2; i++) tasks.shift()();
+  for (let i = 0; i < 4; i++) await turnOf();
+  assert.equal(client.state.selected.ticks, 1);
+  assert.equal(label('move-engineer'), 'Forecasting: tick 1 of 4');
+
+  const second = client.choose('cross');
+  assert.equal((await first).status, 'superseded');
+  // Nothing has run since, and the card does not ask to be chosen again: it is being prepared.
+  assert.equal(client.state.selected.order, 'cross');
+  assert.deepEqual(item('move-engineer'), {
+    order: 'move-engineer',
+    legal: true,
+    likely: true,
+    ticks: 1,
+    state: 'running',
+  });
+  assert.equal(label('move-engineer'), 'Forecasting: tick 1 of 4');
+  assert.equal((await drive(tasks, second)).status, 'ready');
+  await until(() => item('move-engineer').state === 'ready', 'the approach to finish by itself');
+  assert.equal(label('move-engineer'), 'Forecast ready');
   client.close();
 });
 

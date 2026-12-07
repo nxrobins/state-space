@@ -179,9 +179,14 @@ export function createMissionClient(transport, { now = () => performance.now() }
         throw error;
       }
       if (!current(id)) {
-        // Another choice took over. This forecast keeps its ticks and waits to be chosen again.
+        // Another choice took over. This forecast keeps its ticks, and its card follows the
+        // Worker's answer: it goes on in the background or waits to be chosen again.
         const left = state.menu.find((entry) => entry.order === order);
-        if (state.selected?.order !== order && left?.state === 'running')
+        if (
+          reply.state === 'paused' &&
+          state.selected?.order !== order &&
+          left?.state === 'running'
+        )
           set({ menu: menuWith(order, { state: 'paused' }) });
         return reply.status === 'ready' ? { ...reply, status: 'superseded' } : reply;
       }

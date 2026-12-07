@@ -61,6 +61,10 @@ export function createMissionHost({
     }
   }
   const unfinished = (entry) => entry.plan && !entry.forecast && !entry.failure;
+  /** Where a part-done forecast stands while no request has it chosen: it goes on in the
+   * background if it is being prepared, or it keeps its ticks and waits to be chosen. */
+  const standingOf = (entry) =>
+    prepare && !entry.paused && likely.includes(entry.order) ? 'running' : 'paused';
 
   /** One plan per legal order at the boundary just reached; an ended mission offers none. */
   function survey() {
@@ -175,7 +179,8 @@ export function createMissionHost({
     if (mission.state().status !== 'active') throw Error('Mission is over.');
     if (!entries.has(order)) throw Error('Unknown mission order.');
     latest = requestId;
-    selected?.settle({ status: 'superseded' });
+    // The order left behind keeps its ticks, and its answer says where it now stands.
+    selected?.settle({ status: 'superseded', state: standingOf(selected.entry) });
     selected = undefined;
     let entry = entries.get(order);
     // A failed forecast starts again from the boundary when it is asked for a second time.
@@ -245,17 +250,12 @@ export function createMissionHost({
     if (typeof flag !== 'boolean') throw Error('Invalid preparation setting.');
     prepare = flag;
     arm();
-    // Where each part-done likely forecast now stands: it goes on in the background, or it
-    // keeps its ticks and waits to be chosen. The setting does not move the chosen order's
-    // forecast, nor one the player stopped.
+    // Where each part-done likely forecast now stands. The setting does not move the chosen
+    // order's forecast, nor one the player stopped.
     const standing = likely
       .map((order) => entries.get(order))
       .filter((e) => unfinished(e) && e.frames.length && !e.paused && selected?.entry !== e)
-      .map((e) => ({
-        order: e.order,
-        ticks: e.frames.length,
-        state: prepare ? 'running' : 'paused',
-      }));
+      .map((e) => ({ order: e.order, ticks: e.frames.length, state: standingOf(e) }));
     return { prepare, standing };
   }
 
