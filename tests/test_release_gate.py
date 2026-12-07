@@ -81,8 +81,7 @@ class GateCase(unittest.TestCase):
         self.during_step = lambda index: None
         # The gate saves its report after every step. These tests check what the report says,
         # not that each save reached the disk, and together they would make some 300 synchronous
-        # flushes: seconds on a slow drive, and slower flushes for whichever test runs next.
-        # ReportWriteTests keeps the real flush.
+        # flushes, which take seconds on a slow drive. ReportWriteTests keeps the real flush.
         flush = mock.patch.object(os, 'fsync', lambda descriptor: None)
         flush.start()
         self.addCleanup(flush.stop)
