@@ -169,7 +169,7 @@ class DurableJournalTests(unittest.TestCase):
                 started = time.monotonic()
                 with self.assertRaisesRegex(RuntimeError, 'startup deadline'):
                     DurableJournal(temp, 'compile', ack_seconds=.5)
-                self.assertLess(time.monotonic() - started, 3, 'The requested deadline must end startup, not the default')
+                self.assertLess(time.monotonic() - started, 2, 'The requested deadline must end startup, not the default')
                 self.assertTrue(entered.wait(10))
                 self.assertFalse(returned.is_set(), 'Startup must not wait for the blocked flush')
             finally:
