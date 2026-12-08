@@ -16,7 +16,13 @@ on:
     paths:
       - '.github/workflows/crossing-mission.yml'
       - 'scripts/verify_crossing_mission.mjs'
+      - 'scripts/verify_crossing_mission_page.mjs'
+      - 'scripts/crossing_mission_page_worker.mjs'
+      - 'scripts/build_crossing_mission.mjs'
       - 'examples/crossing-mission/**'
+      - 'examples/multiphysics-builder/**'
+      - 'scripts/battlefield/choice-client.mjs'
+      - 'scripts/battlefield/slice.mjs'
       - 'scripts/commanded_crossing_turn.mjs'
       - 'scripts/moving_crossing_scene.mjs'
       - 'scripts/crossing_reference.mjs'
@@ -62,6 +68,8 @@ jobs:
           STATUS: ${{ steps.play.outputs.status }}
           REASON: ${{ steps.play.outputs.reason }}
         run: test "$STATUS/$REASON" = "won/far-bank"
+      - name: Play the four order sequences through the built page and its Worker
+        run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --stall 150 -- node scripts/verify_crossing_mission_page.mjs
       - name: Retain crossing trajectories and replay evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

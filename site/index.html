@@ -28,8 +28,9 @@
 
     <main>
       <p class="notice" id="no-webgpu" hidden>
-        This browser does not expose WebGPU, so only the engine lab will run here. Try a recent
-        desktop version of Chrome or Edge for the other demos.
+        This browser does not expose WebGPU, so only the engine lab will run here in full, and the
+        crossing mission plays as text. Try a recent desktop version of Chrome or Edge for the other
+        demos.
       </p>
 
       <section aria-labelledby="facts">
@@ -67,7 +68,10 @@
         <h2 id="before">Before you start</h2>
         <ul>
           <li>Every demo is a static page. The simulation runs in your browser.</li>
-          <li>The engine lab runs on the CPU. Every other demo needs WebGPU.</li>
+          <li>
+            The engine lab runs on the CPU. The crossing mission computes on the CPU and plays as
+            text without WebGPU. Every other demo needs WebGPU.
+          </li>
           <li>Demos tagged <span class="tag">paused</span> wait for you to play or step.</li>
           <li>
             The 3D worlds use experimental APIs, and the larger ones need a capable graphics card.
@@ -182,6 +186,15 @@
               Preview two ticks, compare the energy ledger, then commit or cancel.
             </p>
             <p class="tags"><span class="tag">3D</span><span class="tag">WebGPU</span></p>
+          </article>
+          <article class="card">
+            <h3><a href="dist/crossing-mission/">Crossing mission</a></h3>
+            <p>
+              Two orders to get a heavy unit across a deck that breaks under it unless the engineer
+              reinforces the joint first. See what an order would do before you commit it, then
+              export or reload the save. Physics runs in a worker on the CPU.
+            </p>
+            <p class="tags"><span class="tag">3D</span><span class="tag">WebGPU viewer</span></p>
           </article>
         </div>
       </section>

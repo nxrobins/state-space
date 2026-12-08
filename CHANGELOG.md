@@ -11,9 +11,14 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-06)
 
 ### Added
+
+- Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
+  forecast runs in a Worker and is shown before the commit, with progress, cancel, background
+  forecasts of the likely orders, and save export and reload. A CPU check plays the four checkpoint
+  order sequences through the built page and Worker (#155).
 
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).

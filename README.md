@@ -16,7 +16,8 @@ replayable state: water freezes into bonded ice, fuel releases stored energy, an
 burning supports can break and drop the fragments they were holding.
 
 **[Try the live demos](https://nxrobins.github.io/state-space/)** in your browser:
-the engine lab runs on the CPU, and the showcase, Spillway and the experimental 3D
+the engine lab runs on the CPU, the crossing mission computes on the CPU and plays
+as text without WebGPU, and the showcase, Spillway and the other experimental 3D
 worlds need WebGPU. The site is built from `main` and serves the same pages as the
 [runnable clients](#runnable-clients) below, apart from the held tactical slab.
 
@@ -107,6 +108,7 @@ formats; their checkpoints record the measured scope and remaining limits.
 | The Living Cavern | `examples/active-cavern/` | M4 finite 128³ world with exact active tiles, a live activity inspector, and CPU/dense-GPU/sparse-GPU replay checks. `?gameplay=gpu` keeps collision and movement resident behind one completion boundary. | [Guide](examples/active-cavern/README.md) · [M4](docs/checkpoints/3D_M4.md) |
 | The Structural Cavern | `examples/structural-cavern/` | M5 bonds, load transfer, thermal weakening, and coherent downward collapse over lava. Starts paused at 32³; 64³ and 128³ are explicit choices. Includes the opt-in geological material style and exposure controls. | [Guide](examples/structural-cavern/README.md) · [M5](docs/checkpoints/3D_M5.md) · [Terrain appearance](docs/TERRAIN_APPEARANCE.md) |
 | Reactive sandbox | `dist/reactive-chamber/` after `npm run build:reactive-chamber` | Six fixed 16³ scenarios and the original 8³ reference chamber on the reactive-materials SDK. CPU physics runs in a browser Worker; WebGPU presents the acknowledged scene; save and replay are exact. | [Guide](examples/reactive-chamber/README.md) · [Thermal pack](docs/checkpoints/THERMAL_MATERIALS.md) |
+| Crossing mission | `dist/crossing-mission/` after `npm run build:crossing-mission` | Two-turn squad mission on the experimental multiphysics SDK. Choose an order, read its forecast (the predicted verdict and motion) before committing, commit it, and export or reload the save. CPU physics runs in a browser Worker that forecasts the likely orders while the player decides; a running forecast shows its progress and can be cancelled. The multiphysics builder's WebGPU view draws the scene, and the mission plays as text without it. | [Guide](examples/crossing-mission/README.md) · [Checkpoint](docs/checkpoints/CROSSING_MISSION.md) |
 | Hot slab tactical reference | `dist/tactical-slab/` after `npm run build:tactical-slab` | SDK-only tactical sessions: previews, atomic commits, targeting queries, and temporary control. The page checks the runtime safety hold; do not run it before native review permits it. | [Guide](examples/tactical-slab/README.md) · [History](docs/checkpoints/TACTICAL_INTERVENTIONS.md) |
 | SDK clients | `examples/sdk/` | Installed-package Node and Python clients, a browser CPU/GPU comparison, and the bounded 3D smoke probes. | [Guide](examples/sdk/README.md) |
 
