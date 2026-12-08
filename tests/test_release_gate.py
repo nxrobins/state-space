@@ -13,12 +13,13 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
 
 from engine import verify
-from scripts.verification_step import StepNotContained
+from scripts.verification_step import KILL_GRACE_SECONDS, StepNotContained
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 PASSED = {'exitCode': 0, 'wallSeconds': 0.5, 'stdout': 'passed\n', 'stderr': ''}
@@ -425,6 +426,45 @@ class GateRunTests(GateCase):
         for check in report['checks'][index + 1:]:
             self.assertIs(check['notStarted'], True)
             self.assertIn('an earlier step could not be stopped', check['error'])
+
+    def test_stage_goes_quiet_about_a_step_that_outlives_its_deadline(self):
+        # run_step returns by the step's deadline plus the time it allows for ending the step's
+        # processes. A step still running later is stuck, and a stage that kept reporting it would
+        # hold its job open until the job's timeout. The supervisor stops a job that prints
+        # nothing, so the stage goes quiet.
+        stage = verify.gate_stages(self.report_path)[0]
+        last = len(stage.steps) - 1
+        returns_by = stage.steps[last][2] + KILL_GRACE_SECONDS
+        beat = verify.HEARTBEAT_SECONDS
+        clock = types.SimpleNamespace(now=1000.0, tick=0, release_at=None)
+        release = threading.Event()
+        run_with_heartbeat = verify.run_with_heartbeat
+
+        def monotonic():
+            now = clock.now
+            clock.now += clock.tick
+            if clock.tick and now >= clock.release_at:
+                clock.tick = 0
+                release.set()
+            return now
+
+        def heartbeat(run, **options):
+            if len(self.steps) < last:
+                return run_with_heartbeat(run, **options)
+            # While the last step runs, each look at the clock is one heartbeat after the one
+            # before it. The step returns two minutes later than run_step should have.
+            clock.tick, clock.release_at = beat, clock.now + returns_by + 120
+            return run_with_heartbeat(run, heartbeat=0.01, **options)
+
+        self.during_step = lambda index: index == last and release.wait(30)
+        with mock.patch.object(verify, 'time', types.SimpleNamespace(monotonic=monotonic, sleep=lambda _seconds: None)), \
+             mock.patch.object(verify, 'run_with_heartbeat', heartbeat):
+            code, output, _ = self.gate('--only', 'cpu')
+        reported = [int(seconds) for seconds in re.findall(r'still running \((\d+) s\)', output.rpartition('Verify (')[2])]
+        self.assertEqual((code, release.is_set()), (0, True))
+        # Reported at every heartbeat while run_step may still be at work, and quiet within one more.
+        self.assertEqual(reported[:returns_by // beat], list(range(beat, returns_by + 1, beat)))
+        self.assertLessEqual(reported[-1], returns_by + beat)
 
     def test_adapter_identity_is_kept_and_a_software_adapter_fails_the_gate(self):
         hardware = {'adapter': {'adapter_type': 'DiscreteGPU', 'device': 'Example GPU', 'backend_type': 'Vulkan'}, 'hardware': True}
