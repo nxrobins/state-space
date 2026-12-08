@@ -288,7 +288,10 @@ export function* createFluidCoupling3D(
       smoothingRadius: h,
     },
     capture,
-    { recordImpactLoss: state.rules !== LEGACY_MULTIPHYSICS_RULES_3D },
+    {
+      recordImpactLoss: state.rules !== LEGACY_MULTIPHYSICS_RULES_3D,
+      finishCutSteps: state.rules !== LEGACY_MULTIPHYSICS_RULES_3D,
+    },
     // This input is built above from this tick's own data.
     copyOwnedPortableValue,
   );

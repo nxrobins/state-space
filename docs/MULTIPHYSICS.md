@@ -302,7 +302,8 @@ stall deadline).
 | Solids | Heated fracture (`world-tick.test.ts`) | Bond breaks with products, mass and spin preserved | Pass |
 | Solids | Refinement (`rigid.test.ts`, symmetric top) | Halving `dt` cuts orientation error below 0.4× and energy error below 0.6× | Pass |
 | Liquids | Hydrostatic column (`world-tick.test.ts`) | Anchor reaction minus empty-cup control equals column weight × `dt` within `1e-6` relative; lateral below `1e-8` | Pass, 6 ticks |
-| Liquids | Sustained rest (extended) | Speed and movement below `1e-6`, heat below `1e-9`, absolute energy below `1e-6`, two timesteps over 0.5 s | Pass |
+| Liquids | Sustained rest (extended) | Speed and movement below `1e-6`, heat below `1e-9`, absolute energy below `1e-6`, two timesteps over 0.5 s | Pass. Since 2026-12-07 at most `6.0e-16`, `1.1e-16`, `2.3e-33` and `2.3e-33` (`4.7e-8`, `1.2e-8`, `4.2e-18` and `1.9e-7` before) |
+| Liquids | Floating rest (extended) | Ticks 90 to 330 of the wax drop into a 3-wide cup: no free-surface row; heat from the rigid stage and the liquid contacts below `1e-9`; speed and movement below `1e-6`; absolute energy below `1e-6`. Viscous heat is reported without a budget | Pass on 2026-12-07 after one failed run, described under [Liquid solves finish a cut direct step](#liquid-solves-finish-a-cut-direct-step-2026-12-07): heat exactly 0, speed `1.3e-7`, movement `4.1e-8`, energy `3.9e-14`, viscous heat `5.2e-9` |
 | Liquids | Floating and sinking (tank) | Per-tick momentum residual below `1e-8` linear, `1e-6` angular; divergence `1e-7`; coarse energy below `0.006`, decreasing under refinement. Since 2026-11-17 the energy is the unexplained residual plus the constraint loss paid as heat, the same total as before | Pass, 26.7 s; totals unchanged on 2026-11-17 (`1.35e-5` wax, `1.07e-4` copper, halving with the timestep) |
 | Liquids | Displaced liquid (tank) | Mean acceleration from rest is positive and at most the Archimedes value `g (rho_l - rho_s) / rho_s` | Pass: about 0.48 (wax) and 0.36 (copper) of that bound |
 | Liquids | Moving paddle (extended) | Plate and liquid momentum change cancel within `1e-12`; off-center spin below `-1e-3`; total angular momentum within `1e-5`; unpaid correction below 5% of plate kinetic energy, decreasing under refinement | Pass at plate speed 0.5: correction 2.49% then 2.46%; clockwise spin `-0.19`. Since 2026-11-17 the loss is paid as heat and the unexplained energy is 0.028% then 0.014% |
@@ -509,6 +510,148 @@ unexplained, and the same cup at rest pays exactly zero for six ticks.
 After both changes, 10 of the 13 stress scenes complete (2 before), and 3 of
 the 4 published open failures complete. Still rejected: the riding plate, the
 cube in a slot, the six-cube pile and the wedged plate.
+
+### Liquid solves finish a cut direct step (2026-12-07)
+
+This changes the velocities a `multiphysics-world-2` liquid solve returns
+wherever it used to stop on a cut step. No tolerance, limit or constant
+changes, and `multiphysics-world-1` worlds solve as before.
+
+A liquid pass runs 32 sweeps and then a direct phase. A direct step solves the
+active rows exactly and is cut short at the first row whose impulse would turn
+negative; that row then leaves the active set. The pass tested for acceptance
+after every step, a cut one included. A cut step stops partway to its solution
+and leaves the rest of the error the sweeps ended with. When that remainder
+was small, the iterate passed every tolerance and the pass ended there.
+
+Those iterates are biased one way. In the frozen wax drop the body comes to
+rest on the top-centre sample of the pool at tick 83. Of the 466 liquid solves
+in ticks 83 to 315, 332 were accepted straight after a cut step. In all 326 of
+them that had the pair in contact, the body was left moving away from the
+sample, at about 17 times the solve's contact error (up to `1.7e-7`), and in
+none was it left closing. The 134 accepted after a full step left the pair at
+rest to `4e-14`. The contact between the two carries no load, because the
+body's weight goes through the sample's liquid row, so nothing closed the gap
+again and it opened by about `5e-10` a tick. Past the `1e-8` contact skin the
+body stops counting toward the row's support volume, and without it the row has
+nine of the ten unit volumes it needs. The row became a free-surface row, and
+the body went without support for two consecutive solves.
+
+This happened ten times between ticks 106 and 315. Each time the body kept
+half a tick of gravity, booked as `7.55e-4` of unexplained energy, fell
+`3.2e-4` with the sample and paid `6.76e-3` of heat when it landed. The timed
+cup had the same fault in another form: a loaded floor contact crept through
+the skin and was missing for two solves at tick 1049 (`2.6e-3` unexplained,
+`3.1e-3` of heat).
+
+**Rule.** An iterate reached by a cut direct step is not tested for
+acceptance. The next iteration solves the same rows without the one that cut
+the step. Sweeps, tolerances, constraint rows and the 512-iteration limit are
+unchanged. The saved `rules` field selects it: a `multiphysics-world-1` world
+keeps the former acceptance, and a liquid solve called on its own uses the new
+one.
+
+**Evidence.** Measured on Windows x64 with Node 22.22.3 under the supervisor,
+against the commit before (`db78ed6`). Every comparison of two runs is of each
+committed tick, bit for bit.
+
+Of the 36 frozen cases, 32 are bit-identical. Four change: the wax and copper
+drops from tick 55, when the falling body comes within kernel range of the
+pool, and the timed cup and the resting cup from tick 1. All four complete as
+before. The 4-wide cup and the resolved tank are unchanged over their two
+frozen ticks. Under `multiphysics-world-1` all 36 match the v1 oracle.
+
+The hosted CI jobs found the same four differences, digest for digest, on the
+reference Linux x64 Node 22.22.3 executable and on Node 26.4.0. The freeze
+file was then re-recorded on the reference executable in a hosted run. Only
+the four cases and the engine's source hash changed, and `check` on Windows
+matches the new record in all 36 cases.
+
+| Scene | Before | Now |
+| --- | --- | --- |
+| Wax drop, at rest, ticks 83 to 330 | 20 ticks with a free-surface row; `6.76e-2` of impact heat; `7.55e-3` unexplained; the body `3.2e-3` lower | No free-surface row; no impact heat; at most `9.7e-14` unexplained in a tick; the body does not move |
+| Timed cup, 2500 ticks | A floor contact lost at ticks 1049 and 1050 | No contact lost; no touch gap above `9e-13`; the body stays at `y = 2` to the last bit |
+| Resting cup, 2500 ticks | No contact lost; a touch gap opens to `1.9e-9`; up to `5.4e-9` unexplained in a tick | Every touch gap stays 0; `7e-31` unexplained in all |
+| Copper drop, 1300 ticks | At rest from tick 68 to 672 | At rest from tick 68 to 700 |
+
+`fluids.test.ts` solves one of those solves on its own: the first liquid pass
+of tick 86 of the wax drop, saved as the commit before gave it to the solver.
+With the v1 acceptance it stops after 33 iterations on a step cut at `0.99988`
+of its length, with a contact error of `9.99e-9` and the body leaving the
+sample at `1.70e-7`. The default takes 36 iterations and leaves a contact error
+of `1.4e-17` and the pair at rest to `2e-16`.
+
+The extended gates have a new case, a body floating at rest. It runs the wax
+drop to tick 89 and measures the two seconds from tick 90 to tick 330. It
+passes with no free-surface row, no heat from the rigid stage or the liquid
+contacts, sample speeds up to `1.3e-7`, movement up to `4.1e-8` and `3.9e-14`
+of unexplained energy. With the former acceptance the same case counts 20
+free-surface rows, `6.76e-2` of that heat, a speed of `4.1e-2`, `3.2e-3` of
+movement and `7.5e-3` unexplained, and the `fluids.test.ts` case fails too.
+
+The new case failed its first run on its heat budget. As first written, its
+`1e-9` also counted the viscous heat of the liquid passes, and the pool pays
+`5.2e-9` of that in the two seconds. The impact leaves spin in the samples,
+up to `8.5e-5` of angular momentum in the tick-86 input above, and viscosity
+turns it into heat: `2.2e-11` in that solve under either acceptance. The
+budget now covers the heat a lost support is paid as, and the case reports
+viscous heat without a budget.
+
+The sustained-rest gate, 27 samples at rest in the same cup, now measures
+nothing above `1e-15`: see its row under
+[Published gate budgets](#published-gate-budgets). The hot and cold column,
+the moving paddle and both tank cases log the same figures to the last digit
+under either acceptance, and the two extended cases that log none pass as
+before. The six crossing checks replay their frozen fixtures unchanged. The
+pressure study's capture stays within its bound of 512 faces a scene: 17 and
+53 as before, and 54 for the resting cup, which had 31. Its dense replay
+reproduces every face, and its resting-water gate passes on the resting cup.
+
+**Cost.** In the engine's work units the 36 frozen cases cost 0.55% more in
+all. A cup at rest costs about 5% more: the timed cup takes 32,881 units a
+tick against 31,408, and the resting cup 4.6% more over 2500 ticks. At rest
+the wax scene takes about one more direct step in a solve (2.7 to 3.7 in the
+first pass, 3.5 to 3.9 in the post-drift projection) and the timed cup four
+more in its post-drift projection (12.0 to 16.0).
+
+In CPU time, `profile_liquid_contact.mjs --commit db78ed6` over each case's
+frozen ticks gives these ratios of the medians, with the ratio of the least
+samples in brackets: resting cup 1.09 (1.09), timed cup 1.05 (0.99), wax drop
+0.94 (1.06), copper drop 0.99 (0.98). The 4-wide cup, whose ticks and work
+are unchanged, read 1.01 (1.04) in the same run. Only the resting cup's figure
+is clear of that noise: 58.4 ms a tick against 53.6 ms.
+
+**Limits.**
+
+- The support rule has no more margin than before. The sample under the wax
+  body still reaches ten unit volumes only with the body's touch, and anything
+  else that opens that gap past the skin turns its row into a free-surface row.
+- The perch itself does not last. A body resting on one sample that stands
+  above its neighbours is unstable: its sinking speed grows by about 5% a tick
+  from round-off. Unsupported ticks begin at tick 727 for the wax body (666
+  before) and 701 for the copper one (673 before), and each still books the
+  half kick the body keeps as unexplained energy. What follows is no better
+  than before: by tick 1300 the wax body is at `2.976` (`2.986` before) and the
+  copper one at `2.547` (`2.589`), and from tick 83 the copper run has booked
+  `8.4e-2` of unexplained energy against `6.8e-2`.
+- The timed cup starts in a state that does not settle: the body ends every
+  tick with a speed of `3.2e-3` that the next first pass removes, the density
+  pass runs 33 iterations, and each tick books `5e-10` of unexplained energy.
+  Before, the lost floor contact at tick 1049 knocked the cup out of that
+  state. Now nothing does, so it stays there for all 2500 ticks measured. A
+  tick in that state costs 32.6k work units against 20.6k after the lost
+  contact, so the 2500 ticks cost 29% more work than before (81,773,646
+  against 63,301,830).
+- A solve whose remaining rows cannot be brought inside tolerance within the
+  iteration limit is now rejected where a cut-step iterate used to pass. No run
+  here was rejected for it. Where iterations were traced, the longest solve
+  went from 39 to 41 in 320 ticks of the wax drop and from 46 to 51 in 120
+  ticks of the timed cup.
+- A `multiphysics-world-2` save written before this change loads and continues
+  under the new acceptance, so from its first affected solve it departs from
+  the trajectory its producer would have computed.
+- The Mac builder and Worker stages and the CPU figures in the next section
+  were measured before this change and have not been rerun.
 
 ### Measured CPU cost (2026-11-22)
 

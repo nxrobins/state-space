@@ -84,6 +84,91 @@ test('sustained resting liquid support neither leaks nor creates artificial heat
   }
 }, 30000);
 
+test('a body floating at rest on a pool keeps its support and pays no impact heat', () => {
+  // The frozen wax drop: 18 samples in a closed 3-wide cup and a wax body released 1.5 above
+  // them. It comes to rest on the top-centre sample, whose row is a zero-divergence row only
+  // while the two touch.
+  const seed = (id: string, material: string, center: Vec3, halfExtents: Vec3 = [0.5, 0.5, 0.5]) =>
+    seedThermalParcel3D(profiles, {
+      id,
+      material,
+      center,
+      halfExtents,
+      owner: 'authored',
+      temperature: 20,
+    });
+  const walls = [
+    seed('floor', 'ceramic', [0, 0, 0], [1.5, 0.5, 1.5]),
+    seed('left', 'ceramic', [-2, 2, 0], [0.5, 1.5, 1.5]),
+    seed('right', 'ceramic', [2, 2, 0], [0.5, 1.5, 1.5]),
+    seed('front', 'ceramic', [0, 2, -2], [2.5, 1.5, 0.5]),
+    seed('back', 'ceramic', [0, 2, 2], [2.5, 1.5, 0.5]),
+  ];
+  const water = Array.from({ length: 18 }, (_, i) =>
+    seed(`w${String(i).padStart(3, '0')}`, 'water', [
+      (i % 3) - 1,
+      1 + Math.floor(i / 9),
+      (Math.floor(i / 3) % 3) - 1,
+    ]),
+  );
+  let state = createMultiphysicsSnapshot3D(profiles, {
+    parcels: [...walls, ...water, seed('body', 'wax', [0, 4.5, 0])],
+    anchors: walls.map((p) => p.id),
+  });
+  // The body has landed and stopped by tick 83. The two seconds measured from tick 90 hold the
+  // ten losses of support that solves accepted straight after a cut direct step used to cause.
+  const landed = 90,
+    last = 330;
+  for (let tick = 1; tick < landed; tick++) state = run(state).snapshot;
+  const free = () => state.parcels.filter((p) => p.material === 'water' || p.id === 'body'),
+    rest = new Map(free().map((p) => [p.id, p.center])),
+    energy = state.accounting.numericalEnergy;
+  // Reported here as well, so the supervisor hears from the case before the long measurement.
+  console.log(JSON.stringify({ case: 'floating-rest', landed: state.tick }));
+  // A body that loses its support falls and lands again, and the landing is paid as impact heat
+  // by the rigid stage or by a liquid contact. Viscous heat is kept apart: the impact left spin
+  // in the samples, and the pool pays for its decay whether or not the body stays supported.
+  let impactHeat = 0,
+    viscousHeat = 0,
+    freeSurfaceRows = 0,
+    maximumSpeed = 0,
+    maximumMove = 0;
+  for (let tick = landed; tick <= last; tick++) {
+    const result = run(state);
+    state = result.snapshot;
+    impactHeat += result.report.mechanicalHeat;
+    for (const fluid of [result.report.fluid!, result.report.fluidPostProjection!]) {
+      impactHeat += fluid.energy.contactHeat;
+      viscousHeat += fluid.energy.viscousHeat;
+      freeSurfaceRows += fluid.convergence.freeSurfaceRows;
+    }
+    for (const p of free()) {
+      maximumSpeed = Math.max(maximumSpeed, Math.hypot(...p.velocity));
+      maximumMove = Math.max(
+        maximumMove,
+        Math.hypot(...p.center.map((v, k) => v - rest.get(p.id)![k])),
+      );
+    }
+  }
+  const measured = {
+    bodyHeight: rest.get('body')![1],
+    impactHeat,
+    viscousHeat,
+    freeSurfaceRows,
+    maximumSpeed,
+    maximumMove,
+    energy: state.accounting.numericalEnergy - energy,
+  };
+  console.log(JSON.stringify({ case: 'floating-rest', measured }));
+  // On the top layer, not sunk into it.
+  expect(measured.bodyHeight).toBeGreaterThan(3.2);
+  expect(measured.freeSurfaceRows).toBe(0);
+  expect(measured.impactHeat).toBeLessThan(1e-9);
+  expect(measured.maximumSpeed).toBeLessThan(1e-6);
+  expect(measured.maximumMove).toBeLessThan(1e-6);
+  expect(Math.abs(measured.energy)).toBeLessThan(1e-6);
+}, 120000);
+
 test('heated gas over a floor expands and rises relative to an otherwise identical cold column', () => {
   const measured = [];
   for (const dt of [0.0005, 0.00025]) {
