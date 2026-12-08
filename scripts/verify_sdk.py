@@ -20,7 +20,8 @@ def main() -> int:
     from scripts.verification_guard import guarded_entry
     guarded_entry('gpu', 600)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, default=ROOT / "docs/checkpoints/latest-sdk-verification.json")
+    # The report names this host's paths, so its default place is the ignored dist/verification.
+    parser.add_argument("--report", type=Path, default=ROOT / "dist/verification/latest-sdk-verification.json")
     args = parser.parse_args()
     report = {"checks": []}
     def run(command, cwd=ROOT):
@@ -168,7 +169,8 @@ def main() -> int:
         print(error, file=sys.stderr)
     data = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     key = hashlib.sha256(data).hexdigest()
-    evidence = ROOT / "docs/checkpoints/sdk-evidence"
+    # The content-addressed copy stays with the report it backs instead of in the tracked checkpoints.
+    evidence = args.report.parent / "sdk-evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     try:
         with (evidence / (key + ".json")).open("xb") as output:

@@ -145,8 +145,19 @@ npm dependencies. Install agent-browser and a supported browser on the machine.
 Then run, from the checkout:
 
 ```powershell
-python -m engine.verify --report docs/checkpoints/my-verification.json
+$env:STATE_SPACE_RUN_LEGACY_DEMOS = 'isolated-host'
+python -m engine.verify
 ```
+
+The first line opts in to the quarantined legacy demo trajectories, which the
+gate includes; use it only on an isolated verification host. Without it that
+command fails and so does the gate. Start the gate from an ordinary shell: it
+starts one supervised job for each of its four stages (`cpu`, `native`, `clients`
+and `evaluation`). The report is `verification.json` in a new folder under the
+ignored `dist/verification/release-gate/`. `--report <path>` names another place
+and refuses a file that exists. `--only cpu` runs a single stage as a preflight,
+which is never a release result. The [README](../README.md#full-release-gate)
+lists what each stage runs.
 
 The browser CLI must be on PATH. Alternatively set `STATE_SPACE_BROWSER_CLI` or
 pass `--browser-cli` with its executable or `bin/agent-browser.js` path. Node is
@@ -159,9 +170,11 @@ and compares the installed native client to the actual browser client.
 The same command runs structural lint, Ruff, Python properties and long scenarios,
 CPU/native conformance, TypeScript checks, both game integrations, package clients,
 the live lab properties, adversarial evolution checks and the benchmark matrix.
-Each report retains commands, failures and source hashes; browser artifacts and
+Each report retains commands, failures, source hashes and the identity of the
+native adapter the Python engines used; browser artifacts and
 evaluation evidence get a directory derived from that report name. Missing GPU,
-missing browser, incomplete evidence or changing source makes the run fail.
+a software adapter, missing browser, incomplete evidence or changing source makes
+the run fail.
 
 ## Where the engine should evolve next
 

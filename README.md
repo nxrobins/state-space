@@ -332,20 +332,49 @@ and run only with an explicit opt-in. On an isolated verification host, with
 
 ```sh
 export STATE_SPACE_RUN_LEGACY_DEMOS=isolated-host
-uv run python -m engine.verify --report docs/checkpoints/local-verification.json
+uv run python -m engine.verify
 ```
 
 In PowerShell, use `$env:STATE_SPACE_RUN_LEGACY_DEMOS = 'isolated-host'` for the
 first line. Alternatively, set `STATE_SPACE_BROWSER_CLI` to the browser tool's
-executable or JavaScript launcher path. Full verification requires native GPU and
-hardware WebGPU. It checks lint, properties, long scenarios, native/CPU/browser
-conformance, installed SDK clients, the live lab, game regressions, adversarial
-evolution checks, and benchmarks. Reports retain failures and source hashes. See
+executable or JavaScript launcher path. Start the gate from an ordinary shell, not
+from inside a verification job. It runs 19 commands in 4 supervised stages: one
+supervisor job for each stage, each within the supervisor's 1,800-second limit.
+
+| Stage | Supervisor profile | Commands | What it runs |
+| --- | --- | --- | --- |
+| `cpu` | cpu | 10 | Structural lint, Ruff, the CPU unit and controller suites, ESLint, type checks, both game prototypes' tests and builds, the live lab properties |
+| `native` | gpu | 6 | The adapter probe, the Python suite with the cascade and invariant scenarios, the three native fixtures, the legacy demo trajectories |
+| `clients` | gpu | 2 | The installed SDK clients, then the browser verifier |
+| `evaluation` | gpu | 1 | The adversarial evolution checks and the benchmark matrix |
+
+Each command has its own deadline, which ends the command's whole process tree.
+The report is `verification.json` in a new folder under the ignored
+`dist/verification/release-gate/`. That folder also keeps each stage's supervisor
+receipt and every command's complete output. `--report <path>` puts the report
+somewhere else and refuses a path that exists. The report is replaced whole
+after every command, so a run that is stopped keeps the commands it finished and
+stays marked incomplete. It holds the source hashes, the identity of the adapter
+the Python engines were given, and each command as `python`, `npm` or `node` with
+its arguments; this host's checkout, home and temporary directories appear as
+placeholders. The receipts and logs beside the report are raw output and can
+name host paths. When a supervisor refuses or stops a stage, the gate ends there
+and starts no later stage.
+
+`uv run python -m engine.verify --only cpu` runs that one stage as a preflight
+and needs no GPU or browser. A partial run reports `selectionPassed`; its
+`complete` and `passed` stay false, so it is never a release result.
+
+Full verification requires native GPU and hardware WebGPU: without an adapter, or
+with a software one, the `native` stage fails. The gate checks lint, properties,
+long scenarios, native/CPU/browser conformance, installed SDK clients, the live
+lab, game regressions, adversarial evolution checks, and benchmarks. See
 the [incident diagnosis and staged recovery](docs/checkpoints/3D_M4.md#safe-verification)
 for the quarantine.
 
 The [merged-catalog verification](docs/checkpoints/pressure-merged-verification.json)
-records the 16 release gates, including 35 conformance scenes and 4,416 per-pass
+of 2026-10-13 is a report of the earlier gate, which ran 16 commands in one
+process. It includes 35 conformance scenes and 4,416 per-pass
 comparisons. Compact checkpoint reports and provenance manifests are retained in
 Git. Large historical payloads are preserved in a content-verified release
 archive; see the [restoration guide](docs/ARCHIVES.md). Generated evidence is
