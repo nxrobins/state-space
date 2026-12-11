@@ -220,6 +220,8 @@ export type FluidReferenceTuning3D = {
   zeroViscosity?: boolean;
   /** v1 does not classify inelastic constraint work for heat. */
   recordImpactLoss?: boolean;
+  /** v1 accepts a projection straight after a direct step that a row cut short. */
+  finishCutSteps?: boolean;
 };
 const ZERO: Vec3 = [0, 0, 0];
 const axes: readonly Vec3[] = [
@@ -1392,6 +1394,7 @@ function* solve(
   const passes: ('density' | 'divergence')[] = input.projectionOnly
     ? ['divergence']
     : ['density', 'divergence'];
+  const finishCutSteps = tuning.finishCutSteps !== false;
   // Accumulated unilateral impulses may decrease as neighboring constraints
   // change. One-way clipping can reach a feasible but over-corrected velocity,
   // pumping resting liquid or removing unrelated motion at a boundary.
@@ -1473,6 +1476,13 @@ function* solve(
     });
     let converged = constraints.length === 0;
     let active: boolean[] = [];
+    // A direct step that a row cuts short stops partway to its face's solution and keeps that
+    // share of the error the sweeps left. That error has one sign across the rows and can sit
+    // inside every tolerance, so an iterate accepted there is biased the same way tick after
+    // tick: a body resting on liquid was left separating from its support each time, until the
+    // gap passed the contact skin. Such an iterate is not accepted; the next iteration solves
+    // the face without the row that cut the step.
+    let cutShort = false;
     for (
       let iteration = 0;
       !converged && iteration < FLUID_REFERENCE_LIMITS_3D.iterations;
@@ -1576,6 +1586,7 @@ function* solve(
           lambdas[k] = next;
           yield `${kind}-projection`;
         }
+        cutShort = limiting >= 0;
         if (limiting >= 0) active[limiting] = false;
         else {
           let worst = -1,
@@ -1622,6 +1633,7 @@ function* solve(
       convergence[kind === 'density' ? 'densityError' : 'divergenceError'] = maximum;
       convergence.contactError = contactError;
       converged =
+        !(cutShort && finishCutSteps) &&
         contactError <= 1e-8 &&
         maximum <=
           FLUID_REFERENCE_LIMITS_3D[

@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { parcelConservation3D, type MaterialParcel3D } from './conservation.js';
 import { type Vec3, crossVec3, addVec3, scaleVec3, subtractVec3, dotVec3 } from './math.js';
 import {
   type FluidParticle3D,
   type FluidReferenceInput3D,
+  type FluidReferenceResult3D,
+  type FluidReferenceTuning3D,
   type FluidBoundaryBody3D,
   fluidDensityKernel3D,
   solveFluidReference3D,
@@ -876,4 +879,59 @@ test('impact weights mark closing that existed before the predictor and none tha
   expect(() => solveFluidReference3D({ ...closing, reference: { ...still, bodies: [] } })).toThrow(
     'Fluid reference motion does not match its samples and bodies.',
   );
+});
+
+test('a projection reached by a direct step that a row cut short is not accepted', () => {
+  // The first liquid pass of tick 86 of the frozen wax drop, as `db78ed6` gave it to the
+  // solver: a wax body at rest on the top-centre sample of an 18-sample pool in a closed cup.
+  // After the 32 sweeps the first direct step is cut at 0.99988 of its length, because a
+  // top-layer row's impulse reaches zero, and what it leaves of the sweeps' error is inside
+  // every tolerance.
+  const { input } = JSON.parse(
+    readFileSync(
+      new URL('../../test-support/fixtures/liquid-cut-step-solve.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { input: FluidReferenceInput3D };
+  const solve = (tuning: FluidReferenceTuning3D) => {
+    const job = createFluidReferenceJob3D(input, undefined, tuning);
+    while (job.progress().status === 'running') job.advance();
+    return job.result();
+  };
+  // The one contact with a body that can move: the sample under the wax body. Its normal
+  // points from the body to the sample, so a positive speed leaves the two separating.
+  const free = input.bodies.filter((body) => body.inverseMass > 0),
+    touching = input.contacts!.filter(
+      (contact) =>
+        input.boundaries.find((sample) => sample.id === contact.boundaryId)!.bodyId === free[0].id,
+    );
+  expect(free.length).toBe(1);
+  expect(touching.length).toBe(1);
+  const [contact] = touching,
+    separation = (result: FluidReferenceResult3D) => {
+      const body = result.bodies.find((row) => row.id === free[0].id)!,
+        sample = result.particles.find((p) => p.parcel.id === contact.particleId)!.parcel,
+        at = addVec3(
+          body.velocity,
+          crossVec3(body.angularVelocity, subtractVec3(contact.point, body.center)),
+        );
+      return dotVec3(subtractVec3(sample.velocity, at), contact.normal);
+    };
+
+  // v1 stops on that iterate. It passes, and it leaves the body rising off its support at 17
+  // times the contact error: the bias that opened the gap a little further every tick.
+  const cut = solve({ finishCutSteps: false });
+  expect(cut.convergence.contactError).toBeGreaterThan(1e-9);
+  expect(cut.convergence.contactError).toBeLessThanOrEqual(1e-8);
+  expect(separation(cut)).toBeGreaterThan(1e-7);
+
+  // The default solves the face again without the row that cut the step, and the pair rests.
+  const finished = solve({});
+  expect(finished.convergence.divergenceIterations).toBeGreaterThan(
+    cut.convergence.divergenceIterations,
+  );
+  expect(finished.convergence.contactError).toBeLessThan(1e-12);
+  expect(Math.abs(separation(finished))).toBeLessThan(1e-12);
+  expect(finished.convergence.freeSurfaceRows).toBe(0);
+  expect(solveFluidReference3D(input)).toEqual(finished);
 });

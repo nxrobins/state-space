@@ -35,6 +35,10 @@ fluid regression and explicitly selected CPU profiling cases. It does not advanc
 physics or export an SDK API. Domain assertions remain in their respective suites;
 the 27/64-particle cases keep the same geometry for before/after comparisons.
 
+`fixtures/liquid-cut-step-solve.json` is one liquid solve input taken from a world
+tick; its `source` names the scene, tick, pass and commit. `fluids.test.ts` solves
+it with and without the v1 acceptance of a cut direct step.
+
 ## Frozen multiphysics behaviour
 
 `multiphysics-frozen-cases.ts` is the catalogue behind
