@@ -1,3 +1,4 @@
+import { traceSlab } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Chamber wind interventions on real edit geometry with inert material steps. */
@@ -30,6 +31,7 @@ function fixture(initial = createSlabInitial(), fail = false) {
   });
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
     controller = createSlabController(session);
+  traceSlab(() => [session.snapshot(), counts()]);
   return {
     session,
     controller,

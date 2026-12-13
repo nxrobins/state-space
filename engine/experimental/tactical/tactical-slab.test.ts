@@ -1,3 +1,4 @@
+import { traceSlab } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** SDK reference integration: real edits, inert tick fixtures, no native worker. */
@@ -38,6 +39,7 @@ function fixture(
     driver.load(driver.snapshot());
   });
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {});
+  traceSlab(() => [session.snapshot(), counts()]);
   return {
     session,
     controller: createSlabController(session),

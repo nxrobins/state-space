@@ -1,3 +1,4 @@
+import { traceSlab } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -30,6 +31,7 @@ function fixture(
   const { factory, counts } = delayedMotionDrivers(options);
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
     controller = createSlabController(session);
+  traceSlab(() => [session.snapshot(), counts()]);
   return {
     session,
     controller,

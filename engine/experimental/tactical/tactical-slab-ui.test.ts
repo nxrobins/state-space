@@ -1,3 +1,4 @@
+import { traceSlab } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -42,6 +43,8 @@ async function fixture() {
     createSlabPolicy(),
     async () => {},
   );
+  const events: unknown[] = [];
+  traceSlab(() => [session.snapshot(), counts(), events]);
   type Message = { kind: string; payload: unknown };
   let serverReceive = (_: unknown) => {},
     clientReceive = (_: unknown) => {},
@@ -52,6 +55,7 @@ async function fixture() {
   const server = createTacticalWorkerHost3D<SlabGame, SlabCommand>(
     {
       send(value) {
+        events.push(['reply', structuredClone(value)]);
         if ((value as Message).kind === hold) held.push(structuredClone(value));
         else queueMicrotask(() => clientReceive(structuredClone(value)));
       },
@@ -71,6 +75,7 @@ async function fixture() {
     {
       send(value) {
         sent.push(structuredClone(value) as Message);
+        events.push(['send', sent.at(-1)]);
         queueMicrotask(() => serverReceive(structuredClone(value)));
       },
       subscribe(fn, error) {
@@ -95,16 +100,20 @@ async function fixture() {
     held,
     steps: () => counts().steps,
     hold(kind: string) {
+      events.push(['hold', kind]);
       hold = kind;
     },
     release() {
+      events.push('release');
       hold = null;
       for (const reply of held.splice(0)) queueMicrotask(() => clientReceive(reply));
     },
     fail() {
+      events.push('disconnect');
       failed(Error('connection failed'));
     },
     async close() {
+      events.push(['close', held.length]);
       hold = null;
       for (const reply of held.splice(0)) clientReceive(reply);
       try {
