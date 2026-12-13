@@ -1,0 +1,60 @@
+name: Relic Line comparison
+on:
+  push:
+    branches: ['codex/relic-run-comparison']
+permissions:
+  contents: read
+jobs:
+  replay:
+    name: Same-host game snapshots and timings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 7a00490943bdba4d9c28f954093690a4a0f70f72
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: f078fe9cb427a6511eceed7ce5f09529a03b9e7b
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Install the two locked clients and copy the identical temporary probe
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            cp probe/.github/relic-comparison.ts "$version/tower-defense-rogue/src/game/run-comparison.test.ts"
+            (cd "$version/tower-defense-rogue" && npm ci)
+          done
+      - name: Run the additional cases on both revisions
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Relic pass $i $version"
+            (cd "$version/tower-defense-rogue" && npm test -- src/game/run-comparison.test.ts) | tee "traces/$i.log"
+            grep -oE 'Relic sample [^[:space:]]+,[0-9]+,[0-9a-f]{64}' "traces/$i.log" > "traces/$i.csv"
+          done
+          for pass in 2 3 4
+          do
+            diff -u traces/1.csv "traces/$pass.csv"
+          done
+      - name: Keep all traces, including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relic-snapshots
+          path: traces/
+          retention-days: 14
