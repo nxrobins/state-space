@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Bounded local reaction jobs; no real world steps, support or native execution. */
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -52,6 +53,7 @@ describe('complete local-cycle publication and continuation', () => {
     const s = seed(),
       original = structuredClone(s),
       j = job(r, s);
+    recordJob('reaction', () => job(r, original));
     expect(j.progress()).toEqual({ status: 'running', completedPasses: 0, totalPasses: 8 });
     for (let i = 1; i <= 8; i++) {
       expect(() => j.result()).toThrow(/complete/);

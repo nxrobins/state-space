@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -121,6 +122,7 @@ describe('complete conservative reactive evolution', () => {
     const s = seed(),
       original = structuredClone(s),
       j = job(r, s);
+    recordJob('evolution', () => job(r, original));
     for (let i = 0; i < 28; i++) {
       expect(j.progress()).toEqual({ status: 'running', completedPasses: i, totalPasses: 28 });
       expect(() => j.result()).toThrow();

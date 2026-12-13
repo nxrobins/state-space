@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -148,6 +149,7 @@ describe('resumable reactive endpoint changes', () => {
     const f = endpoints(),
       a = changes(r, f.before, f.after),
       b = changes(r, f.before, f.after);
+    recordJob('change', () => changes(r, f.before, f.after));
     expect(a.advance(1).scannedCells).toBe(1);
     expect(a.advance(1).scannedCells).toBe(2);
     expect(finish(a, 1)).toEqual(finish(b, 256));
