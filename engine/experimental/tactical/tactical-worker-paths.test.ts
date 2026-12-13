@@ -1,9 +1,10 @@
+import { workerTests } from '../../test-support/tactical-worker-tests.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Serialized path history with inert permutations; no physical/native execution. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
 
@@ -41,14 +42,16 @@ function denseSpec(tick: number): Spec {
   return { swaps };
 }
 
+const test = workerTests('paths', fixture, finish);
+
 describe('worker captured path journals', () => {
   test(
     'path report preserves its public frame fields and frozen revisions',
     contract.reportIdentity,
   );
-  test('disabled and zero-tick complete journals retain distinct meanings without eager reads', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('disabled and zero-tick complete journals retain distinct meanings without eager reads', async ({
+    f,
+  }) => {
     const disabled = await commit(f, 1, { motion: {} });
     expect(f.read).not.toHaveBeenCalled();
     expect(await f.client.paths(disabled)).toMatchObject({
@@ -66,7 +69,6 @@ describe('worker captured path journals', () => {
       includesSubpassPaths: true,
       includesInterventions: false,
     });
-    await finish(f);
   });
   test('odd-start domain and batch history equals the complete direct path journal', async () => {
     const terrain = seed();
@@ -255,75 +257,14 @@ describe('worker captured path journals', () => {
     await finish(f);
   });
   test('stamps scope flags missing domains operation order and counts reject malformed complete reports', async () => {
-    const mutations: ((r: PathJournal3D) => void)[] = [
-      (r) => {
-        r.from = { ...r.from, revision: 999 };
-      },
-      (r) => {
-        r.rulesVersion = 'wrong' as never;
-      },
-      (r) => {
-        r.to = { kind: 'committed', revision: { ...r.from, tick: 99 } };
-      },
-      (r) => {
-        r.includesInterventions = true as never;
-      },
-      (r) => {
-        r.includesSubpassPaths = false as never;
-      },
-      (r) => {
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.recordsObserved--;
-      },
-      (r) => {
-        r.entries--;
-      },
-      (r) => {
-        r.frames.pop();
-      },
-      (r) => {
-        r.frames[0].domain = 'flask';
-      },
-      (r) => {
-        r.frames[1].operation++;
-      },
-      (r) => {
-        r.frames[2].operation++;
-      },
+    await contract.malformedHistory([
       (r) => {
         r.frames[0].paths.toTick++;
       },
       (r) => {
         r.frames[0].paths.depth++;
       },
-      (r) => {
-        r.status = 'overflow';
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.status = 'disabled';
-        r.requiresReexecution = true;
-        r.entries = 0;
-        r.frames = [];
-        r.recordsObserved = 0;
-      },
-    ];
-    for (const mutate of mutations) {
-      const f = fixture({ reservoir: true });
-      await f.client.ready;
-      const c = await commit(f, 2),
-        before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'paths') mutate(m.payload as PathJournal3D);
-        return m;
-      });
-      await expect(f.client.paths(c)).rejects.toThrow();
-      expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-      expect(f.client.snapshot()).toEqual(before);
-      await finish(f);
-    }
+    ]);
   });
   test('wrong parity identity composition segment mode and simultaneous permutations fail closed', async () => {
     const a = index(1, 0, 1),
@@ -435,9 +376,9 @@ describe('worker captured path journals', () => {
     ).toThrow();
     await finish(f);
   });
-  test('valid per-frame paths cannot bypass the shared journal budget by understating total entries', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('valid per-frame paths cannot bypass the shared journal budget by understating total entries', async ({
+    f,
+  }) => {
     await commit(f, 0);
     const r = f.latest().paths(),
       snapshot = f.session.snapshot(),
@@ -475,7 +416,6 @@ describe('worker captured path journals', () => {
         { motion: { maxEntries: 4096 }, paths: { maxEntries: 4096 } },
       ),
     ).toThrow(/budget|bounded/);
-    await finish(f);
   });
   test('public decoder still validates complete snapshots while metadata decoder agrees on valid input', () => {
     const before = seed(),

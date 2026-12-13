@@ -1,7 +1,7 @@
+import { workerPair, finishWorker as finish } from './tactical-worker-tests.js';
 import { emptySupport } from './tactical-observations.js';
 /** Inert, clone-isolated tactical worker fixtures for both capture modes. */
 import { expect, vi } from 'vitest';
-import { createMicrotaskTransport } from './microtask-transport.js';
 import { MAT } from '../experimental/3d.js';
 import { seed, observe, type Spec } from '../experimental/terrain/terrain-motion.fixtures.js';
 import { type StructuralSnapshot3D } from '../experimental/structural/structural-world-core.js';
@@ -13,8 +13,6 @@ import type {
   TacticalCommit3D,
   TacticalSessionPolicy3D,
 } from '../experimental/tactical/tactical-session-view.js';
-import { createTacticalWorkerClient3D } from '../experimental/tactical/tactical-worker-client.js';
-import { createTacticalWorkerHost3D } from '../experimental/tactical/tactical-worker-host.js';
 import type { Wire } from '../experimental/tactical/tactical-worker-wire.js';
 import type { TacticalPreviewCapture3D } from '../experimental/tactical/tactical-preview-capture.js';
 
@@ -31,13 +29,6 @@ export function workerFixture(kind: 'motion' | 'paths') {
       policy?: TacticalSessionPolicy3D<Game>;
     } = {},
   ) {
-    const {
-      ports,
-      sent,
-      closed,
-      setRewrite: intercept,
-      deliver,
-    } = createMicrotaskTransport<Wire>();
     let failRead = false;
     const made = vi.fn(),
       cleaned = vi.fn(),
@@ -97,8 +88,8 @@ export function workerFixture(kind: 'motion' | 'paths') {
       kind === 'motion' ? emptySupport : undefined,
     );
     let latest: TacticalCommit3D<Game>;
-    const host = createTacticalWorkerHost3D(
-      ports[1],
+    const pair = workerPair(
+      kind,
       {
         ...session,
         get revision() {
@@ -129,26 +120,16 @@ export function workerFixture(kind: 'motion' | 'paths') {
       (e, c: Game) => {
         e.setGame(c);
       },
-      kind + '-channel',
+      options.timeout,
     );
-    const client = createTacticalWorkerClient3D<Game, Game>(ports[0], {
-      channel: kind + '-channel',
-      worldId: kind + '-world',
-      gameRulesVersion: kind + '-game',
-      timeoutMs: options.timeout,
-    });
     return {
+      ...pair,
       session,
-      host,
-      client,
       read,
       made,
       cleaned,
-      sent,
-      closed,
       latest: () => latest,
-      intercept,
-      deliver: (m: Wire) => deliver(0, m),
+      deliver: (m: Wire) => pair.deliver(0, m),
       failRead: (v: boolean) => {
         failRead = v;
       },
@@ -162,10 +143,6 @@ export function workerFixture(kind: 'motion' | 'paths') {
     const t = f.client.request({ ap: 1 }, horizon, capture);
     expect((await t.result).status).toBe('ready');
     return f.client.commit(t);
-  }
-  async function finish(f: ReturnType<typeof fixture>) {
-    if (f.client.state.status !== 'failed') await f.client.close();
-    await f.host.close();
   }
 
   return { fixture, commit, finish };
