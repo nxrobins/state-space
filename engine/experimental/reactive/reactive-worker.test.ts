@@ -1,14 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Mock ports execute tiny reactive jobs; no native Worker/browser/GPU is launched. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D,
-  editReactiveMaterialBlock3D,
-  createReactiveWorldSnapshot3D,
   createReactiveDomainsSnapshot3D,
   createReactiveSession3D,
   createReactiveMaterialTransport3D,
@@ -37,9 +34,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const catalog = defaultReactiveMaterialCatalog3D();
-  for (const m of catalog.propertiesCatalog.materials) m.properties.conductivity = 0;
-  registry = await createReactiveMaterialRegistry3D(catalog);
+  registry = await fixtures.insulatedRegistry();
 });
 type Game = {
   ap: number;
@@ -93,15 +88,9 @@ const policy: ReactiveSessionPolicy3D<Game> = {
   },
 };
 function initial(): ReactiveSessionInitial3D<Game> {
-  const block = editReactiveMaterialBlock3D(
-    registry,
-    createReactiveMaterialBlock3D(registry, { width: 5, height: 2, depth: 1 }),
-    [{ kind: 'place', x: 0, y: 1, z: 0, material: MAT.SAND, thermal: 70 }],
-  ).block;
-  const domains = createReactiveDomainsSnapshot3D(
-    registry,
-    createReactiveWorldSnapshot3D(registry, block, 3),
-  );
+  const edits = [fixtures.place(0, 1, 0, MAT.SAND, 70)];
+  const start = fixtures.world(registry, { width: 5, height: 2, depth: 1 }, edits, 3);
+  const domains = createReactiveDomainsSnapshot3D(registry, start);
   const stub = createReactiveSession3D(registry, {
     worldId: 'worker-world',
     gameRulesVersion: 'worker-game-1',
@@ -375,6 +364,7 @@ describe('bounded reactive worker authority', () => {
     await a.b.settle(ta.result);
     await b.b.settle(tb.result);
     expect(await a.b.settle(a.client.commit(ta))).toEqual(await b.b.settle(b.client.commit(tb)));
+    recordComparison('worker-continued-transport', b.client.snapshot());
     await done(a);
     await done(b);
   });

@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share material setup, world construction and bounded preview helpers in
+  reactive tests. Keep the per-scene inputs and expectations in each suite (#162).
+
 - Share supervised report setup and history recording across six crossing
   checks, keeping the scene rules and comparison criteria in each driver (#161).
 

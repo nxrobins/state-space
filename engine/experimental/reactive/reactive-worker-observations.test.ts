@@ -1,13 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Exact tiny observations and mock ports; old M5/native execution remains held. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
@@ -29,9 +27,7 @@ import type { ReactiveWorkerWire3D } from './reactive-worker-wire.js';
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  const base = await createReactiveMaterialRegistry3D(c),
+  const base = await fixtures.insulatedRegistry(),
     wood = base.material(MAT.WOOD);
   r = await base.extend([
     { ...wood, id: 200, name: 'resin', properties: { ...wood.properties, fuel_energy: 120 } },
@@ -39,13 +35,7 @@ beforeAll(async () => {
 });
 type Game = { ap: number };
 type V = [number, number, number];
-const place = (
-  x = 0,
-  y = 1,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([0, 1, 0], MAT.STONE, 70);
 const bond = (x: number, bonded = true): ReactiveMaterialEdit3D => ({
   kind: 'bond',
   x,
@@ -60,10 +50,10 @@ const bridge = () => [
   { kind: 'anchor', x: 0, y: 1, z: 0, anchored: true } as ReactiveMaterialEdit3D,
 ];
 function initial(edits = bridge()) {
-  const b = edit(r, block(r, { width: 5, height: 3, depth: 1 }), edits).block;
-  const flask = edit(r, block(r, { width: 1, height: 2, depth: 1 }), [
+  const b = fixtures.editedBlock(r, { width: 5, height: 3, depth: 1 }, edits);
+  const flask = fixtures.editedBlock(r, { width: 1, height: 2, depth: 1 }, [
     place(0, 1, 0, MAT.WATER),
-  ]).block;
+  ]);
   return {
     worldId: 'observations',
     gameRulesVersion: 'observations-1',
@@ -78,12 +68,7 @@ const cellBox = (x: number, y = 1) => ({
 });
 const fit: ReactiveWorkerQuery3D = { kind: 'fit', request: { box: cellBox(4) } };
 const finish = (job: ReactiveChangeJob3D, work = 64) => {
-  let n = 0;
-  while (job.progress().status === 'running') {
-    if (++n > 10000) throw Error('Tiny diagnostic bound');
-    job.advance(work);
-  }
-  return job.result();
+  return fixtures.finishJob(job, work, 10000, 'Tiny diagnostic bound').result();
 };
 function endpoints(command: ReactiveSessionCommand3D<Game> = cut, init = initial(), ticks = 0) {
   const s = session(r, init),
@@ -360,6 +345,7 @@ describe('reactive worker observations', () => {
     expect(c.channels).toEqual(p.channels);
     expect(c.to.kind).toBe('committed');
     expect(p.to.kind).toBe('preview');
+    recordComparison('worker-observations', [p, c]);
     await close(f);
   });
   test('worker report matches the direct resumable diagnostic exactly', async () => {

@@ -1,10 +1,10 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny speculative gameplay over exact reactive kernels; old runtime remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
@@ -29,9 +29,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 type Game = {
   ap: number;
@@ -42,19 +40,15 @@ type Game = {
 const game = (): Game => ({ ap: 2, turn: 0, rng: 1, units: [{ id: 'earth', x: 1, y: 1, z: 0 }] });
 const p = { x: 0, y: 0, z: 0 },
   shape = { width: 3, height: 3, depth: 1 };
-const place = (
-  x = 0,
-  y = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z: 0, material, thermal });
+const place = (x = 0, y = 0, material: number = MAT.STONE, thermal = 70) =>
+  fixtures.place(x, y, 0, material, thermal);
 function initial(
   edits: ReactiveMaterialEdit3D[] = [place()],
   tick = 0,
   reservoirEdits: ReactiveMaterialEdit3D[] = [],
 ): ReactiveSessionInitial3D<Game> {
-  const a = world(r, edit(r, block(r, shape), edits).block, tick),
-    b = world(r, edit(r, block(r, shape), reservoirEdits).block, tick);
+  const a = fixtures.world(r, shape, edits, tick),
+    b = fixtures.world(r, shape, reservoirEdits, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
   return {
     worldId: 'mission',
@@ -71,12 +65,7 @@ const valid = (s: ReactiveSessionSnapshot3D<Game>) =>
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
   create(r, input, { validateGame: valid, ...policy });
 function finish(b: ReactiveBranch3D<Game>, budget = 7) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 50000) throw Error('Tiny preview exceeded its work bound.');
-    b.advance(budget);
-  }
-  return b.inspect();
+  return fixtures.finishBranch(b, budget, 50000, 'Tiny preview exceeded its work bound.').inspect();
 }
 const spend = (ap = 1): ReactiveSessionCommand3D<Game> => ({
   kind: 'game',
@@ -201,6 +190,7 @@ describe('atomic reactive ability previews', () => {
       direct.commitTick(j);
       g = nextGame({ game: g });
     }
+    recordComparison('session-budget-one', preview);
     expect(preview.state.domains).toEqual(direct.snapshot());
     expect(preview.state.game).toEqual(g);
     expect(preview.base).toEqual(s.revision);
@@ -317,6 +307,7 @@ describe('atomic reactive ability previews', () => {
     expect(bad.progress().status).toBe('failed');
     finish(sibling);
     s.commit(sibling);
+    recordComparison('session-failed-sibling', [bad.progress(), s.snapshot()]);
     expect(s.snapshot().game.ap).toBe(2);
   });
   test('the first advance seals preparation without destroying a valid candidate on a later enqueue', () => {

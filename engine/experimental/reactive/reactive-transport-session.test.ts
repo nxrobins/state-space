@@ -1,16 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { createReactiveTransportMovementAccess3D as expand } from './reactive-transport-motion.js';
 /** Tiny executed transport transactions. Old M5/native/GPU workloads remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as world,
-  createConstrainedReactiveWorldSnapshot3D as heldWorld,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
   createReactiveMaterialTransport3D as control,
@@ -40,9 +35,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 type V = [number, number, number];
 type Game = {
@@ -52,18 +45,8 @@ type Game = {
 };
 type Context = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceCommand']>>[0];
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-const place = (
-  cell: V = [1, 3, 2],
-  material: number = MAT.SAND,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({
-  kind: 'place',
-  x: cell[0],
-  y: cell[1],
-  z: cell[2],
-  material,
-  thermal,
-});
+const place = (cell: V = [1, 3, 2], material: number = MAT.SAND, thermal = 70) =>
+  fixtures.place(cell[0], cell[1], cell[2], material, thermal);
 const seed = (
   cell: V = [1, 3, 2],
   velocityQ: V = [Q, 0, 0],
@@ -166,8 +149,7 @@ function fixture(
   holds?: ReactiveHold3D[],
 ) {
   expect(size.width * size.height * size.depth).toBeLessThanOrEqual(125);
-  const b = edit(r, block(r, size), edits).block,
-    w = holds ? heldWorld(r, b, tick, holds) : world(r, b, tick);
+  const w = fixtures.world(r, size, edits, tick, holds);
   const initial = {
     worldId: 'transport-ability',
     gameRulesVersion: 'ability-1',
@@ -183,12 +165,7 @@ function fixture(
   };
 }
 function finish(b: ReactiveBranch3D<Game>, work = 7) {
-  let n = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++n > 6000) throw Error('Tiny branch work limit');
-    b.advance(work);
-  }
-  return b;
+  return fixtures.finishBranch(b, work, 6000, 'Tiny branch work limit');
 }
 function finishJob(j: ReturnType<typeof job>) {
   let n = 0;

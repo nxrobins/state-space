@@ -1,4 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Real tiny reactive paths and shared actor arithmetic; native/M5 stepping held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -8,11 +10,6 @@ import { createTerrainBody3D } from '../terrain/terrain-body.js';
 import { moveTerrainActors3D } from '../gameplay/actor-movement.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
   createReactiveBody3D as body,
@@ -36,9 +33,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  registry = await createReactiveMaterialRegistry3D(c);
+  registry = await fixtures.insulatedRegistry();
 });
 type V = [number, number, number];
 type Game = {
@@ -55,33 +50,19 @@ const vector = (axis: number, amount: number): V => {
 };
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
 const shape = { width: 5, height: 5, depth: 5 };
-const place = (
-  x = 1,
-  y = 3,
-  z = 2,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([1, 3, 2], MAT.STONE, 70);
 const platform: ReactiveTranslationRequest3D = { cells: [[1, 3, 2]], path: [[1, 0, 0]] };
 function initial(edits: ReactiveMaterialEdit3D[] = [], dimensions = shape) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
   return {
     worldId: 'group-room',
     gameRulesVersion: 'group-game-1',
-    domains: domains(
-      registry,
-      world(registry, edit(registry, block(registry, dimensions), edits).block),
-    ),
+    domains: domains(registry, fixtures.world(registry, dimensions, edits)),
     game: { ap: 2, units: [], commands: [] } as Game,
   };
 }
 function finish(b: ReactiveBranch3D<Game>) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny fixture bound');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture bound');
 }
 function actor(
   view: ReactiveGameplayGeometry3D,
@@ -734,6 +715,7 @@ describe('reactive serial actor movement', () => {
         results.push(out);
         units = copy ? JSON.parse(JSON.stringify(out.bodies)) : out.bodies;
       }
+      if (copy) recordComparison('actors-eight-steps', results);
       return results;
     };
     expect(run(false)).toEqual(run(false));

@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import {
   liftAndTurn,
   outAndBack,
@@ -11,10 +12,7 @@ import { createReactiveTranslationMovementAccess3D as expand } from './reactive-
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
@@ -36,21 +34,13 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 type V = [number, number, number];
 type Game = { ap: number; turn: number; body: ReactiveBody3D | null };
 type Context = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceCommand']>>[0];
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
-const place = (
-  x = 2,
-  y = 2,
-  z = 2,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([2, 2, 2], MAT.STONE, 70);
 const shape = { width: 5, height: 5, depth: 5 },
   origin = 62;
 const request: ReactiveTranslationRequest3D = { cells: [[2, 2, 2]], path: [[1, 0, 0]] };
@@ -62,17 +52,12 @@ function initial(
   return {
     worldId: 'command-actors',
     gameRulesVersion: 'command-actors-game-1',
-    domains: domains(r, world(r, edit(r, block(r, dimensions), edits).block)),
+    domains: domains(r, fixtures.world(r, dimensions, edits)),
     game: { ap: 2, turn: 0, body: null },
   };
 }
 function finish(b: ReactiveBranch3D<Game>) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny command bound');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny command bound');
 }
 const move = (req = request): ReactiveSessionCommand3D<Game> => {
   expect(req.path.length).toBeLessThanOrEqual(8);

@@ -1,13 +1,12 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny controlled-matter paths and reactive continuation; M5 stepping remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as state,
   readReactiveWorldSnapshot3D as read,
   createReactiveWorld3D as world,
   createReactiveTranslationJob3D as job,
@@ -28,17 +27,8 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
-  const stone = structuredClone(r.material(MAT.STONE));
-  Object.assign(stone.properties, {
-    melt_point: 0,
-    melts_into: 0,
-    latent_heat_melt: 0,
-    freeze_point: 0,
-    boil_point: 0,
-  });
+  r = await fixtures.insulatedRegistry();
+  const stone = fixtures.mechanicalStone(r);
   custom = await r.extend([
     { ...stone, id: 200, name: 'reactive_slab' },
     {
@@ -56,13 +46,7 @@ beforeAll(async () => {
   ]);
 });
 const at = { x: 0, y: 0, z: 0 };
-const place = (
-  x: number,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 20,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placeAlongX;
 function fixture(
   edits: ReactiveMaterialEdit3D[],
   dimensions = { width: 5, height: 1, depth: 1 },
@@ -70,7 +54,7 @@ function fixture(
   tick = 0,
 ) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return state(registry, edit(registry, block(registry, dimensions), edits).block, tick);
+  return fixtures.world(registry, dimensions, edits, tick);
 }
 const request = (
   cells: readonly ReactiveTranslationCoordinate3D[] = [[1, 0, 0]],
@@ -601,6 +585,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     expect(() => w.commitTranslation(j)).toThrow(/complete/);
     j.advance();
     const receipt = w.commitTranslation(j);
+    recordComparison('translation-isolated-commit', [before, w.snapshot(), receipt]);
     expect(receipt.fromRevision).toBe(0);
     expect(receipt.toRevision).toBe(1);
     expect(w.tick).toBe(3);

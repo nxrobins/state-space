@@ -1,4 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny physical contacts only. Old M5/native/GPU runtime stays trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -9,9 +11,7 @@ import { createTacticalSession3D } from '../tactical-session.js';
 import { displacementTrace3D } from '../gameplay/displacement-kernel.js';
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
@@ -33,9 +33,7 @@ holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, warm: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
   warm = await createReactiveMaterialRegistry3D();
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  const base = await createReactiveMaterialRegistry3D(c),
+  const base = await fixtures.insulatedRegistry(),
     wood = base.material(MAT.WOOD);
   r = await base.extend([
     {
@@ -48,13 +46,8 @@ beforeAll(async () => {
 });
 type V = [number, number, number];
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
-const place = (
-  x: number,
-  y: number,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = (x: number, y: number, z = 0, material: number = MAT.STONE, thermal = 70) =>
+  fixtures.place(x, y, z, material, thermal);
 const anchor = (x: number, y: number): ReactiveMaterialEdit3D => ({
   kind: 'anchor',
   x,
@@ -69,26 +62,17 @@ function initial(edits: ReactiveMaterialEdit3D[] = [], shape = column, tick = 0,
   return {
     worldId: 'actors',
     gameRulesVersion: 'actors-game-1',
-    domains: domains(
-      registry,
-      world(registry, edit(registry, block(registry, shape), edits).block, tick),
-      [
-        {
-          id: 'flask',
-          world: world(registry, block(registry, { width: 1, height: 1, depth: 1 }), tick),
-        },
-      ],
-    ),
+    domains: domains(registry, fixtures.world(registry, shape, edits, tick), [
+      {
+        id: 'flask',
+        world: world(registry, block(registry, { width: 1, height: 1, depth: 1 }), tick),
+      },
+    ]),
     game: { ap: 2 },
   };
 }
 function finish<T extends { ap: number }>(b: ReactiveBranch3D<T>) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny work bound');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny work bound');
 }
 function fixture(
   edits: ReactiveMaterialEdit3D[] = [place(0, 2)],
@@ -599,6 +583,7 @@ describe('bounded provenance and atomic game integration', () => {
     expect(s.snapshot()).toEqual(saved);
     s.commit(b);
     expect(s.snapshot().game).toMatchObject({ ap: 1, body: { minQ: vec(0, 2, 0), step: 1 } });
+    recordComparison('actor-commit', s.snapshot());
     expect(s.energyBalance().driftQ).toBe(0n);
   });
   test('rejected crushing rolls back actor terrain AP accounting and revision', () => {

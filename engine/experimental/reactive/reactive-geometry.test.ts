@@ -1,4 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Exact observations on tiny worlds; no old M5 simulation or native runtime. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -11,8 +13,6 @@ import {
 } from '../gameplay/gameplay-geometry.js';
 import { createReactiveGeometry3D } from './reactive-geometry.js';
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
@@ -31,9 +31,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  const base = await createReactiveMaterialRegistry3D(c),
+  const base = await fixtures.insulatedRegistry(),
     wood = base.material(MAT.WOOD),
     oil = base.material(MAT.OIL);
   const fuel = { ...wood, properties: { ...wood.properties, fuel_energy: 120 } };
@@ -51,21 +49,15 @@ const vec = (x: number, y: number, z: number): V => [x * S, y * S, z * S];
 const box = (lo: V, hi: V): GeometryBox3D => ({ minQ: vec(...lo), maxQ: vec(...hi) });
 const unit = box([0, 1, 0], [1, 2, 1]),
   cellBox = box([0, 0, 0], [1, 1, 1]);
-const place = (
-  x = 0,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([0, 0, 0], MAT.STONE, 70);
 function initial(
   edits: ReactiveMaterialEdit3D[] = [],
   tick = 0,
   shape = { width: 3, height: 3, depth: 3 },
   stored: ReactiveMaterialEdit3D[] = [],
 ) {
-  const a = world(r, edit(r, block(r, shape), edits).block, tick),
-    b = world(r, edit(r, block(r, { width: 2, height: 3, depth: 1 }), stored).block, tick);
+  const a = fixtures.world(r, shape, edits, tick),
+    b = fixtures.world(r, { width: 2, height: 3, depth: 1 }, stored, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
   return {
     worldId: 'query-mission',
@@ -78,12 +70,7 @@ type Game = ReturnType<typeof initial>['game'];
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
   create(r, input, policy);
 const finish = (b: ReactiveBranch3D<Game>) => {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny fixture work bound');
-    b.advance(7);
-  }
-  return b.inspect();
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture work bound').inspect();
 };
 const plain = <T extends { stamp: unknown }>(value: T) => {
   const { stamp: _stamp, ...rest } = value;
@@ -429,6 +416,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(s.queries().fit({ box: cellBox }).fits).toBe(true);
     expect(committed.stamp.kind === 'committed' && committed.stamp.revision.revision).toBe(1);
     expect(s.revision.revision).toBe(2);
+    recordComparison('geometry-restore', [old.stamp, preview.stamp, committed.stamp, s.snapshot()]);
     expect(() => b.queries()).toThrow();
   });
   test('discarded failed and stale branches reject new views but retained views remain usable', () => {
