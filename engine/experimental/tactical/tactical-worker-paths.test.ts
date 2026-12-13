@@ -1,20 +1,11 @@
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Serialized path history with inert permutations; no physical/native execution. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
 
-import { type StructuralSnapshot3D } from '../structural/structural-world-core.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
-import type { TacticalCommit3D, TacticalSessionPolicy3D } from './tactical-session-view.js';
-import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
-import { createTacticalWorkerClient3D } from './tactical-worker-client.js';
 import type { Wire } from './tactical-worker-wire.js';
-import type { TacticalPreviewCapture3D } from './tactical-preview-capture.js';
+import { workerFixture } from '../../test-support/tactical-worker-fixture.js';
 import { pathJournalData } from './tactical-worker-paths.js';
 import { motionPathEntries3D, type PathJournal3D } from '../gameplay/path-journal.js';
 import { motionTraceEntries3D } from '../motion-trace.js';
@@ -23,127 +14,8 @@ import { seed, observe, index, type Spec } from '../terrain/terrain-motion.fixtu
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-type Game = { ap: number };
-function fixture(
-  options: {
-    spec?: Spec;
-    terrain?: StructuralSnapshot3D;
-    reservoir?: boolean;
-    timeout?: number;
-    beforeStep?: () => Promise<void>;
-    policy?: TacticalSessionPolicy3D<Game>;
-  } = {},
-) {
-  const { ports, sent, closed, setRewrite: intercept, deliver } = createMicrotaskTransport<Wire>();
-  let failRead = false;
-  const read = vi.fn(),
-    made = vi.fn(),
-    cleaned = vi.fn();
-  const factory: TacticalSimulationFactory3D = (
-    initial,
-    domain,
-    motion,
-    motionLimit,
-    paths,
-    pathLimit,
-  ) => {
-    made({ domain, motion, motionLimit, paths, pathLimit });
-    let state = structuredClone(initial),
-      result: ReturnType<typeof observe>;
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      async step() {
-        await options.beforeStep?.();
-        result = observe(state, options.spec);
-        state = structuredClone(result.after);
-      },
-      snapshot: () => state,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {
-        cleaned(domain);
-      },
-    };
-  };
-  const terrain = options.terrain ?? seed([[1, 0, 1, MAT.SAND]]),
-    reservoir = seed();
-  reservoir.tick = terrain.tick;
-  const session = createTacticalSessionCore3D(
-    {
-      worldId: 'paths-world',
-      gameRulesVersion: 'paths-game',
-      terrain,
-      game: { ap: 2 },
-      reservoirs: options.reservoir ? [{ id: 'flask', terrain: reservoir }] : [],
-    },
-    factory,
-    options.policy,
-    async () => {},
-  );
-  let latest: TacticalCommit3D<Game>;
-  const host = createTacticalWorkerHost3D(
-    ports[1],
-    {
-      ...session,
-      get revision() {
-        return session.revision;
-      },
-      commit(branch) {
-        latest = session.commit(branch);
-        const committed = latest;
-        return {
-          ...committed,
-          paths() {
-            read();
-            if (failRead) throw Error('fixture paths unavailable');
-            return committed.paths();
-          },
-        };
-      },
-    },
-    (e, c: Game) => {
-      e.setGame(c);
-    },
-    'paths-channel',
-  );
-  const client = createTacticalWorkerClient3D<Game, Game>(ports[0], {
-    channel: 'paths-channel',
-    worldId: 'paths-world',
-    gameRulesVersion: 'paths-game',
-    timeoutMs: options.timeout,
-  });
-  return {
-    session,
-    host,
-    client,
-    read,
-    made,
-    cleaned,
-    sent,
-    closed,
-    latest: () => latest,
-    intercept,
-    deliver: (m: Wire) => deliver(0, m),
-    failRead: (v: boolean) => {
-      failRead = v;
-    },
-  };
-}
-async function commit(
-  f: ReturnType<typeof fixture>,
-  horizon = 1,
-  capture: TacticalPreviewCapture3D = { paths: {} },
-) {
-  const t = f.client.request({ ap: 1 }, horizon, capture);
-  expect((await t.result).status).toBe('ready');
-  return f.client.commit(t);
-}
-async function finish(f: ReturnType<typeof fixture>) {
-  if (f.client.state.status !== 'failed') await f.client.close();
-  await f.host.close();
-}
+const { fixture, commit, finish } = workerFixture('paths');
+
 function denseSpec(tick: number): Spec {
   const swaps = new Map<number, [number, number][]>();
   volumeSchedule(tick).forEach((pass, p) => {

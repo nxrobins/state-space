@@ -11,6 +11,7 @@ import {
   type MultiphysicsWorkerTransport3D,
   MULTIPHYSICS_WORKER_BOOTSTRAP_3D,
 } from './worker-wire.js';
+import { browserTransport } from '../browser-transport.js';
 export type MultiphysicsWorkerState3D = { revision: number; snapshot: MultiphysicsSnapshot3D };
 export type MultiphysicsWorkerPreview3D = {
   target: number;
@@ -259,22 +260,7 @@ export function createMultiphysicsWorkerClient3D(
 export function multiphysicsBrowserWorkerTransport3D(
   worker: Worker,
 ): MultiphysicsWorkerTransport3D {
-  return {
-    send: (value) => worker.postMessage(value),
-    close: () => worker.terminate(),
-    subscribe(receive, failed) {
-      const next = (event: MessageEvent) => receive(event.data),
-        error = () => failed(Error('Multiphysics Worker failed.'));
-      worker.addEventListener('message', next);
-      worker.addEventListener('error', error);
-      worker.addEventListener('messageerror', error);
-      return () => {
-        worker.removeEventListener('message', next);
-        worker.removeEventListener('error', error);
-        worker.removeEventListener('messageerror', error);
-      };
-    },
-  };
+  return browserTransport(worker, 'Multiphysics Worker failed.');
 }
 /** Page-side start: create a module Worker from `url`, bootstrap it from `snapshot`, and
  * return its connected client. The Worker module must call serveMultiphysicsWorker3D. */

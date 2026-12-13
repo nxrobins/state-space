@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-12)
 
 ### Added
 
@@ -108,6 +108,10 @@ date of the last change in the section.
 - Dependabot for npm, uv and GitHub Actions (#38).
 
 ### Changed
+
+- Share the collision diagnostic runners and reports across fixed recipes. Use the same
+  chunk ordering, region reads and edit validation for finite and active worlds. Share
+  browser Worker event handling and the tactical capture test setup (#157).
 
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
