@@ -20,6 +20,10 @@ from scripts.verify_browser import run_captured
 def main():
     # Unsupervised workload: an active incident hold stops it before argument parsing or any work.
     assert_runtime_not_blocked(ROOT)
+    return _verify(ROOT, run_captured)
+
+
+def _verify(root, capture):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser-cli', type=Path, required=True)
     parser.add_argument('--node-report', type=Path, default=Path('docs/checkpoints/volume-m1/node-verification.json'))
@@ -33,7 +37,7 @@ def main():
     before = expected['sourceHashes']
 
     def unchanged():
-        return all((ROOT / path).is_file() and hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == digest
+        return all((root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == digest
                    for path, digest in before.items())
 
     if not unchanged():
@@ -49,7 +53,7 @@ def main():
             os.fsync(stream.fileno())
 
     def cli(*arguments, stdin=None):
-        code, stdout, stderr = run_captured([*prefix, '--session', session, '--json', *arguments], stdin=stdin)
+        code, stdout, stderr = capture([*prefix, '--session', session, '--json', *arguments], stdin=stdin)
         commands.append({'arguments': arguments, 'exitCode': code, 'stderr': stderr})
         result = json.loads(stdout) if stdout else {}
         if code or not result.get('success'):
@@ -81,7 +85,7 @@ def main():
         def log_message(self, *_args):
             pass
 
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(ROOT)))
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(root)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     report = {'reportVersion': 1, 'passed': False, 'host': platform.platform(), 'sourceHashes': before}
     journal('started', session=session)

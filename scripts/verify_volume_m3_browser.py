@@ -21,6 +21,10 @@ from scripts.verify_browser import run_captured
 def main():
     from scripts.verification_guard import guarded_entry
     guarded_entry('frames' if '--frames-only' in sys.argv else 'gpu', 600)
+    return _verify(ROOT, run_captured)
+
+
+def _verify(root, capture):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser-cli', type=Path, required=True)
     parser.add_argument('--node-report', type=Path, default=Path('docs/checkpoints/volume-m3/node.json'))
@@ -47,13 +51,13 @@ def main():
     else:
         reference_paths += ['examples/volume-lab/scenes.js', 'examples/first-person/scene.js']
     reference_hashes = {p: expected['sourceHashes'][p] for p in reference_paths}
-    if not all(hashlib.sha256((ROOT / p).read_bytes()).hexdigest() == h for p, h in reference_hashes.items()):
+    if not all(hashlib.sha256((root / p).read_bytes()).hexdigest() == h for p, h in reference_hashes.items()):
         raise ValueError('CPU reference inputs changed; regenerate the Node reference.')
-    sources = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in expected['sourceHashes']}
+    sources = {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in expected['sourceHashes']}
 
 
     def unchanged():
-        return all((ROOT / p).is_file() and hashlib.sha256((ROOT / p).read_bytes()).hexdigest() == h
+        return all((root / p).is_file() and hashlib.sha256((root / p).read_bytes()).hexdigest() == h
                    for p, h in sources.items())
 
     if not unchanged():
@@ -69,7 +73,7 @@ def main():
             os.fsync(stream.fileno())
 
     def cli(*arguments, stdin=None):
-        code, stdout, stderr = run_captured([*prefix, '--session', session, '--json', *arguments], stdin=stdin)
+        code, stdout, stderr = capture([*prefix, '--session', session, '--json', *arguments], stdin=stdin)
         commands.append({'arguments': arguments, 'exitCode': code, 'stderr': stderr})
         result = json.loads(stdout) if stdout else {}
         if code or not result.get('success'):
@@ -101,7 +105,7 @@ def main():
         def log_message(self, *_args):
             pass
 
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(ROOT)))
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Handler, directory=str(root)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     report = {'version': 1, 'passed': False, 'recordedAt': time.time(), 'host': platform.platform(), 'sourceHashes': sources, 'referenceInputHashes': reference_hashes, 'nodeReferenceReceiptHash': hashlib.sha256(args.node_report.read_bytes()).hexdigest()}
     journal('started', session=session)
@@ -120,9 +124,9 @@ def main():
         if args.frames or args.frames_only:
             report['frames'] = job('return await window.cavern.runBenchmark();')
             frames = report['frames']
-            frames['nodeExact'] = (frames.get('initial') == json.loads(gzip.decompress((ROOT / expected['fixtures']['game-initial']['path']).read_bytes())) and
-                                   frames.get('final') == json.loads(gzip.decompress((ROOT / expected['fixtures']['game-final']['path']).read_bytes())) and
-                                   frames.get('commands') == json.loads(gzip.decompress((ROOT / expected['fixtures']['commands']['path']).read_bytes())))
+            frames['nodeExact'] = (frames.get('initial') == json.loads(gzip.decompress((root / expected['fixtures']['game-initial']['path']).read_bytes())) and
+                                   frames.get('final') == json.loads(gzip.decompress((root / expected['fixtures']['game-final']['path']).read_bytes())) and
+                                   frames.get('commands') == json.loads(gzip.decompress((root / expected['fixtures']['commands']['path']).read_bytes())))
             cli('screenshot', str((args.output / 'measured.png').resolve()))
         report['browserErrors'] = cli('errors').get('errors', [])
         report['sourceUnchanged'] = unchanged()
