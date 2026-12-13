@@ -1,0 +1,148 @@
+name: Worker query comparison
+on:
+  push:
+    branches: ['codex/worker-query-pilot-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired worker query contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 1b0fb9ac5117296bb078e1c916b58dc82cae3112
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: e260d874b226406e4641a5e0258bca0db78295fd
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install, build and instrument both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+          python - <<'PY'
+          from pathlib import Path
+          probe=Path('probe/.github/observations.ts').read_text()
+          for v in ('prior','revised'):
+              p=Path(v)/'engine/test-support/microtask-transport.ts'
+              s=p.read_text()
+              watch='globalThis.__wireObservation?.'
+              for old,new in [
+                  ("events?.push(['open', id]);", "events?.push(['open', id]); "+watch+"('open',id,-1);"),
+                  ('const output = rewrite ? rewrite(message, side) : message;', """
+                  globalThis.__wireObservation?.('send',id,side,message);
+                  let output;
+                  try { output = rewrite ? rewrite(message, side) : message; }
+                  catch(e){ globalThis.__wireObservation?.('sendError',id,side,e); throw e; }
+                  globalThis.__wireObservation?.(output===null ? 'withheld':'outgoing',id,side,output??message);
+                  """),
+                  ('if (!closed[1 - side]) callbacks[1 - side](structuredClone(output));',
+                   "if (!closed[1 - side]) { "+watch+"('receive',id,1-side,output); callbacks[1 - side](structuredClone(output)); }"),
+                  ('callbacks[side] = receive;', watch+"('subscribe',id,side); callbacks[side] = receive;"),
+                  ('callbacks[side] = () => {};',watch+"('unsubscribe',id,side); callbacks[side] = () => {};"),
+                  ('closed[side] = true;', watch+"('close',id,side); closed[side] = true;"),
+                  ('=> callbacks[side](structuredClone(value)),',"=> { "+watch+"('manual',id,side,value); return callbacks[side](structuredClone(value)); },"),
+                  ("=> faults[side](Error('Disconnected')),","=> { "+watch+"('fault',id,side); return faults[side](Error('Disconnected')); },"),
+              ]:
+                  assert s.count(old)==1,old
+                  s=s.replace(old,new)
+              p.write_text(s)
+              p=Path(v)/'engine/test-support/worker-bus.ts'
+              s=p.read_text()
+              for old,new in [
+                  ('const tasks: Task[] = [],',watch+"('open',0,-1); const tasks: Task[] = [],"),
+                  ('if (!closed[side]) receive[side](structuredClone(value));',
+                   "if (!closed[side]) { "+watch+"('receive',0,side,value); receive[side](structuredClone(value)); }"),
+                  ('const message = structuredClone(raw) as M;', 'const message = structuredClone(raw) as M; '+watch+"('send',0,side,message);"),
+                  ('if (mapped === null) return;',watch+"(mapped===null?'withheld':'outgoing',0,side,mapped??message); if (mapped === null) return;"),
+                  ('receive[side] = next;',watch+"('subscribe',0,side); receive[side] = next;"),
+                  ('removed[side] = true;',watch+"('unsubscribe',0,side); removed[side] = true;"),
+                  ('closed[side] = true;',watch+"('close',0,side); closed[side] = true;"),
+                  ('const task = tasks.shift();','const task = tasks.shift(); '+watch+"('poll',0,-1,task?.kind);"),
+              ]:
+                  assert s.count(old)==1,old
+                  s=s.replace(old,new)
+              p.write_text(s)
+              for file in ["engine/experimental/tactical/tactical-worker-queries.test.ts","engine/experimental/tactical/tactical-worker-preview-queries.test.ts","engine/experimental/reactive/reactive-worker-observations.test.ts","engine/test-support/tactical-query-fixture.ts"]:
+                  p=Path(v)/file
+                  lines=p.read_text().splitlines()
+                  s='\n'.join(row.replace('expect(',f"globalThis.__observer('{file}',{i}, ") for i,row in enumerate(lines,1))
+                  if file.endswith('.test.ts'):
+                      s+='\n'+probe.replace('SUITE_FILE',p.name[:-8])
+                  p.write_text(s)
+          PY
+      - name: Paired guarded CPU checks
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Pass $i $version"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/tactical/tactical-worker-queries.test.ts engine/experimental/tactical/tactical-worker-preview-queries.test.ts engine/experimental/reactive/reactive-worker-observations.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+            for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import Counter
+          files=list(Path('traces').glob('1.*.json'))
+          assert len(files)==3
+          total=0
+          for f in files:
+              passes=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.'+f.name[2:]))
+                  for event in events:
+                      event.pop('line',None)
+                      event.pop('file',None)
+                      assert event.get('test')
+                  passes.append(events)
+              print(f.name,Counter(e['kind'] for e in events),Counter(e['name'] for e in events if e['kind']=='transport'))
+              assert all(any(e['kind']==k for e in events) for k in ('assertion','case','transport'))
+              total+=sum(e['kind']=='case' for e in events)
+              for current in passes[1:]:
+                  if passes[0]!=current:
+                      for j,(a,b) in enumerate(zip(passes[0],current)):
+                          if a!=b:
+                              print(j,a,b)
+                              break
+                  assert passes[0]==current
+          assert total==86
+          PY
+      - name: Check the same failures with four isolated faults per revision
+        if: success() || failure()
+        run: python probe/.github/controls.py
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-query-comparison
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
