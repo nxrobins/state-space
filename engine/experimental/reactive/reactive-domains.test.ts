@@ -1,14 +1,10 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny real reactive kernels only; legacy physical execution remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as snapshot,
   createConstrainedReactiveWorldSnapshot3D as constrained,
   createReactiveDomainsSnapshot3D as domains,
   readReactiveDomainsSnapshot3D as read,
@@ -31,9 +27,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
   custom = await r.extend([
     {
       ...structuredClone(r.material(MAT.STONE)),
@@ -53,15 +47,9 @@ beforeAll(async () => {
 });
 const p = { x: 0, y: 0, z: 0 },
   dims = { width: 3, height: 3, depth: 1 };
-const place = (
-  x = 0,
-  y = 0,
-  z = 0,
-  material: number = MAT.WATER,
-  thermal = 40,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([0, 0, 0], MAT.WATER, 40);
 const state = (edits: ReactiveMaterialEdit3D[] = [], shape = dims, tick = 0, registry = r) =>
-  snapshot(registry, edit(registry, block(registry, shape), edits).block, tick);
+  fixtures.world(registry, shape, edits, tick);
 function setup(primary = state([place()]), flask = state(), registry = r): ReactiveDomainSet3D {
   expect(primary.block.packedCells.length + flask.block.packedCells.length).toBeLessThanOrEqual(
     125,
@@ -79,12 +67,9 @@ function finish<T>(
   j: { progress(): { status: string }; advance(work?: number): unknown; result(): T },
   budget = 7,
 ): T {
-  let calls = 0;
-  while (j.progress().status === 'running') {
-    if (++calls > 20 * 125 * 8 + 512) throw Error('Tiny domain job exceeded its work bound.');
-    j.advance(budget);
-  }
-  return j.result();
+  return fixtures
+    .finishJob(j, budget, 20 * 125 * 8 + 512, 'Tiny domain job exceeded its work bound.')
+    .result();
 }
 function exchange(s: ReactiveDomainSet3D, req = request(), budget = 1) {
   const j = s.prepareTransfer(req);

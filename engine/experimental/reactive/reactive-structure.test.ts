@@ -1,11 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny new CPU graph kernel only. Existing M5/global-world execution stays trapped. */
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   readReactiveMaterialBlock3D as read,
@@ -29,18 +29,8 @@ import { startPerStepOracleStructureJob3D } from './reactive-structure.per-step-
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const catalog = defaultReactiveMaterialCatalog3D();
-  for (const m of catalog.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(catalog);
-  const stone = structuredClone(r.material(MAT.STONE));
-  // Mechanical-only custom fixtures must not inherit stone's paired lava edge.
-  Object.assign(stone.properties, {
-    melt_point: 0,
-    melts_into: 0,
-    latent_heat_melt: 0,
-    freeze_point: 0,
-    boil_point: 0,
-  });
+  r = await fixtures.insulatedRegistry();
+  const stone = fixtures.mechanicalStone(r);
   custom = await r.extend([
     {
       ...stone,
@@ -69,13 +59,7 @@ beforeAll(async () => {
   ]);
 });
 const at = { x: 0, y: 0, z: 0 };
-const place = (
-  x: number,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 20,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placeAlongX;
 const bond = (x: number, y = 0, z = 0, direction = 1): ReactiveMaterialEdit3D => ({
   kind: 'bond',
   x,
@@ -90,7 +74,7 @@ function fixture(
   registry = r,
 ) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return edit(registry, block(registry, dimensions), edits).block;
+  return fixtures.editedBlock(registry, dimensions, edits);
 }
 function settle(input: ReactiveMaterialBlock3D, budget = 64, registry = r) {
   const j = job(registry, input);

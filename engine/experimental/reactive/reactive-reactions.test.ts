@@ -1,12 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny local CPU kernels only: no world stepping or structural solves. */
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   readReactiveMaterialBlock3D,
   MAT,
@@ -24,9 +23,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, conductive: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
   conductive = await createReactiveMaterialRegistry3D();
 });
 const at = { x: 0, y: 0, z: 0 };
@@ -36,7 +33,7 @@ function room(
   registry = r,
   fill: number = MAT.AIR,
 ) {
-  return state(registry, edit(registry, block(registry, size, fill), edits).block);
+  return state(registry, fixtures.editedBlock(registry, size, edits, fill));
 }
 function hot(thermal = 181): ReactiveMaterialEdit3D {
   return { ...at, kind: 'place', material: MAT.WOOD, thermal };

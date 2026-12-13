@@ -1,14 +1,12 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny saved constraints and real reactive ticks; old M5 runtime stays trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as state,
   createConstrainedReactiveWorldSnapshot3D as constrained,
   readReactiveWorldSnapshot3D as read,
   createReactiveWorldTickJob3D as job,
@@ -28,18 +26,8 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
-  const stone = structuredClone(r.material(MAT.STONE));
-  Object.assign(stone.properties, {
-    melt_point: 0,
-    melts_into: 0,
-    latent_heat_melt: 0,
-    freeze_point: 0,
-    boil_point: 0,
-    softening: 20,
-  });
+  r = await fixtures.insulatedRegistry();
+  const stone = fixtures.mechanicalStone(r, { softening: 20 });
   custom = await r.extend([
     { ...stone, id: 200, name: 'heat_weak_stone' },
     {
@@ -51,13 +39,7 @@ beforeAll(async () => {
   ]);
 });
 const at = { x: 0, y: 0, z: 0 };
-const place = (
-  x: number,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 20,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placeAlongX;
 function fixture(
   edits: ReactiveMaterialEdit3D[] = [place(0)],
   dimensions = { width: 2, height: 3, depth: 1 },
@@ -65,7 +47,7 @@ function fixture(
   tick = 0,
 ) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return state(registry, edit(registry, block(registry, dimensions), edits).block, tick);
+  return fixtures.world(registry, dimensions, edits, tick);
 }
 const hold = (
   expiresAtTick = 2,
@@ -73,12 +55,7 @@ const hold = (
   cells: ReactiveHoldRequest3D['cells'] = [[0, 0, 0]],
 ): ReactiveHoldRequest3D => ({ id, expiresAtTick, cells });
 function finish(j: ReactiveWorldTickJob3D, budget = 7) {
-  let calls = 0;
-  while (j.progress().status === 'running') {
-    if (++calls > 20 * 125 + 64) throw Error('Tiny fixture work bound exceeded.');
-    j.advance(budget);
-  }
-  return j.result();
+  return fixtures.finishJob(j, budget, 20 * 125 + 64, 'Tiny fixture work bound exceeded.').result();
 }
 function tick(w: ReactiveWorld3D, budget = 7) {
   const j = w.prepareTick();

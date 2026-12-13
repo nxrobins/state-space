@@ -1,13 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Integrated tiny reactive worlds; old M5 runtime is explicitly trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveEvolutionState3D,
   advanceReactiveEvolution3D,
   createReactiveStructureJob3D,
@@ -27,33 +25,22 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const catalog = defaultReactiveMaterialCatalog3D();
-  for (const m of catalog.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(catalog);
+  r = await fixtures.insulatedRegistry();
 });
 const at = { x: 0, y: 0, z: 0 };
-const place = (
-  x: number,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 20,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placeAlongX;
 function fixture(
   edits: ReactiveMaterialEdit3D[] = [],
   dimensions = { width: 2, height: 2, depth: 1 },
   tick = 0,
 ) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return state(r, edit(r, block(r, dimensions), edits).block, tick);
+  return fixtures.world(r, dimensions, edits, tick);
 }
 function finish(j: ReactiveWorldTickJob3D, budget = 64) {
-  let calls = 0;
-  while (j.progress().status === 'running') {
-    if (++calls > 20 * 125 + 64) throw Error('Tiny fixture exceeded its work bound.');
-    j.advance(budget);
-  }
-  return j.result();
+  return fixtures
+    .finishJob(j, budget, 20 * 125 + 64, 'Tiny fixture exceeded its work bound.')
+    .result();
 }
 function advance(s: ReactiveWorldSnapshot3D, budget = 64) {
   return finish(job(r, s), budget);

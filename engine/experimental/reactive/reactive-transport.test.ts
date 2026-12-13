@@ -1,15 +1,10 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny real reactive trajectories; native and old M5 stepping remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as world,
-  createConstrainedReactiveWorldSnapshot3D as constrained,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
   reactiveMaterialEnergyLedger3D as ledger,
@@ -33,9 +28,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
   custom = await r.extend([
     { ...r.material(MAT.SMOKE), id: 200, name: 'mist' },
     {
@@ -71,18 +64,8 @@ const vector = (axis: number, n: number): V => {
   return v;
 };
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-const place = (
-  cell: V = center,
-  material: number = MAT.SAND,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({
-  kind: 'place',
-  x: cell[0],
-  y: cell[1],
-  z: cell[2],
-  material,
-  thermal,
-});
+const place = (cell: V = center, material: number = MAT.SAND, thermal = 70) =>
+  fixtures.place(cell[0], cell[1], cell[2], material, thermal);
 const index = (s: ReactiveMaterialTransport3D, c: V) =>
   c[0] + s.world.block.width * (c[1] + s.world.block.height * c[2]);
 function fixture(
@@ -94,8 +77,7 @@ function fixture(
   policy: ReactiveSessionPolicy3D<Game> = {},
 ) {
   expect(size.width * size.height * size.depth).toBeLessThanOrEqual(125);
-  const b = edit(registry, block(registry, size), edits).block;
-  const w = holds ? constrained(registry, b, tick, holds) : world(registry, b, tick);
+  const w = fixtures.world(registry, size, edits, tick, holds);
   const initial = {
     worldId: 'transport-fixture',
     gameRulesVersion: 'test-1',
@@ -124,12 +106,7 @@ function single(
   return { ...f, state: create(registry, f.view, [{ id: 'gust', cell, velocityQ }]) };
 }
 function finish(b: ReactiveBranch3D<Game>) {
-  let n = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++n > 6000) throw Error('Tiny work budget');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 6000, 'Tiny work budget');
 }
 function observedTick(
   edits = [place()],

@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny executed-path checks. Old M5, native and GPU execution remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
@@ -8,7 +9,6 @@ import { reactiveTickMovementSource3D, bindReactiveTickMovement3D } from './reac
 import { REACTIVE_EVOLUTION_RULES_3D, startReactiveEvolutionJob3D } from './reactive-evolution.js';
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
@@ -36,18 +36,12 @@ holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, warm: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
   warm = await createReactiveMaterialRegistry3D();
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 const shape = { width: 3, height: 3, depth: 1 },
   capture: ReactiveTickOptions3D = { motion: { maxEntries: 8192 } };
-const place = (
-  x = 0,
-  y = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z: 0, material, thermal });
+const place = (x = 0, y = 0, material: number = MAT.STONE, thermal = 70) =>
+  fixtures.place(x, y, 0, material, thermal);
 const state = (
   edits: ReactiveMaterialEdit3D[] = [place()],
   absoluteTick = 0,
@@ -55,18 +49,13 @@ const state = (
   registry = r,
 ) => {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return world(registry, edit(registry, block(registry, dimensions), edits).block, absoluteTick);
+  return fixtures.world(registry, dimensions, edits, absoluteTick);
 };
 function finish<J extends { progress(): { status: string }; advance(work?: number): unknown }>(
   job: J,
   work = 7,
 ): J {
-  let calls = 0;
-  while (job.progress().status === 'running') {
-    if (++calls > 10000) throw Error('Tiny job work bound');
-    job.advance(work);
-  }
-  return job;
+  return fixtures.finishJob(job, work, 10000, 'Tiny job work bound');
 }
 const run = (s = state(), options = capture, work = 7, registry = r) =>
   finish(tick(registry, s, options), work);
@@ -92,12 +81,7 @@ function input(absoluteTick = 0, edits: ReactiveMaterialEdit3D[] = [place()]) {
 }
 type Game = ReturnType<typeof input>['game'];
 function ready(b: ReactiveBranch3D<Game>, work = 7) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny branch work bound');
-    b.advance(work);
-  }
-  return b;
+  return fixtures.finishBranch(b, work, 10000, 'Tiny branch work bound');
 }
 
 describe('executed reactive motion and bounded preview provenance', () => {
