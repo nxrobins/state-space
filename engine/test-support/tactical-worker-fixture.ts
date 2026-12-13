@@ -1,4 +1,4 @@
-import { workerPair, finishWorker as finish } from './tactical-worker-tests.js';
+import { workerPair, reportInput, finishWorker as finish } from './tactical-worker-tests.js';
 import { emptySupport } from './tactical-observations.js';
 /** Inert, clone-isolated tactical worker fixtures for both capture modes. */
 import { expect, vi } from 'vitest';
@@ -13,7 +13,6 @@ import type {
   TacticalCommit3D,
   TacticalSessionPolicy3D,
 } from '../experimental/tactical/tactical-session-view.js';
-import type { Wire } from '../experimental/tactical/tactical-worker-wire.js';
 import type { TacticalPreviewCapture3D } from '../experimental/tactical/tactical-preview-capture.js';
 
 export type Game = { ap: number };
@@ -75,13 +74,7 @@ export function workerFixture(kind: 'motion' | 'paths') {
       reservoir = seed();
     reservoir.tick = terrain.tick;
     const session = createTacticalSessionCore3D(
-      {
-        worldId: kind + '-world',
-        gameRulesVersion: kind + '-game',
-        terrain,
-        game: { ap: 2 },
-        reservoirs: options.reservoir ? [{ id: 'flask', terrain: reservoir }] : [],
-      },
+      reportInput(kind, terrain, options.reservoir ? reservoir : undefined),
       factory,
       options.policy,
       async () => {},
@@ -90,11 +83,8 @@ export function workerFixture(kind: 'motion' | 'paths') {
     let latest: TacticalCommit3D<Game>;
     const pair = workerPair(
       kind,
+      session,
       {
-        ...session,
-        get revision() {
-          return session.revision;
-        },
         commit(branch) {
           latest = session.commit(branch);
           const committed = latest;
@@ -124,12 +114,10 @@ export function workerFixture(kind: 'motion' | 'paths') {
     );
     return {
       ...pair,
-      session,
       read,
       made,
       cleaned,
       latest: () => latest,
-      deliver: (m: Wire) => pair.deliver(0, m),
       failRead: (v: boolean) => {
         failRead = v;
       },

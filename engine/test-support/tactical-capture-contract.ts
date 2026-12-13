@@ -1,7 +1,7 @@
 import type { MotionJournal3D } from '../experimental/motion-trace.js';
 import type { PathJournal3D } from '../experimental/gameplay/path-journal.js';
 import { expect, vi } from 'vitest';
-import type { Wire } from '../experimental/tactical/tactical-worker-wire.js';
+import type { Spec } from '../experimental/terrain/terrain-motion.fixtures.js';
 import { workerFixture } from './tactical-worker-fixture.js';
 import { recordComparison } from './comparison.js';
 
@@ -14,6 +14,14 @@ export function captureContract<K extends keyof Reports>(kind: K) {
     fixture,
     commit,
     finish,
+    roundTrip(a: number): Spec {
+      return {
+        swaps: new Map([
+          [1, [[a, a + 4]]],
+          [15, [[a, a + 4]]],
+        ]),
+      };
+    },
     async reportIdentity() {
       const f = fixture({ reservoir: true });
       await f.client.ready;
@@ -93,10 +101,7 @@ export function captureContract<K extends keyof Reports>(kind: K) {
         await f.client.ready;
         const c = await commit(f, 2),
           before = f.client.snapshot();
-        f.intercept((m, side) => {
-          if (side === 1 && m.kind === kind) mutate(m.payload as Reports[K]);
-          return m;
-        });
+        f.changeReply(kind, mutate);
         await expect(f.client[kind](c)).rejects.toThrow();
         expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
         expect(f.client.snapshot()).toEqual(before);
@@ -153,14 +158,7 @@ export function captureContract<K extends keyof Reports>(kind: K) {
       const c = await commit(f, 0),
         t = f.client.request({ ap: 0 }, 0);
       await t.result;
-      let held: Wire | undefined;
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === kind) {
-          held = m;
-          return null;
-        }
-        return m;
-      });
+      const held = f.holdReplies(kind);
       const pending = f.client[kind](c);
       await Promise.resolve();
       await Promise.resolve();
@@ -170,8 +168,8 @@ export function captureContract<K extends keyof Reports>(kind: K) {
       expect(() => f.client.request({ ap: 0 }, 0)).toThrow(/in flight/);
       expect(() => f.client.commit(t)).toThrow(/idle/);
       expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
-      expect(held?.kind).toBe(kind);
-      f.deliver(held!);
+      expect(held.get(kind)?.kind).toBe(kind);
+      f.deliver(held.get(kind));
       await pending;
       expect(f.client.state.readyId).toBe(t.id);
       await finish(f);
@@ -182,7 +180,7 @@ export function captureContract<K extends keyof Reports>(kind: K) {
       await f.client.ready;
       const c = await commit(f, 0),
         before = f.client.snapshot();
-      f.intercept((m, side) => (side === 1 && m.kind === kind ? null : m));
+      f.dropReply(kind);
       const pending = expect(f.client[kind](c)).rejects.toThrow(/timed out/);
       await vi.advanceTimersByTimeAsync(31);
       await pending;

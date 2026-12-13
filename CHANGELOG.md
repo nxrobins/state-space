@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share tactical worker test setup and helpers for delayed, dropped and
+  deliberately malformed replies (#182).
 - Share opposed particle pairs, wall contacts and invalid inputs across the
   fluid reference tests (#181).
 - Share branch setup, rollback checks and actor inputs across reactive session,

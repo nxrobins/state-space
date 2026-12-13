@@ -6,6 +6,7 @@ import {
 import {
   workerTests,
   workerPair,
+  stoneWorld,
   finishWorker as finish,
 } from '../../test-support/tactical-worker-tests.js';
 import { inertDriver } from '../../test-support/tactical-driver.js';
@@ -15,7 +16,7 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube } from '../../test-support/tactical-fixtures.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
@@ -26,7 +27,6 @@ import {
   type TacticalPreviewTicket3D,
 } from './tactical-previews.js';
 import type { TacticalBranch3D, TacticalQueryOptions3D } from './tactical-session-view.js';
-import type { Wire } from './tactical-worker-wire.js';
 import {
   TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
   type TacticalWorkerQuery3D,
@@ -47,17 +47,9 @@ function stage(e: TacticalPreviewEditor3D<Game>, c: Command) {
 function fixture(
   options: { tick?: number; timeout?: number; beforeStep?: () => Promise<void> } = {},
 ) {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-  world.setCell(1, 1, 1, MAT.STONE, 160);
-  world.setIntegrity(1, 1, 1, 73);
-  const terrain = world.snapshot();
+  const terrain = stoneWorld(160, 73).snapshot();
   terrain.tick = options.tick ?? 0;
-  const reservoir = new CpuStructuralWorld3D({
-    width: 4,
-    height: 4,
-    depth: 4,
-    chunkSize: 4,
-  }).snapshot();
+  const reservoir = structuralCube(4).snapshot();
   reservoir.tick = terrain.tick;
   const made = vi.fn(),
     stepped = vi.fn(),
@@ -92,11 +84,8 @@ function fixture(
     latest: TacticalBranch3D<Game>;
   const pair = workerPair(
     'preview',
+    session,
     {
-      ...session,
-      get revision() {
-        return session.revision;
-      },
       branch(options) {
         const branch = session.branch(options);
         latest = branch;
@@ -124,13 +113,11 @@ function fixture(
   );
   return {
     ...pair,
-    session,
     made,
     stepped,
     cleaned,
     views,
     latest: () => latest,
-    deliver: (m: Wire) => pair.deliver(0, m),
     oversized: () => {
       oversized = true;
     },
@@ -149,11 +136,7 @@ function rewrite(
   f: ReturnType<typeof fixture>,
   change: (r: TacticalWorkerPreviewQueryBatch3D) => void,
 ) {
-  f.intercept((m, side) => {
-    if (side === 1 && m.kind === 'query-preview')
-      change(m.payload as TacticalWorkerPreviewQueryBatch3D);
-    return m;
-  });
+  f.changeReply('query-preview', change);
 }
 const test = workerTests('preview-queries', fixture, finish).extend<{
   ticket: TacticalPreviewTicket3D<Game>;
@@ -388,14 +371,7 @@ describe('queries against the exact ready preview', () => {
     await f.client.commit(ticket);
   });
   test('a pending preview read excludes every other ordinary request', async ({ f, ticket }) => {
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'query-preview') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
+    const held = f.holdReplies('query-preview');
     const pending = f.client.queryPreview(ticket, [fit]);
     await flush();
     expect(() => f.client.queryPreview(ticket, [fit])).toThrow(/idle/);
@@ -403,21 +379,14 @@ describe('queries against the exact ready preview', () => {
     expect(() => f.client.request({}, 0)).toThrow(/in flight/);
     expect(() => f.client.commit(ticket)).toThrow(/idle/);
     expect(() => f.client.restore(f.client.snapshot())).toThrow(/idle/);
-    f.deliver(held!);
+    f.deliver(held.get('query-preview'));
     await pending;
   });
   test('cancel during a read rejects its late result and drains cancellation in either reply order', async () => {
     for (const cancelFirst of [false, true]) {
       const f = fixture(),
         ticket = await ready(f),
-        held = new Map<string, Wire>();
-      f.intercept((m, side) => {
-        if (side === 1 && ['query-preview', 'cancel'].includes(m.kind)) {
-          held.set(m.kind, m);
-          return null;
-        }
-        return m;
-      });
+        held = f.holdReplies('query-preview', 'cancel');
       const rejected = expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(
         /no longer current/,
       );
@@ -440,21 +409,14 @@ describe('queries against the exact ready preview', () => {
   test('close invalidates a pending preview read while waiting for its drain before disposal', async () => {
     const f = fixture(),
       ticket = await ready(f);
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'query-preview') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
+    const held = f.holdReplies('query-preview');
     const rejected = expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(
       /no longer current/,
     );
     await flush();
     const closing = f.client.close();
     expect(f.closed[0]).toBe(false);
-    f.deliver(held!);
+    f.deliver(held.get('query-preview'));
     await rejected;
     await closing;
     expect(f.closed[0]).toBe(true);
@@ -466,7 +428,7 @@ describe('queries against the exact ready preview', () => {
     const f = fixture({ timeout: 30 }),
       ticket = await ready(f, 1),
       before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'query-preview' ? null : m));
+    f.dropReply('query-preview');
     const failed = expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(/timed out/);
     await vi.advanceTimersByTimeAsync(31);
     await failed;
@@ -571,11 +533,7 @@ describe('queries against the exact ready preview', () => {
     f,
     ticket,
   }) => {
-    f.intercept((m, side) =>
-      side === 1 && m.kind === 'query-preview'
-        ? ({ ...m, protocol: 'tactical-worker-5' } as unknown as Wire)
-        : m,
-    );
+    f.replyWithProtocol('query-preview', 'tactical-worker-5');
     await expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(/Incompatible/);
     expect(f.client.state.status).toBe('failed');
   });
@@ -597,12 +555,8 @@ describe('queries against the exact ready preview', () => {
   test('invalid preview identity is rejected before exposing a ready candidate', async () => {
     const f = fixture();
     await f.client.ready;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'preview') {
-        const p = m.payload as { preview: { preview: { branchId: number } } };
-        p.preview.preview.branchId = 0;
-      }
-      return m;
+    f.changeReply<{ preview: { preview: { branchId: number } } }>('preview', (p) => {
+      p.preview.preview.branchId = 0;
     });
     const t: TacticalPreviewTicket3D<Game> = f.client.request({}, 0);
     expect((await t.result).status).toBe('failed');

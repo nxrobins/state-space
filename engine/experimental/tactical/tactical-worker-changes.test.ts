@@ -1,6 +1,8 @@
 import {
   workerTests,
   workerPair,
+  stoneWorld,
+  reportInput,
   finishWorker as finish,
 } from '../../test-support/tactical-worker-tests.js';
 import { emptySupport } from '../../test-support/tactical-observations.js';
@@ -10,15 +12,12 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import type { TacticalWorkerCommit3D } from './tactical-worker-client.js';
 import type { TacticalCommit3D } from './tactical-session-view.js';
 import type { GameplayChangeReport3D, SupportObserver3D } from '../gameplay/change-reports.js';
-import type { Wire } from './tactical-worker-wire.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
 function observed(s: StructuralSnapshot3D) {
@@ -33,18 +32,11 @@ function observed(s: StructuralSnapshot3D) {
 type Game = { ap: number };
 type Command = { kind: string };
 function fixture(observe: SupportObserver3D = observed, timeoutMs = 10000) {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-  world.setCell(1, 1, 1, MAT.STONE, 120);
-  const flask = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
+  const world = stoneWorld(120),
+    flask = structuralCube(4),
     observer = vi.fn(observe);
   const session = createTacticalSessionCore3D(
-    {
-      worldId: 'report-world',
-      gameRulesVersion: 'report-game',
-      terrain: world.snapshot(),
-      game: { ap: 2 },
-      reservoirs: [{ id: 'flask', terrain: flask.snapshot() }],
-    },
+    reportInput('report', world.snapshot(), flask.snapshot()),
     () => {
       throw Error('No physical driver');
     },
@@ -55,11 +47,8 @@ function fixture(observe: SupportObserver3D = observed, timeoutMs = 10000) {
   let latest: TacticalCommit3D<Game> | undefined;
   const pair = workerPair(
     'report',
+    session,
     {
-      ...session,
-      get revision() {
-        return session.revision;
-      },
       commit(branch) {
         latest = session.commit(branch);
         return latest;
@@ -96,7 +85,6 @@ function fixture(observe: SupportObserver3D = observed, timeoutMs = 10000) {
   );
   return {
     ...pair,
-    session,
     observer,
     latest: () => latest!,
   };
@@ -293,14 +281,7 @@ describe('worker endpoint change reports with inert support observations', () =>
   });
   test('pending report excludes mutations, previews and other reads', async ({ f }) => {
     const c = await commit(f);
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'changes') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
+    const held = f.holdReplies('changes');
     const pending = f.client.changes(c);
     await Promise.resolve();
     await Promise.resolve();
@@ -310,7 +291,7 @@ describe('worker endpoint change reports with inert support observations', () =>
     ).toThrow(/idle/);
     expect(() => f.client.request({ kind: 'game' }, 0)).toThrow(/in flight/);
     expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
-    f.deliver(0, held!);
+    f.deliver(held.get('changes'));
     await pending;
   });
   test('report timeout retains the committed state without retry or uncertain mutation', async () => {
@@ -319,7 +300,7 @@ describe('worker endpoint change reports with inert support observations', () =>
     await f.client.ready;
     const c = await commit(f),
       before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'changes' ? null : m));
+    f.dropReply('changes');
     const failed = expect(f.client.changes(c)).rejects.toThrow(/timed out/);
     await vi.advanceTimersByTimeAsync(31);
     await failed;
@@ -359,10 +340,7 @@ describe('worker endpoint change reports with inert support observations', () =>
       await f.client.ready;
       const c = await commit(f),
         before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'changes') change(m.payload as GameplayChangeReport3D);
-        return m;
-      });
+      f.changeReply('changes', change);
       await expect(f.client.changes(c)).rejects.toThrow();
       expect(f.client.state.uncertain).toBe(false);
       expect(f.client.snapshot()).toEqual(before);
@@ -383,11 +361,7 @@ describe('worker endpoint change reports with inert support observations', () =>
   });
   test('version two peers cannot supply version three change reports', async ({ f }) => {
     const c = await commit(f);
-    f.intercept((m, side) =>
-      side === 1 && m.kind === 'changes'
-        ? ({ ...m, protocol: 'tactical-worker-2' } as unknown as Wire)
-        : m,
-    );
+    f.replyWithProtocol('changes', 'tactical-worker-2');
     await expect(f.client.changes(c)).rejects.toThrow(/Incompatible/);
   });
 });

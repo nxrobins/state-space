@@ -8,7 +8,6 @@ import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
 
-import type { Wire } from './tactical-worker-wire.js';
 import { pathJournalData } from './tactical-worker-paths.js';
 import { motionPathEntries3D, type PathJournal3D } from '../gameplay/path-journal.js';
 import { motionTraceEntries3D } from '../motion-trace.js';
@@ -93,14 +92,7 @@ describe('worker captured path journals', () => {
   });
   test('out-and-back paths retain both crossings despite identical final positions', async () => {
     const a = index(1, 0, 1),
-      f = fixture({
-        spec: {
-          swaps: new Map([
-            [1, [[a, a + 4]]],
-            [15, [[a, a + 4]]],
-          ]),
-        },
-      });
+      f = fixture({ spec: contract.roundTrip(a) });
     await f.client.ready;
     const c = await commit(f),
       r = await f.client.paths(c);
@@ -309,20 +301,10 @@ describe('worker captured path journals', () => {
         },
       ];
     for (const mutate of mutations) {
-      const f = fixture({
-        spec: {
-          swaps: new Map([
-            [1, [[a, a + 4]]],
-            [15, [[a, a + 4]]],
-          ]),
-        },
-      });
+      const f = fixture({ spec: contract.roundTrip(a) });
       await f.client.ready;
       const c = await commit(f);
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'paths') mutate(m.payload as PathJournal3D);
-        return m;
-      });
+      f.changeReply('paths', mutate);
       await expect(f.client.paths(c)).rejects.toThrow();
       expect(f.client.state.uncertain).toBe(false);
       await finish(f);
@@ -434,20 +416,15 @@ describe('worker captured path journals', () => {
     const f = fixture();
     await f.client.ready;
     const c = await commit(f, 33);
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'paths') (m.payload as PathJournal3D).frames[32].operation--;
-      return m;
+    f.changeReply<PathJournal3D>('paths', (r) => {
+      r.frames[32].operation--;
     });
     await expect(f.client.paths(c)).rejects.toThrow(/order/);
     await finish(f);
     const g = fixture();
     await g.client.ready;
     const empty = await commit(g, 0);
-    g.intercept((m, side) =>
-      side === 1 && m.kind === 'paths'
-        ? ({ ...m, protocol: 'tactical-worker-4' } as unknown as Wire)
-        : m,
-    );
+    g.replyWithProtocol('paths', 'tactical-worker-4');
     await expect(g.client.paths(empty)).rejects.toThrow(/Incompatible/);
     await finish(g);
   });
