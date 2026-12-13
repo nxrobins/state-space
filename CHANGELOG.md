@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share chunked world setup, save types and GPU adapters while retaining
+  separate CPU classes, size limits and save versions (#175).
+
 - Share multiphysics test scenes, thermal cases, finite battery inputs and
   worker setup across the world and reference suites (#174).
 

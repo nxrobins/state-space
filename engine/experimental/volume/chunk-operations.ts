@@ -6,15 +6,31 @@ import {
   type VolumeSnapshot,
 } from '../3d-core.js';
 import { checkedInteger } from '../../validation.js';
-import type { GpuStepOptions3D, Region3D, RegionRequest3D, VolumeEdit3D } from './3d-gpu-core.js';
-import type {
-  WorldOptions3D,
-  WorldGeometry3D,
-  WorldSnapshot3D,
-  WorldChunk3D,
-} from './world-core.js';
+import type { GpuStepOptions3D, Region3D, RegionRequest3D, VolumeEdit3D } from './3d-view.js';
 
-type Limits = {
+export type WorldOptions3D = {
+  width?: number;
+  height?: number;
+  depth?: number;
+  chunkSize?: number;
+  fillMaterial?: number;
+};
+export type WorldGeometry3D = { width: number; height: number; depth: number; chunkSize: number };
+export type WorldChunk3D = { origin: number[]; packedCells: number[]; energyQ: number[] };
+export type WorldSnapshot3D = {
+  schemaVersion: number;
+  worldVersion: string;
+  rulesVersion: string;
+  materialCatalogHash: string;
+  width: number;
+  height: number;
+  depth: number;
+  chunkSize: number;
+  tick: number;
+  chunks: WorldChunk3D[];
+};
+
+export type Limits = {
   version: string;
   dimension: number;
   minChunk: number;
@@ -241,4 +257,25 @@ export function applyEdits(world: World, ticks: number, options: GpuStepOptions3
     else world.setEnergy(e.x, e.y, e.z, e.energyQ);
 
   return region;
+}
+
+/** The dense reference always uses the shipped physics schedule and a global clock. */
+export function referenceVolume(
+  limits: Limits,
+  w: number,
+  h: number,
+  d: number,
+  fill = 0,
+): StateSpaceField3D {
+  return new CpuVolume(w, h, d, fill, limits.maxCells);
+}
+
+/** Initialize only geometry on the public instance. Keep its field in the class's private slot. */
+export function initialize(world: WorldGeometry3D, options: WorldOptions3D, limits: Limits) {
+  const g = geometry(options, limits);
+  Object.assign(world, g);
+  const field = referenceVolume(limits, g.width, g.height, g.depth, options.fillMaterial);
+  for (const key of Object.keys(g))
+    Object.defineProperty(world, key, { writable: false, configurable: false });
+  return field;
 }
