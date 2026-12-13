@@ -18,6 +18,10 @@ const contract = captureContract('motion');
 const { fixture, commit, finish } = contract;
 
 describe('worker captured motion reports', () => {
+  test(
+    'motion report preserves its public frame fields and frozen revisions',
+    contract.reportIdentity,
+  );
   test('default capture stays disabled and requested zero-tick capture is complete and empty', async () => {
     const f = fixture();
     await f.client.ready;

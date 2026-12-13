@@ -9,6 +9,26 @@ export function captureContract(kind: 'motion' | 'paths') {
     fixture,
     commit,
     finish,
+    async reportIdentity() {
+      const f = fixture({ reservoir: true });
+      await f.client.ready;
+      const c = await commit(f, 1);
+      const report = await f.client[kind](c);
+      expect(report).toStrictEqual(f.latest()[kind]());
+      expect(Object.isFrozen(report.from)).toBe(true);
+      expect(Object.isFrozen(report.to)).toBe(kind === 'paths');
+      if (report.to.kind !== 'committed') throw Error('Expected a committed report.');
+      expect(Object.isFrozen(report.to.revision)).toBe(true);
+      expect(report.frames.map((frame) => frame.domain)).toEqual([null, 'flask']);
+      expect(report.frames.map(Object.keys)).toEqual(
+        Array(2).fill(
+          kind === 'paths'
+            ? ['domain', 'operation', 'motion', 'paths']
+            : ['domain', 'operation', 'trace'],
+        ),
+      );
+      await finish(f);
+    },
     async staleHandles() {
       const f = fixture(),
         other = fixture();

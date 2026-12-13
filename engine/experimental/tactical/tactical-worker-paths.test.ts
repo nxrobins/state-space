@@ -41,6 +41,10 @@ function denseSpec(tick: number): Spec {
 }
 
 describe('worker captured path journals', () => {
+  test(
+    'path report preserves its public frame fields and frozen revisions',
+    contract.reportIdentity,
+  );
   test('disabled and zero-tick complete journals retain distinct meanings without eager reads', async () => {
     const f = fixture();
     await f.client.ready;
