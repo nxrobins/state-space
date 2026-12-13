@@ -1,0 +1,105 @@
+name: Session fixture comparison
+on:
+  push:
+    branches: ['codex/session-fixture-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired session fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: e260d874b226406e4641a5e0258bca0db78295fd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 003b347055fe48576b3d6c45d0e64811fd1a8736
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install, build and instrument both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+          python probe/.github/instrument.py
+      - name: Paired guarded CPU checks
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Pass $i $version"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/gameplay/change-reports.test.ts engine/experimental/gameplay/material-reservoirs.test.ts engine/experimental/gameplay/material-transport-coupling.test.ts engine/experimental/gameplay/translation-paths.test.ts engine/experimental/tactical/tactical-actions.test.ts engine/experimental/tactical/tactical-session.test.ts engine/experimental/tactical/tactical-snapshot-reuse.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+            for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import Counter
+          files=list(Path('traces').glob('1.*.json'))
+          assert len(files)==7
+          totals=Counter()
+          for f in files:
+              passes=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.'+f.name[2:]))
+                  for e in events:
+                      assert e['test']
+                  extra=[e for e in events if e.get('file')=='engine/experimental/gameplay/material-reservoirs.test.ts' and e.get('line')==535 and e['test'].startswith('discard during a reservoir tick')]
+                  assert len(extra)==int(i in [2,3] and f.name=='1.observed-material-reservoirs.json')
+                  if extra:
+                      assert extra[0]['name']=='toEqual' and extra[0]['actual']
+                      events.remove(extra[0])
+                  for e in events:
+                      e.pop('line',None)
+                      e.pop('file',None)
+                  passes.append(events)
+              print(f.name,Counter(e['kind'] for e in events),Counter(e['name'] for e in events if e['kind']=='session'))
+              totals.update(e['kind'] for e in events)
+              assert all(any(e['kind']==k for e in events) for k in ('assertion','case','session'))
+              for current in passes[1:]:
+                  if passes[0]!=current:
+                      for j,(a,b) in enumerate(zip(passes[0],current)):
+                          if a!=b:
+                              print(j,a,b)
+                              break
+                  assert passes[0]==current
+          print('Matched',totals)
+          assert totals['case']==180
+          PY
+      - name: Check nine common faults and the reservoir pause on clean sources
+        if: success() || failure()
+        run: python probe/.github/controls.py
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: session-fixture-comparison
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
