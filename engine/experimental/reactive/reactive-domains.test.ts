@@ -1,3 +1,4 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
 import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -60,6 +61,7 @@ const request = (extra: Partial<ReactiveTransferRequest3D> = {}): ReactiveTransf
   offset: [0, 0, 0],
   ...extra,
 });
+const transferAlongX = (...xs: number[]) => request({ cells: fixtures.cellsOnX(...xs) });
 function finish<T>(
   j: { progress(): { status: string }; advance(work?: number): unknown; result(): T },
   budget = 7,
@@ -182,8 +184,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
     ]);
     const s = setup(a, state([place(1, 0, 0, MAT.STONE)])),
       before = s.snapshot();
-    expect(() => s.prepareTransfer(request())).toThrow(/cut/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.prepareTransfer(request()), /cut/);
     const out = exchange(s, request({ externalBonds: 'cut' }));
     expect(out.receipt.cutBonds).toEqual([[0, 1]]);
     expect(out.receipt.sourceChangedCells).toEqual([0, 1]);
@@ -249,8 +250,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
       const s = setup(state([place()]), state(edits)),
         before = s.snapshot(),
         j = s.prepareTransfer(request({ displacement: 'mobile' }));
-      expect(() => j.advance()).toThrow(/obstructed/);
-      expect(s.snapshot()).toEqual(before);
+      expectRollback(s, before, () => j.advance(), /obstructed/);
     }
   });
   test('source holds require explicit release independently of permanent-anchor policy', () => {
@@ -296,59 +296,15 @@ describe('reactive reservoir saves and conservative transfers', () => {
   test('selection order and slice budgets produce identical complete states and receipts', () => {
     const s = setup(state([place(), place(1), place(2)])),
       raw = s.snapshot();
-    const a = finish(
-      transfer(
-        r,
-        raw,
-        request({
-          cells: [
-            [2, 0, 0],
-            [0, 0, 0],
-            [1, 0, 0],
-          ],
-        }),
-      ),
-      1,
-    );
-    const b = finish(
-      transfer(
-        r,
-        raw,
-        request({
-          cells: [
-            [0, 0, 0],
-            [1, 0, 0],
-            [2, 0, 0],
-          ],
-        }),
-      ),
-      256,
-    );
+    const a = finish(transfer(r, raw, transferAlongX(2, 0, 1)), 1);
+    const b = finish(transfer(r, raw, transferAlongX(0, 1, 2)), 256);
     expect(a).toEqual(b);
   });
   test('partial swaps have no public result and require a separate publication boundary', () => {
     const s = setup(state([place(), place(1)])),
       before = s.snapshot(),
-      j = s.prepareTransfer(
-        request({
-          cells: [
-            [0, 0, 0],
-            [1, 0, 0],
-          ],
-        }),
-      );
-    recordJob('transfer', () =>
-      transfer(
-        r,
-        before,
-        request({
-          cells: [
-            [0, 0, 0],
-            [1, 0, 0],
-          ],
-        }),
-      ),
-    );
+      j = s.prepareTransfer(transferAlongX(0, 1));
+    recordJob('transfer', () => transfer(r, before, transferAlongX(0, 1)));
     expect(j.advance(1)).toMatchObject({ completedPairs: 1, lastAdvanceWork: 1, phase: 'swap' });
     expect(() => j.result()).toThrow();
     expect(s.snapshot()).toEqual(before);
@@ -363,20 +319,12 @@ describe('reactive reservoir saves and conservative transfers', () => {
       before = s.snapshot(),
       balance = s.energyBalance(),
       sibling = s.prepareTick();
-    const j = s.prepareTransfer(
-      request({
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-      }),
-    );
+    const j = s.prepareTransfer(transferAlongX(0, 1));
     j.advance(1);
     expect(() => j.advance(1)).toThrow(/obstructed/);
     recordComparison('reactive-job-obstructed-transfer', [j.progress(), s.snapshot()]);
     expect(j.progress().status).toBe('cancelled');
-    expect(() => s.commitTransfer(j)).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commitTransfer(j));
     expect(s.energyBalance()).toEqual(balance);
     finish(sibling);
     s.commitTick(sibling);
@@ -395,8 +343,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
       if (stop) j.advance(1);
       expect(j.cancel()).toBe(true);
       expect(j.cancel()).toBe(false);
-      expect(() => s.commitTransfer(j)).toThrow();
-      expect(s.snapshot()).toEqual(before);
+      expectRollback(s, before, () => s.commitTransfer(j));
       expect(s.revision).toBe(0);
     }
   });
@@ -453,8 +400,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
       { ...request(), extra: true },
     ];
     for (const value of bad) {
-      expect(() => s.prepareTransfer(value as ReactiveTransferRequest3D)).toThrow();
-      expect(s.snapshot()).toEqual(before);
+      expectRollback(s, before, () => s.prepareTransfer(value as ReactiveTransferRequest3D));
       expect(s.revision).toBe(0);
     }
   });
@@ -528,8 +474,7 @@ describe('atomic synchronized reactive domains', () => {
       j.advance(7);
     }
     expect(j.cancel()).toBe(true);
-    expect(() => s.commitTick(j)).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commitTick(j));
     expect(s.energyBalance()).toEqual(balance);
     expect(s.revision).toBe(0);
   });
@@ -643,8 +588,7 @@ describe('atomic synchronized reactive domains', () => {
     const s = setup(state(), state([place(0, 0, 0, MAT.STONE, 20)]));
     s.hold('flask', { id: 'held', expiresAtTick: 2, cells: [[0, 0, 0]] });
     const before = s.snapshot();
-    expect(() => s.edit('flask', [place(0, 0, 0, MAT.STONE, 20), place(99)])).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.edit('flask', [place(0, 0, 0, MAT.STONE, 20), place(99)]));
     expect(s.revision).toBe(1);
     const out = s.edit('flask', [place(0, 0, 0, MAT.STONE, 20)]);
     expect(out.receipt.value.changedCells).toEqual([]);
@@ -694,8 +638,7 @@ describe('atomic synchronized reactive domains', () => {
       before = s.snapshot();
     expect(() => s.edit('missing', [])).toThrow();
     expect(() => s.edit(null, [place(2), place(99)])).toThrow();
-    expect(() => s.restore({ ...before, tick: 1 })).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.restore({ ...before, tick: 1 }));
     finish(j);
     s.commitTransfer(j);
   });
@@ -703,20 +646,8 @@ describe('atomic synchronized reactive domains', () => {
     const s = setup(),
       before = s.snapshot(),
       j = s.prepareTick();
-    let tried = false;
-    const req = new Proxy(request(), {
-      ownKeys(target) {
-        if (!tried) {
-          tried = true;
-          try {
-            s.edit(null, []);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => s.prepareTransfer(req)).toThrow(/reentry/);
-    expect(s.snapshot()).toEqual(before);
+    const req = reenterOnKeys(request(), () => s.edit(null, []));
+    expectRollback(s, before, () => s.prepareTransfer(req), /reentry/);
     expect(s.revision).toBe(0);
     finish(j);
     s.commitTick(j);
@@ -724,20 +655,8 @@ describe('atomic synchronized reactive domains', () => {
   test('swallowed reentry during a staged edit cannot publish the staged domain', () => {
     const s = setup(),
       before = s.snapshot();
-    let tried = false;
-    const row = new Proxy(place(1), {
-      ownKeys(target) {
-        if (!tried) {
-          tried = true;
-          try {
-            s.restore(before);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => s.edit(null, [row])).toThrow(/reentry/);
-    expect(s.snapshot()).toEqual(before);
+    const row = reenterOnKeys(place(1), () => s.restore(before));
+    expectRollback(s, before, () => s.edit(null, [row]), /reentry/);
     expect(s.energyBalance().externalQ).toBe(0n);
     expect(s.revision).toBe(0);
   });
@@ -791,8 +710,7 @@ describe('atomic synchronized reactive domains', () => {
       { ...before, reservoirs: new Array(1) },
     ];
     for (const raw of bad) {
-      expect(() => s.restore(raw)).toThrow();
-      expect(s.snapshot()).toEqual(before);
+      expectRollback(s, before, () => s.restore(raw));
       expect(s.revision).toBe(0);
       expect(s.energyBalance().driftQ).toBe(0n);
     }

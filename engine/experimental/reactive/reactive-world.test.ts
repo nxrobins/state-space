@@ -1,3 +1,4 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
 import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -346,8 +347,7 @@ describe('owned world publication and accounting', () => {
       before = w.snapshot(),
       j = w.prepareTick();
     j.advance();
-    expect(() => w.commitTick(j)).toThrow(/complete/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /complete/);
     expect(w.revision).toBe(0);
     finish(j);
     expect(w.commitTick(j).toRevision).toBe(1);
@@ -361,8 +361,7 @@ describe('owned world publication and accounting', () => {
     finish(j);
     w.commitTick(j);
     const before = w.snapshot();
-    expect(() => w.commitTick(j)).toThrow(/consumed/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /consumed/);
     expect(w.revision).toBe(1);
   });
   test('a separately created or other-world job cannot commit even at identical revision and tick', () => {
@@ -386,8 +385,7 @@ describe('owned world publication and accounting', () => {
     finish(second);
     w.commitTick(first);
     const before = w.snapshot();
-    expect(() => w.commitTick(second)).toThrow(/stale/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(second), /stale/);
   });
   test('edits invalidate prepared ticks even when the edit is a no-op', () => {
     const w = world(r, bridge().block),
@@ -398,8 +396,7 @@ describe('owned world publication and accounting', () => {
     expect(receipt.toRevision).toBe(1);
     expect(receipt.receipt.changedCells).toEqual([]);
     const before = w.snapshot();
-    expect(() => w.commitTick(j)).toThrow(/stale/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /stale/);
     expect(w.tick).toBe(0);
   });
   test('a restore to identical coordinates invalidates older jobs by live revision', () => {
@@ -476,8 +473,7 @@ describe('owned world publication and accounting', () => {
       { ...before, block: { ...before.block, structure: [0] } },
       null,
     ]) {
-      expect(() => w.restore(bad)).toThrow();
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.restore(bad));
       expect(w.energyBalance()).toEqual(balance);
       expect(w.revision).toBe(1);
     }
@@ -499,18 +495,9 @@ describe('owned world publication and accounting', () => {
       before = w.snapshot(),
       balance = w.energyBalance();
     let attempted = false;
-    const command = new Proxy(place(0, 0, 0, MAT.AIR), {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.edit([]);
-          } catch {
-            /* caller swallows the rejection */
-          }
-        }
-        return Reflect.ownKeys(target);
-      },
+    const command = reenterOnKeys(place(0, 0, 0, MAT.AIR), () => {
+      attempted = true;
+      w.edit([]);
     });
     expect(() => w.edit([command])).toThrow(/reentry/);
     expect(attempted).toBe(true);
@@ -521,23 +508,12 @@ describe('owned world publication and accounting', () => {
   test('swallowed reentrant restore or prepare cannot alter or authorize a candidate', () => {
     const w = world(r, bridge().block),
       before = w.snapshot();
-    let attempted = false;
-    const saved = new Proxy(before, {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.restore(before);
-          } catch {}
-          try {
-            w.prepareTick();
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => w.restore(saved)).toThrow(/reentry/);
-    expect(w.snapshot()).toEqual(before);
+    const saved = reenterOnKeys(
+      before,
+      () => w.restore(before),
+      () => w.prepareTick(),
+    );
+    expectRollback(w, before, () => w.restore(saved), /reentry/);
     expect(w.revision).toBe(0);
   });
   test('commit receipts and energy observations cannot mutate authoritative storage', () => {

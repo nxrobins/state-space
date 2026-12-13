@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share rollback assertions, reentry attempts and ordered cell selections in
+  reactive transaction tests (#183).
 - Share tactical worker test setup and helpers for delayed, dropped and
   deliberately malformed replies (#182).
 - Share opposed particle pairs, wall contacts and invalid inputs across the
