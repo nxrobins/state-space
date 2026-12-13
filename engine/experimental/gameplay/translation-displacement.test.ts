@@ -136,6 +136,7 @@ describe('exact actors during conservative translations', () => {
       r = f.context.resolve(rider(f));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([Q, -Q, Q]);
+    recordComparison('terrain-multiple-axes', r);
     expect(r.throughPass).toBe(2);
     expect(r.carries.map((c) => c.origins)).toEqual(Array(3).fill([index([3, 3, 3])]));
     expect(r.carries.map((c) => c.requestedQ)).toEqual([

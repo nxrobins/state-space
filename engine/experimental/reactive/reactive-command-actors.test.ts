@@ -1,4 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { createReactiveTranslationMovementAccess3D as expand } from './reactive-translation-motion.js';
 /** Tiny executed-command contacts. Native and old M5 stepping remain trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -172,6 +174,7 @@ describe('reactive controlled material and actors', () => {
       out = f.context.resolve(f.make());
     expect(out.status).toBe('resolved');
     expect(out.movedQ).toEqual([Q, -Q, Q]);
+    recordComparison('translation-multiple-axes', [f.movement, out]);
     expect(out.throughPass).toBe(2);
     expect(out.carries.map((c) => c.origins)).toEqual([[origin], [origin], [origin]]);
   });
@@ -322,12 +325,14 @@ describe('bounded isolated command observations', () => {
       requiresReexecution: true,
     });
     expect(a.b.inspect().state).toEqual(b.b.inspect().state);
+    recordComparison('translation-capture-limit', [a.movement, b.movement]);
     expect(b.context.resolve(b.make()).status).toBe('incomplete');
   });
   test('disabled capture is explicit and cannot masquerade as an empty safe path', () => {
     const f = fixture(undefined, undefined, {}),
       input = f.make();
     expect(f.movement.paths.status).toBe('disabled');
+    recordComparison('translation-disabled', f.movement);
     expect(f.context.resolve(input)).toMatchObject({
       status: 'incomplete',
       reason: 'missing-paths',
@@ -414,6 +419,21 @@ describe('bounded isolated command observations', () => {
     b.enqueue(move());
     finish(b);
     expect(b.lastTranslation()!.paths.status).toBe('complete');
+  });
+  test('translation checks boundary identity before charging for optional path detail', () => {
+    const f = fixture(),
+      { receipt } = f.c;
+    if (!('value' in receipt) || !('steps' in receipt.value)) throw Error('Missing translation');
+    const bad = receipt.value;
+    bad.steps[0].selectedSources[0]++;
+    expect(() => expand(f.before, f.after, bad, { maxEntries: 4 })).toThrow(
+      new Error('Reactive selected origin differs.'),
+    );
+    expect(expand(f.before, f.after, bad, null)().paths.status).toBe('disabled');
+    expect(expand(f.before, f.after, bad, { maxEntries: 3 })().paths.status).toBe('overflow');
+    expect(() => expand(f.before, f.after, { ...bad, tick: bad.tick + 1 }, null)).toThrow(
+      new Error('Reactive translation boundaries differ.'),
+    );
   });
   test('clones foreign boundaries and foreign domains cannot forge observation provenance', () => {
     const a = fixture(),
@@ -518,6 +538,7 @@ describe('bounded isolated command observations', () => {
           dimensions,
         ),
         saved = f.b.inspect().state.domains.world.block;
+      recordComparison(`translation-cut-${axis}`, [f.movement, saved]);
       expect(f.movement.paths.status).toBe('complete');
       expect(saved.structure[0] & BONDS_3D[axis * 2 + 1]).toBe(0);
       expect(saved.structure[2] & ANCHOR_3D).toBe(0);
@@ -700,6 +721,7 @@ describe('atomic command policy and continuation', () => {
     expect(b.progress().completedCommands).toBe(1);
     expect(b.discard()).toBe(true);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('translation-cancel', s.snapshot());
     expect(() => b.lastTranslation()).toThrow();
   });
   test('held cells cannot translate or publish prior game costs', () => {
@@ -779,6 +801,7 @@ describe('atomic command policy and continuation', () => {
       owner.commit(next);
     }
     expect(resumed.snapshot()).toEqual(s.snapshot());
+    recordComparison('translation-restart', resumed.snapshot());
     expect(resumed.energyBalance()).toEqual(s.energyBalance());
     expect(s.energyBalance().driftQ).toBe(0n);
   });
