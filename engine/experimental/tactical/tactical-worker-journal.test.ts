@@ -1,7 +1,10 @@
 import { inertDriver } from '../../test-support/tactical-driver.js';
 import { emptySupport, emptyTrace } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import {
+  compareWorkerMessages,
+  createMicrotaskTransport,
+} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -29,6 +32,7 @@ import type { Wire } from './tactical-worker-wire.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('journal');
 type Game = { ap: number };
 type Command = { kind: string };
 function fixture(timeoutMs = 10000) {

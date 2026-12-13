@@ -1,4 +1,7 @@
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import {
+  compareWorkerMessages,
+  createMicrotaskTransport,
+} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Worker geometry contract over structured-clone mocks; no real physics or Worker. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -17,6 +20,7 @@ import type { GeometryCell3D } from '../gameplay/gameplay-geometry.js';
 
 holdPhysics(...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('queries');
 const body = { minQ: [1024, 0, 1024], maxQ: [2048, 1024, 2048] } as const;
 const solid = { minQ: [1024, 1024, 1024], maxQ: [2048, 2048, 2048] } as const;
 const fit: TacticalWorkerQuery3D = { kind: 'fit', request: { box: solid } };

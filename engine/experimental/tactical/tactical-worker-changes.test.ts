@@ -1,6 +1,9 @@
 import { emptySupport } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import {
+  compareWorkerMessages,
+  createMicrotaskTransport,
+} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real endpoint comparison, inert support observations and clone-isolated transport. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -21,6 +24,7 @@ import type { GameplayChangeReport3D, SupportObserver3D } from '../gameplay/chan
 import type { Wire } from './tactical-worker-wire.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('changes');
 function observed(s: StructuralSnapshot3D) {
   const result = emptySupport(s);
   // A deterministic test seam: local damage affects a distant unedited cell.

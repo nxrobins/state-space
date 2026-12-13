@@ -1,3 +1,4 @@
+import { compareWorkerMessages } from '../../test-support/microtask-transport.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { captureContract } from '../../test-support/tactical-capture-contract.js';
@@ -16,6 +17,7 @@ import { seed, observe, index, type Spec } from '../terrain/terrain-motion.fixtu
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('paths');
 const contract = captureContract('paths');
 const { fixture, commit, finish } = contract;
 

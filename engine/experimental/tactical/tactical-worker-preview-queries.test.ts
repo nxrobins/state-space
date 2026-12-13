@@ -1,6 +1,9 @@
 import { inertDriver } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import {
+  compareWorkerMessages,
+  createMicrotaskTransport,
+} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Preview geometry via cloned mock messages; real physics and native workers held. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -29,6 +32,7 @@ import type { GameplayGeometry3D } from '../gameplay/gameplay-geometry.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('preview-queries');
 type Game = { ap: number };
 type Command = { store?: boolean };
 const solid = { minQ: [2048, 1024, 1024], maxQ: [3072, 2048, 2048] } as const;

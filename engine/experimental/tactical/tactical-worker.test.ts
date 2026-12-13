@@ -1,7 +1,10 @@
 import { previewDrivers } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import {
+  compareWorkerMessages,
+  createMicrotaskTransport,
+} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -22,6 +25,7 @@ import type { TacticalSessionSnapshot3D } from './tactical-session-view.js';
 
 holdPhysics(...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
+compareWorkerMessages('client');
 type Game = { ap: number; label: string; ticks: number };
 type Command = { label: string };
 const options = {
