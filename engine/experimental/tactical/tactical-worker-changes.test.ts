@@ -1,3 +1,4 @@
+import { emptySupport } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -21,13 +22,7 @@ import type { Wire } from './tactical-worker-wire.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
 function observed(s: StructuralSnapshot3D) {
-  const n = s.packedCells.length,
-    result = {
-      distances: new Int32Array(n).fill(-1),
-      loads: new Uint32Array(n),
-      capacities: new Uint32Array(n),
-      reactions: new Uint32Array(n),
-    };
+  const result = emptySupport(s);
   // A deterministic test seam: local damage affects a distant unedited cell.
   if ((s.structure[21] & 255) !== 255) {
     result.distances[63] = 1;

@@ -1,3 +1,4 @@
+import { previewDrivers } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -7,10 +8,7 @@ import {
   type StructuralSnapshot3D,
 } from '../structural/structural-world-core.js';
 import { MAT } from '../3d.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalPreviewQueue3D,
@@ -45,28 +43,7 @@ function fixture(
     close?: () => Promise<void> | void;
   } = {},
 ) {
-  const made = vi.fn(),
-    stepped = vi.fn(),
-    closed = vi.fn();
-  const factory: TacticalSimulationFactory3D = (snapshot) => {
-    made();
-    let state = structuredClone(snapshot);
-    return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      async step() {
-        stepped();
-        await overrides.step?.(state);
-        state.tick++;
-      },
-      snapshot: () => state,
-      async close() {
-        closed();
-        await overrides.close?.();
-      },
-    };
-  };
+  const { made, stepped, closed, factory } = previewDrivers(overrides);
   const session = createTacticalSessionCore3D(
     initial(),
     factory,

@@ -1,3 +1,4 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -67,21 +68,16 @@ function fixture(
     views = vi.fn();
   const factory: TacticalSimulationFactory3D = (initial) => {
     made();
-    let s = structuredClone(initial);
-    return {
-      load(value) {
-        s = structuredClone(value);
-      },
-      async step() {
+    return inertDriver(initial, {
+      async step(s) {
         await options.beforeStep?.();
         stepped();
         s.tick++;
       },
-      snapshot: () => s,
       close() {
         cleaned();
       },
-    };
+    });
   };
   const session = createTacticalSessionCore3D(
     {

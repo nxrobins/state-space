@@ -1,3 +1,4 @@
+import { emptySupport as inertSupport } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -24,12 +25,6 @@ import type { SupportObserver3D } from '../gameplay/change-reports.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type Game = { ap: number };
 const all: TacticalPreviewCapture3D = { motion: {}, paths: {}, journal: {} };
-const inertSupport: SupportObserver3D = (s) => ({
-  distances: new Int32Array(s.packedCells.length).fill(-1),
-  loads: new Uint32Array(s.packedCells.length),
-  capacities: new Uint32Array(s.packedCells.length),
-  reactions: new Uint32Array(s.packedCells.length),
-});
 function fixture(
   options: {
     reservoir?: boolean;

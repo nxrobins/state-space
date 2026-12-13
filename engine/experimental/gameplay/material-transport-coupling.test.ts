@@ -18,10 +18,7 @@ import {
   prepareMaterialTransport3D as prepare,
   type MaterialTransportMemory3D,
 } from './material-transport-coupling.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from '../tactical/tactical-session-core.js';
+import { createTacticalSessionCore3D } from '../tactical/tactical-session-core.js';
 import {
   createTacticalPreviewQueue3D,
   type TacticalPreviewEditor3D,
@@ -30,7 +27,9 @@ import { createTacticalWorkerHost3D } from '../tactical/tactical-worker-host.js'
 import { createTacticalWorkerClient3D } from '../tactical/tactical-worker-client.js';
 
 import type { TacticalSessionPolicy3D } from '../tactical/tactical-session-view.js';
-import { observe, type Spec } from '../terrain/terrain-motion.fixtures.js';
+import { emptySupport } from '../../test-support/tactical-observations.js';
+import { delayedMotionDrivers } from '../../test-support/motion-driver.js';
+import type { Spec } from '../terrain/terrain-motion.fixtures.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type Game = { ap: number; rng: number; actor: number; wind: MaterialTransportMemory3D };
 type Command = { impulse: number };
@@ -66,33 +65,8 @@ function fixture(
 ) {
   const start = options.initial ?? initial(),
     contexts: Parameters<NonNullable<TacticalSessionPolicy3D<Game>['reduceTick']>>[0][] = [];
-  let made = 0,
-    closed = 0,
-    steps = 0,
-    translations = 0;
-  const factory: TacticalSimulationFactory3D = (input) => {
-    let s = structuredClone(input),
-      result: ReturnType<typeof observe>;
-    made++;
-    return {
-      load(v) {
-        s = structuredClone(v);
-      },
-      async step() {
-        steps++;
-        await options.pause;
-        if (steps === options.failTick) throw Error('inert tick failed');
-        result = observe(s, options.spec?.(s) ?? { after: s });
-        s = result.after;
-      },
-      snapshot: () => s,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {
-        closed++;
-      },
-    };
-  };
+  let translations = 0;
+  const { factory, counts: driverCounts } = delayedMotionDrivers(options);
   const policy: TacticalSessionPolicy3D<Game> = {
     requiresPaths: options.requiresPaths ?? true,
     validateGame({ game, terrain }) {
@@ -112,14 +86,15 @@ function fixture(
       };
     },
   };
-  const support = (s: StructuralSnapshot3D) => ({
-    distances: new Int32Array(s.packedCells.length).fill(-1),
-    loads: new Uint32Array(s.packedCells.length),
-    capacities: new Uint32Array(s.packedCells.length),
-    reactions: new Uint32Array(s.packedCells.length),
-  });
-  const session = createTacticalSessionCore3D(start, factory, policy, async () => {}, support);
-  return { session, contexts, counts: () => ({ made, closed, steps, translations }) };
+  const session = createTacticalSessionCore3D(start, factory, policy, async () => {}, emptySupport);
+  return {
+    session,
+    contexts,
+    counts() {
+      const { made, closed, steps } = driverCounts();
+      return { made, closed, steps, translations };
+    },
+  };
 }
 function stage(e: TacticalPreviewEditor3D<Game>, c: Command) {
   prepare(

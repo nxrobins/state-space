@@ -1,3 +1,5 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { emptySupport, emptyTrace } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -17,7 +19,7 @@ import {
   ACTION_JOURNAL_LIMITS_3D,
   type RawAction3D,
 } from './action-journal.js';
-import { MOTION_TRACE_RULES_3D, type MaterialMotionTrace3D } from '../motion-trace.js';
+import type { MaterialMotionTrace3D } from '../motion-trace.js';
 import type { GameplayChangeReport3D, SupportObserver3D } from './change-reports.js';
 import type {
   TacticalSessionInitial3D,
@@ -37,32 +39,10 @@ function initial(): TacticalSessionInitial3D<{ ap: number }> {
     game: { ap: 2 },
   };
 }
-const emptySupport: SupportObserver3D = (s) => ({
-  distances: new Int32Array(s.packedCells.length).fill(-1),
-  loads: new Uint32Array(s.packedCells.length),
-  capacities: new Uint32Array(s.packedCells.length),
-  reactions: new Uint32Array(s.packedCells.length),
-});
 function trace(s: StructuralSnapshot3D): MaterialMotionTrace3D {
-  return {
-    width: s.width,
-    height: s.height,
-    depth: s.depth,
-    rulesVersion: MOTION_TRACE_RULES_3D,
-    physicsRulesVersion: s.rulesVersion,
-    materialCatalogHash: s.materialCatalogHash,
-    fromTick: s.tick - 1,
-    toTick: s.tick,
-    status: 'complete',
-    requiresReexecution: false,
-    movedCells: 0,
-    touchedCells: 0,
-    fragmentCount: 0,
-    fragmentCells: 0,
-    moves: [],
-    touched: [],
-    fragments: [],
-  };
+  // The journal fixture serializes dimensions before the rule versions.
+  const { width, height, depth, ...details } = emptyTrace(s);
+  return { width, height, depth, ...details };
 }
 function fixture(
   options: {
@@ -81,18 +61,18 @@ function fixture(
     closed: (string | null)[] = [],
     requested: boolean[] = [];
   const factory: TacticalSimulationFactory3D = (input, domain, capture) => {
-    let s = structuredClone(input);
+    const driver = inertDriver(input);
     requested.push(capture);
     return {
-      load(value) {
-        s = structuredClone(value);
-      },
+      ...driver,
       step() {
-        s.tick++;
-        options.tick?.(s, domain);
+        driver.step();
+        options.tick?.(driver.snapshot(), domain);
       },
-      snapshot: () => s,
-      motion: () => (options.motion ? options.motion(s, domain) : trace(s)),
+      motion() {
+        const s = driver.snapshot();
+        return options.motion ? options.motion(s, domain) : trace(s);
+      },
       close() {
         closed.push(domain);
         if (options.closeFails) throw Error('fixture cleanup');

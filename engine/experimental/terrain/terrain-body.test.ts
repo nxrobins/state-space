@@ -1,3 +1,4 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -404,19 +405,7 @@ describe('exact material and temperature exposure', () => {
 });
 
 function inertFactory(): TacticalSimulationFactory3D {
-  return (input) => {
-    let state = structuredClone(input);
-    return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      close() {},
-    };
-  };
+  return (input) => inertDriver(input);
 }
 describe('actor/terrain/application transactions with inert material ticks', () => {
   test('terrain edits, resolved body and AP publish together after a zero-horizon action', () => {

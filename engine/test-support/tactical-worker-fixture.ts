@@ -1,3 +1,4 @@
+import { emptySupport } from './tactical-observations.js';
 /** Inert, clone-isolated tactical worker fixtures for both capture modes. */
 import { expect, vi } from 'vitest';
 import { createMicrotaskTransport } from './microtask-transport.js';
@@ -93,14 +94,7 @@ export function workerFixture(kind: 'motion' | 'paths') {
       factory,
       options.policy,
       async () => {},
-      kind === 'motion'
-        ? (s) => ({
-            distances: new Int32Array(s.packedCells.length).fill(-1),
-            loads: new Uint32Array(s.packedCells.length),
-            capacities: new Uint32Array(s.packedCells.length),
-            reactions: new Uint32Array(s.packedCells.length),
-          })
-        : undefined,
+      kind === 'motion' ? emptySupport : undefined,
     );
     let latest: TacticalCommit3D<Game>;
     const host = createTacticalWorkerHost3D(

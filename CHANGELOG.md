@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share inert tactical drivers and synthetic support, motion and path inputs
+  across the gameplay, worker and slab tests (#164).
+
 - Define Relic Line cards, sprite keys and progression tiers through shared
   typed catalogs while retaining the original draw order (#163).
 

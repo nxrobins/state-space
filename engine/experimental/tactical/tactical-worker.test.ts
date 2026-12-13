@@ -1,3 +1,4 @@
+import { previewDrivers } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
@@ -9,10 +10,7 @@ import {
   type StructuralSnapshot3D,
 } from '../structural/structural-world-core.js';
 import { MAT } from '../3d.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
 import {
   createTacticalWorkerClient3D,
@@ -56,29 +54,8 @@ function fixture(
     hostCleanupThrows?: boolean;
   } = {},
 ) {
-  const messages = { ...createMicrotaskTransport<Wire>(), held: [] as Wire[] },
-    stepped = vi.fn(),
-    made = vi.fn(),
-    cleaned = vi.fn();
-  const factory: TacticalSimulationFactory3D = (snapshot) => {
-    made();
-    let s = structuredClone(snapshot);
-    return {
-      load(value) {
-        s = structuredClone(value);
-      },
-      async step() {
-        stepped();
-        await overrides.step?.(s);
-        s.tick++;
-      },
-      snapshot: () => s,
-      async close() {
-        cleaned();
-        await overrides.close?.();
-      },
-    };
-  };
+  const messages = { ...createMicrotaskTransport<Wire>(), held: [] as Wire[] };
+  const { stepped, made, closed: cleaned, factory } = previewDrivers(overrides);
   const seed = initial();
   const start = overrides.reservoir
     ? {

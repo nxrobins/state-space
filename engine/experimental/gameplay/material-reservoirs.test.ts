@@ -1,3 +1,4 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -71,22 +72,17 @@ function mock(
   const factory: TacticalSimulationFactory3D = (snapshot, domain) => {
     callbacks.create?.(domain);
     created.push(domain);
-    let state = structuredClone(snapshot);
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      async step() {
+    return inertDriver(snapshot, {
+      async step(state) {
         steps.push({ domain, tick: state.tick });
         if (callbacks.step) await callbacks.step(state, domain);
         else state.tick++;
       },
-      snapshot: () => state,
       close() {
         closed.push(domain);
         callbacks.close?.(domain);
       },
-    };
+    });
   };
   return {
     session: createTacticalSessionCore3D(source, factory, policy, async () => {}),
