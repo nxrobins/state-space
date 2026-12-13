@@ -1,0 +1,51 @@
+name: Relic Line active play
+on:
+  push:
+    branches: ['codex/relic-run-repeat']
+permissions:
+  contents: read
+jobs:
+  replay:
+    name: Compare active play in one process
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 7a00490943bdba4d9c28f954093690a4a0f70f72
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: e87f8e0c78e6d4e0c56ac57d4c69761ea06d04c7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Prepare the unchanged prior game sources alongside the revised game
+        working-directory: revised/tower-defense-rogue
+        run: |
+          git -C ../../prior rev-parse HEAD
+          git rev-parse HEAD
+          git diff --no-index ../../prior/engine/browser_state_space.ts ../engine/browser_state_space.ts
+          mkdir src/prior
+          cp ../../prior/tower-defense-rogue/src/game/{catalog,content,profile,rng,simulation}.ts src/prior/
+          cp ../../probe/.github/relic-timings.ts src/game/relic-timings.test.ts
+          npm ci
+          ./node_modules/.bin/tsc --noEmit
+      - name: Alternate prior and revised gameplay with four warmup pairs and twenty measured pairs
+        working-directory: revised/tower-defense-rogue
+        shell: bash
+        run: npm test -- src/game/relic-timings.test.ts | tee ../../timings.log
+      - name: Preserve all samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relic-gameplay
+          path: timings.log
+          retention-days: 14
