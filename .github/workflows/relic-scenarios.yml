@@ -1,0 +1,82 @@
+name: Relic scenario comparison
+on:
+  push:
+    branches: ['codex/relic-scenarios-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired Relic Line fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 99335d9316737c66f263c35115c01982e0375e5d
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 4733211c7ac11a4e844d5cab05109d3bf8ed565c
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - name: Install the locked clients and trace both suites
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version/tower-defense-rogue" && npm ci)
+          done
+          python - <<'PY'
+          from pathlib import Path
+          probe=Path('probe/.github/observations.ts').read_text()
+          negatives=Path('probe/.github/controls.ts').read_text()
+          for v in ('prior','revised'):
+              for suite in ('profile','simulation'):
+                  path=Path(v)/'tower-defense-rogue/src/game'/(suite+'.test.ts')
+                  lines=path.read_text().splitlines()
+                  source='\n'.join(s.replace('expect(',f'observeExpect({i}, ') for i,s in enumerate(lines,1))
+                  source+='\n'+probe.replace('SUITE_NAME',suite)
+                  if v=='revised' and suite=='simulation':
+                      source+='\n'+negatives
+                  path.write_text(source)
+          PY
+      - name: Record four comparisons
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            export TRACE_PREFIX="$PWD/traces/$i"
+            echo "Pass $i $version"
+            (cd "$version/tower-defense-rogue" && npm test -- src/game/profile.test.ts src/game/simulation.test.ts --no-file-parallelism) | tee "traces/$i.log"
+          done
+          python - <<'PY'
+          import json
+          from collections import Counter
+          for suite in ['simulation', 'profile']:
+              observed=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.{suite}.json'))
+                  for event in events:
+                      del event['line']
+                  observed.append(events)
+              print(suite, len(observed[0]), Counter(e['kind'] for e in observed[0]))
+              assert observed[0] and observed[0]==observed[1]==observed[2]==observed[3]
+          PY
+      - name: Retain the complete traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relic-scenarios
+          path: traces/
+          retention-days: 14
