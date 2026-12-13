@@ -1,19 +1,16 @@
-import { traceSlab } from '../../test-support/slab-fixture.js';
+import { slabTests, slabController } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Chamber wind interventions on real edit geometry with inert material steps. */
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import {
   createSlabInitial,
-  createSlabPolicy,
   createSlabSession,
   prepareSlabCommand,
   readSlabCommand,
   inspectSlab,
   SLAB_RULES,
 } from '../../../examples/tactical-slab/scenario.js';
-import { createSlabController } from '../../../examples/tactical-slab/controller.js';
-import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import {
   captureMaterialTransportMemory3D as capture,
   restoreMaterialTransportMemory3D as restore,
@@ -23,25 +20,14 @@ import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
 import { motionDrivers } from '../../test-support/motion-driver.js';
 import { MAT } from '../3d.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
+const test = slabTests(fixture);
 const wind = { kind: 'wind', parcel: 'steam', direction: 'east' } as const;
 function fixture(initial = createSlabInitial(), fail = false) {
-  const { factory, counts } = motionDrivers((tick) => {
+  const drivers = motionDrivers((tick) => {
     if (fail) throw Error('inert failure');
     tick.advance();
   });
-  const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
-    controller = createSlabController(session);
-  traceSlab(() => [session.snapshot(), counts()]);
-  return {
-    session,
-    controller,
-    steps: () => counts().steps,
-    async close() {
-      await controller.close();
-      const { closed, made } = counts();
-      expect(closed).toBe(made);
-    },
-  };
+  return slabController(initial, drivers);
 }
 async function ready(f: ReturnType<typeof fixture>, command: unknown = wind, ticks = 0) {
   const ticket = f.controller.request(command, ticks),
@@ -56,6 +42,13 @@ function withControls(edit: (s: ReturnType<typeof restore>) => void) {
   initial.terrain = state.terrain;
   initial.game.wind = capture(state);
   return initial;
+}
+function relocate(s: ReturnType<typeof restore>, index: number, target: number) {
+  const p = s.parcels[index];
+  for (const k of ['packedCells', 'energyQ', 'structure'] as const)
+    [s.terrain[k][p.cell], s.terrain[k][target]] = [s.terrain[k][target], s.terrain[k][p.cell]];
+  p.cell = target;
+  return p;
 }
 describe('existing-matter chamber wind', () => {
   test('v4 seeds three deterministic existing parcels with zero saved velocity', () => {
@@ -83,9 +76,8 @@ describe('existing-matter chamber wind', () => {
       expect(() => readSlabCommand(raw)).toThrow();
     expect(get).not.toHaveBeenCalled();
   });
-  test('half-cell pulse stages only fractions and resources until atomic commit', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('half-cell pulse stages only fractions and resources until atomic commit', async ({ f }) => {
+    const before = f.session.snapshot(),
       r = await ready(f);
     expect(f.session.snapshot()).toEqual(before);
     expect(r.preview.terrain).toEqual(before.terrain);
@@ -99,11 +91,9 @@ describe('existing-matter chamber wind', () => {
     expect(out.snapshot.game.wind.cycle).toBe(1);
     expect(out.receipt.externalEnergyQ).toBe('0');
     expect(f.steps()).toBe(0);
-    await f.close();
   });
-  test('drift repeats saved momentum and exactly transports steam history', async () => {
-    const f = fixture(),
-      before = f.session.snapshot();
+  test('drift repeats saved momentum and exactly transports steam history', async ({ f }) => {
+    const before = f.session.snapshot();
     f.controller.commit((await ready(f)).ticket);
     const r = await ready(f, { kind: 'drift' }),
       after = r.preview;
@@ -118,7 +108,6 @@ describe('existing-matter chamber wind', () => {
     expect(after.accounting).toEqual(before.accounting);
     expect(after.game.ap).toBe(1);
     f.controller.commit(r.ticket);
-    await f.close();
   });
   test('water and sand share conservative transport semantics', async () => {
     for (const parcel of ['water', 'sand'] as const) {
@@ -145,15 +134,15 @@ describe('existing-matter chamber wind', () => {
     expect(r.preview.game.wind.cycle).toBe(1);
     await f.close();
   });
-  test('additional inert horizon ticks follow controls without repeating the pulse', async () => {
-    const f = fixture(),
-      r = await ready(f, wind, 3);
+  test('additional inert horizon ticks follow controls without repeating the pulse', async ({
+    f,
+  }) => {
+    const r = await ready(f, wind, 3);
     expect(r.preview.game.wind.cycle).toBe(1);
     expect(r.preview.game.wind.terrain.tick).toBe(3);
     expect(r.preview.game.wind.parcels[1].remainderQ).toEqual([512, 0, 0]);
     expect(r.preview.game.wind.parcels[1].velocityQ).toEqual([512, 0, 0]);
     expect(f.steps()).toBe(3);
-    await f.close();
   });
   test('JSON save and restart preserve later drift exactly', async () => {
     const a = fixture();
@@ -168,21 +157,17 @@ describe('existing-matter chamber wind', () => {
     await a.close();
     await b.close();
   });
-  test('earth lift and thermal edits retain unrelated parcel controls', async () => {
-    const f = fixture(),
-      before = f.session.snapshot();
+  test('earth lift and thermal edits retain unrelated parcel controls', async ({ f }) => {
+    const before = f.session.snapshot();
     f.controller.commit((await ready(f, { kind: 'lift' })).ticket);
     f.controller.commit((await ready(f, { kind: 'heat', deltaQ: 1 })).ticket);
     expect(f.session.snapshot().game.wind).toEqual(before.game.wind);
-    await f.close();
   });
-  test('malformed input preserves the prior ready candidate', async () => {
-    const f = fixture(),
-      r = await ready(f);
+  test('malformed input preserves the prior ready candidate', async ({ f }) => {
+    const r = await ready(f);
     expect(() => f.controller.request({ ...wind, direction: 'bad' }, 0)).toThrow();
     expect(f.controller.state.readyId).toBe(r.ticket.id);
     f.controller.commit(r.ticket);
-    await f.close();
   });
   test('speed overflow fails preparation without publishing AP or matter', async () => {
     const f = fixture(
@@ -199,11 +184,7 @@ describe('existing-matter chamber wind', () => {
   });
   test('wind pushing sand into a trapped unit rejects terrain and game together', async () => {
     const initial = withControls((s) => {
-      const p = s.parcels[0],
-        target = 5 + 8 * (4 + 8 * 3);
-      for (const k of ['packedCells', 'energyQ', 'structure'] as const)
-        [s.terrain[k][p.cell], s.terrain[k][target]] = [s.terrain[k][target], s.terrain[k][p.cell]];
-      p.cell = target;
+      const p = relocate(s, 0, 5 + 8 * (4 + 8 * 3));
       p.velocityQ = [0, 0, -1024];
       const w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
       w.restore(s.terrain);
@@ -218,11 +199,7 @@ describe('existing-matter chamber wind', () => {
   });
   test('range and AP failures never publish a transport cycle', async () => {
     const far = withControls((s) => {
-      const p = s.parcels[1],
-        target = 0;
-      for (const k of ['packedCells', 'energyQ', 'structure'] as const)
-        [s.terrain[k][p.cell], s.terrain[k][target]] = [s.terrain[k][target], s.terrain[k][p.cell]];
-      p.cell = target;
+      relocate(s, 1, 0);
     });
     for (const initial of [
       far,
@@ -237,11 +214,7 @@ describe('existing-matter chamber wind', () => {
   });
   test('a parcel carried out of range blocks only wind on itself', async () => {
     const away = withControls((s) => {
-      const p = s.parcels[2],
-        target = 0;
-      for (const k of ['packedCells', 'energyQ', 'structure'] as const)
-        [s.terrain[k][p.cell], s.terrain[k][target]] = [s.terrain[k][target], s.terrain[k][p.cell]];
-      p.cell = target;
+      relocate(s, 2, 0);
     });
     const f = fixture(away),
       before = f.session.snapshot(),
@@ -267,9 +240,8 @@ describe('existing-matter chamber wind', () => {
     expect(f.session.snapshot()).toEqual(before);
     await f.close();
   });
-  test('stale concurrent preview cannot overwrite committed momentum', async () => {
-    const f = fixture(),
-      a = f.session.branch({ horizonTicks: 0 }),
+  test('stale concurrent preview cannot overwrite committed momentum', async ({ f }) => {
+    const a = f.session.branch({ horizonTicks: 0 }),
       b = f.session.branch({ horizonTicks: 0 });
     prepareSlabCommand(a, wind);
     prepareSlabCommand(b, { ...wind, direction: 'west' });
@@ -277,7 +249,6 @@ describe('existing-matter chamber wind', () => {
     const before = f.session.snapshot();
     expect(() => f.session.commit(b)).toThrow();
     expect(f.session.snapshot()).toEqual(before);
-    await f.close();
   });
   test('failed horizon leaves terrain actors resources and saved controls untouched', async () => {
     const f = fixture(createSlabInitial(), true),

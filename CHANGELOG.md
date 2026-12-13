@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share controller lifetimes and browser mocks in the tactical slab tests,
+  recording final state, driver counts and UI messages for comparison (#168).
+
 - Re-export complete modules in the experimental tactical, reactive and
   multiphysics SDKs and check their public types and runtime names (#167).
 
