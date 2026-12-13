@@ -1726,9 +1726,15 @@ function hasEnemyAffix(enemy: EnemyState, affix: EnemyAffixId): boolean {
   return affixesOf(enemy).includes(affix);
 }
 
-function enemyMultiplier(unit: SpawnItem | EnemyState, stat: 'hpMultiplier' | 'speedMultiplier'): number {
-  const product = affixesOf(unit).reduce((value, affix) => value * ENEMY_AFFIX_DEFS[affix][stat], 1);
-  return product * (unit.miniboss ? MINIBOSS_VARIANT_DEFS[unit.miniboss][stat] : 1);
+function spawnHpMultiplier(spawn: SpawnItem): number {
+  const hp = affixesOf(spawn).reduce((value, affix) => value * ENEMY_AFFIX_DEFS[affix].hpMultiplier, 1);
+  return hp * (spawn.miniboss ? MINIBOSS_VARIANT_DEFS[spawn.miniboss].hpMultiplier : 1);
+}
+
+// Movement reads speed on every frame. Keep the property access specific to this loop.
+function enemySpeedMultiplier(enemy: EnemyState): number {
+  const speed = affixesOf(enemy).reduce((value, affix) => value * ENEMY_AFFIX_DEFS[affix].speedMultiplier, 1);
+  return speed * (enemy.miniboss ? MINIBOSS_VARIANT_DEFS[enemy.miniboss].speedMultiplier : 1);
 }
 
 function enemyBonus(unit: SpawnItem | EnemyState, stat: 'armorBonus' | 'rewardBonus' | 'budget', base = 0): number {
@@ -2665,7 +2671,7 @@ function updateEnemies(run: RunState, deltaSeconds: number): void {
     }
     const slowed = enemy.slowUntil > run.time ? 0.58 : 1;
     const pinned = enemy.pinUntil > run.time ? 0.35 : 1;
-    enemy.distance += def.speed * enemyMultiplier(enemy, 'speedMultiplier') * slowed * pinned * deltaSeconds;
+    enemy.distance += def.speed * enemySpeedMultiplier(enemy) * slowed * pinned * deltaSeconds;
     if (enemy.distance >= PATH_LENGTH) {
       enemy.hp = 0;
       run.lives -= enemy.kind === 'relicEater' ? 4 : 1;
@@ -2691,7 +2697,7 @@ function spawnEnemies(run: RunState): void {
     const routeThreat = ROUTE_NODE_DEFS[run.activeRoute].threat;
     const trialThreat = run.activeTrial ? AXIS_TRIAL_DEFS[run.activeTrial].threat : 0;
     const waveScale = 1 + (run.wave - 1) * 0.23 + routeThreat * 0.08 + trialThreat * 0.06 + (spawn.elite ? 0.65 : 0);
-    const hpScale = waveScale * enemyMultiplier(spawn, 'hpMultiplier');
+    const hpScale = waveScale * spawnHpMultiplier(spawn);
     const maxHp = Math.ceil(base.hp * hpScale);
     const enemy: EnemyState = {
       id: nextId(`enemy-${spawn.kind}`, run),
