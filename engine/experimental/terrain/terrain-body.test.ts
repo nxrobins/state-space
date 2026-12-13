@@ -1,4 +1,5 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
@@ -235,6 +236,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       const x = stepTerrainBody3D(view, a),
         y = stepTerrainBody3D(view, b);
       expect(x).toEqual(y);
+      recordComparison(`body-replay-${i}`, x);
       a = x.body;
       b = y.body;
     }
@@ -246,6 +248,9 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const view = session().queries(),
       body = createTerrainBody3D(view, { minQ: [Q, Q, Q], sizeQ: [Q, Q, Q] }),
       before = structuredClone(body);
+    expect(() => readTerrainBody3D(view, { ...body, grounded: 1 } as never)).toThrow(
+      new Error('Incompatible terrain body state.'),
+    );
     for (const command of [
       { impulseQ: [0, 32768, 0] },
       { accelerationQ: [0, NaN, 0] },

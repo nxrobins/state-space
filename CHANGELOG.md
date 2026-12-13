@@ -109,6 +109,10 @@ date of the last change in the section.
 
 ### Changed
 
+- Share record, dense array, body and carry checks across experimental 3D readers. Validate
+  motion and path reports against the same tactical tick and domain order while
+  keeping each report's entry budget and wire format (#159).
+
 - Share startup and shutdown handling between tactical and reactive Worker clients.
   Validate tactical replies with their requests and share the list of read-only operations
   between the client and host. Run the motion and path report contracts with shared

@@ -1,4 +1,5 @@
 import { deferred } from '../../test-support/async-fixture.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Serialized path history with inert permutations; no physical/native execution. */
@@ -41,6 +42,10 @@ function denseSpec(tick: number): Spec {
 }
 
 describe('worker captured path journals', () => {
+  test(
+    'path report preserves its public frame fields and frozen revisions',
+    contract.reportIdentity,
+  );
   test('disabled and zero-tick complete journals retain distinct meanings without eager reads', async () => {
     const f = fixture();
     await f.client.ready;
@@ -164,7 +169,9 @@ describe('worker captured path journals', () => {
       f = fixture({ spec: { swaps: new Map([[1, [[a, a + 4]]]]), overflow: true } });
     await f.client.ready;
     const c = await commit(f, 1, { paths: { maxEntries: 0 } });
-    expect(await f.client.paths(c)).toMatchObject({
+    const overflow = await f.client.paths(c);
+    recordComparison('paths-overflow', overflow);
+    expect(overflow).toMatchObject({
       status: 'overflow',
       requiresReexecution: true,
       frames: [],
@@ -241,7 +248,9 @@ describe('worker captured path journals', () => {
     expect((await old.result).status).toBe('cancelled');
     expect((await next.result).status).toBe('ready');
     const c = await f.client.commit(next);
-    expect(await f.client.paths(c)).toEqual(f.latest().paths());
+    const report = await f.client.paths(c);
+    recordComparison('paths-cancellation', [c.snapshot, report]);
+    expect(report).toEqual(f.latest().paths());
     expect(f.cleaned).toHaveBeenCalledTimes(2);
     await finish(f);
   });
