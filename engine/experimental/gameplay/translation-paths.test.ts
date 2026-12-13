@@ -1,3 +1,4 @@
+import { expectRollback } from '../../test-support/transaction-checks.js';
 import { emptySupport } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
@@ -8,7 +9,11 @@ import { MAT, ENERGY_SCALE } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
 import * as interventions from '../interventions.js';
 import * as paths from './translation-paths.js';
-import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import {
+  beginBranch,
+  structuralCube,
+  tacticalInput,
+} from '../../test-support/tactical-fixtures.js';
 import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
@@ -394,8 +399,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     policy.reduceTranslation = vi.fn(() => {
       throw Error('Replacement must not run.');
     });
-    const before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { before, branch: b } = beginBranch(s, 0);
     b.translate(request);
     expect(s.snapshot()).toEqual(before);
     const saved = s.commit(b).snapshot;
@@ -459,21 +463,19 @@ describe('atomic translation game reduction and boundary observations', () => {
   });
   test('asynchronous reducers fail without publishing and their rejected promise is observed', async () => {
     const { s } = fixture({
-        reduceTranslation: (async () => {
-          throw Error('asynchronous failure');
-        }) as never,
-      }),
-      saved = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: (async () => {
+        throw Error('asynchronous failure');
+      }) as never,
+    });
+    const { before: saved, branch: b } = beginBranch(s, 0);
     expect(() => b.translate(request)).toThrow(/synchronous/);
     await Promise.resolve();
     expect(s.snapshot()).toEqual(saved);
     expect(b.status).toBe('failed');
   });
   test('nonportable reducer output fails before branch publication', () => {
-    const { s } = fixture({ reduceTranslation: () => ({ ap: NaN, position: 0 }) }),
-      saved = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { s } = fixture({ reduceTranslation: () => ({ ap: NaN, position: 0 }) });
+    const { before: saved, branch: b } = beginBranch(s, 0);
     expect(() => b.translate(request)).toThrow(/finite/);
     expect(b.status).toBe('failed');
     expect(s.snapshot()).toEqual(saved);
@@ -482,34 +484,30 @@ describe('atomic translation game reduction and boundary observations', () => {
     for (const kind of ['edit', 'commit', 'restore', 'branch']) {
       let intervene!: () => void;
       const { s } = fixture({
-          reduceTranslation: ({ game }) => {
-            intervene();
-            return game;
-          },
-        }),
-        saved = s.snapshot(),
-        b = s.branch({ horizonTicks: 0 });
+        reduceTranslation: ({ game }) => {
+          intervene();
+          return game;
+        },
+      });
+      const { before: saved, branch: b } = beginBranch(s, 0);
       intervene = () => {
         if (kind === 'edit') b.setGame({ ap: 0, position: 0 });
         else if (kind === 'commit') s.commit(b);
         else if (kind === 'restore') s.restore(saved);
         else s.branch({ horizonTicks: 0 });
       };
-      expect(() => b.translate(request)).toThrow(/in progress/);
-      expect(s.snapshot()).toEqual(saved);
+      expectRollback(s, saved, () => b.translate(request), /in progress/);
       expect(b.status).toBe('failed');
     }
   });
   test('commit validation can reject the combined candidate without partial publication', () => {
     const { s } = fixture({
-        reduceTranslation: ({ game }) => ({ ...game, ap: -1 }),
-        validateGame: ({ game }) => game.ap >= 0,
-      }),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: ({ game }) => ({ ...game, ap: -1 }),
+      validateGame: ({ game }) => game.ap >= 0,
+    });
+    const { before, branch: b } = beginBranch(s, 0);
     b.translate(request);
-    expect(() => s.commit(b)).toThrow(/rejected/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commit(b), /rejected/);
     expect(b.status).toBe('failed');
   });
   test('invalid and obstructed requests never invoke game policy', () => {
@@ -531,20 +529,18 @@ describe('atomic translation game reduction and boundary observations', () => {
   });
   test('overflow reaches policy explicitly and can reject the whole action', () => {
     const { s } = fixture({
-        reduceTranslation: ({ game, movement }) => {
-          if (movement().requiresReexecution) throw Error('Actor paths incomplete');
-          return game;
-        },
-      }),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: ({ game, movement }) => {
+        if (movement().requiresReexecution) throw Error('Actor paths incomplete');
+        return game;
+      },
+    });
+    const { before, branch: b } = beginBranch(s, 0);
     expect(() => b.translateWithMotion(request, { maxEntries: 0 })).toThrow(/incomplete/);
     expect(s.snapshot()).toEqual(before);
   });
   test('selected holds require explicit release even with translation anchor release', () => {
-    const { s } = fixture(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { s } = fixture();
+    const { before, branch: b } = beginBranch(s, 0);
     b.hold({ id: 'lift', cells: [[3, 3, 3]], expiresAtTick: 2 });
     expect(() => b.translateWithMotion({ ...request, anchors: 'release' })).toThrow(/Release held/);
     expect(s.snapshot()).toEqual(before);

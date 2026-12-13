@@ -1,3 +1,7 @@
+import type {
+  TacticalSession3D,
+  TacticalValue,
+} from '../experimental/tactical/tactical-session-view.js';
 import {
   CpuStructuralWorld3D,
   type StructuralSnapshot3D,
@@ -14,4 +18,14 @@ export function tacticalInput<T>(
   game: T,
 ) {
   return { worldId, gameRulesVersion, terrain, game };
+}
+
+// Capture the live state first. Tests that inspect an already-open branch keep that order explicit.
+export function beginBranch<T extends TacticalValue>(
+  session: TacticalSession3D<T>,
+  horizonTicks: number,
+) {
+  const before = session.snapshot();
+  const branch = session.branch({ horizonTicks });
+  return { session, before, branch };
 }

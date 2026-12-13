@@ -1,3 +1,4 @@
+import { expectRollback } from '../../test-support/transaction-checks.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
@@ -5,7 +6,11 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 /** Real conservative edits plus inert material provenance; native physics is held. */
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
-import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import {
+  beginBranch,
+  structuralCube,
+  tacticalInput,
+} from '../../test-support/tactical-fixtures.js';
 import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 
 import { createMaterialTransport3D, applyMaterialTransport3D } from './material-transport.js';
@@ -305,8 +310,7 @@ describe('material transport memory and complete-tick continuity', () => {
       fixture({ requiresPaths: false }),
       fixture({ spec: () => ({ overflow: true, swaps: new Map([[2, [[21, 25]]]]) }) }),
     ]) {
-      const before = f.session.snapshot(),
-        b = f.session.branch({ horizonTicks: 1 });
+      const { before, branch: b } = beginBranch(f.session, 1);
       await expect(b.advance(1)).rejects.toThrow(/complete material provenance/);
       expect(f.session.snapshot()).toEqual(before);
       expect(() => f.session.commit(b)).toThrow();
@@ -317,9 +321,8 @@ describe('material transport memory and complete-tick continuity', () => {
 
 describe('atomic transport preparation in branches and workers', () => {
   test('fraction-only preparation publishes saved momentum and AP atomically', () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 0);
     stage(b, { impulse: 512 });
     expect(b.inspect().terrain).toEqual(before.terrain);
     expect(b.inspect().game.wind.parcels[0].remainderQ).toEqual([512, 0, 0]);
@@ -330,9 +333,8 @@ describe('atomic transport preparation in branches and workers', () => {
     expect(result.game.wind.cycle).toBe(1);
   });
   test('full transport matches the primitive and retains translation actor policy', () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 0);
     stage(b, { impulse: 1024 });
     const expected = applyMaterialTransport3D(restore(before.terrain, before.game.wind), [
       { id: 'parcel', impulseQ: [1024, 0, 0] },
@@ -374,9 +376,8 @@ describe('atomic transport preparation in branches and workers', () => {
     b.discard();
   });
   test('a throwing final game reducer discards the whole translated candidate', () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 0);
     expect(() =>
       prepare(b, before.game.wind, [{ id: 'parcel', impulseQ: [1024, 0, 0] }], () => {
         throw Error('AP rejected');
@@ -384,30 +385,26 @@ describe('atomic transport preparation in branches and workers', () => {
     ).toThrow(/AP rejected/);
     expect(f.counts().translations).toBe(1);
     expect(b.status).toBe('failed');
-    expect(() => f.session.commit(b)).toThrow();
-    expect(f.session.snapshot()).toEqual(before);
+    expectRollback(f.session, before, () => f.session.commit(b));
   });
   test('invalid asynchronous and nonportable game callbacks cannot publish prefixes', async () => {
     for (const callback of [
       () => Promise.reject(Error('async callback')),
       () => ({ bad: () => {} }),
     ]) {
-      const f = fixture(),
-        before = f.session.snapshot(),
-        b = f.session.branch({ horizonTicks: 0 });
+      const f = fixture();
+      const { before, branch: b } = beginBranch(f.session, 0);
       expect(() =>
         prepare(b, before.game.wind, [{ id: 'parcel', impulseQ: [1024, 0, 0] }], callback as never),
       ).toThrow();
-      expect(() => f.session.commit(b)).toThrow();
-      expect(f.session.snapshot()).toEqual(before);
+      expectRollback(f.session, before, () => f.session.commit(b));
     }
     await Promise.resolve();
   });
   test('game reducers cannot reenter commit restore or sibling mutation before costs publish', () => {
     for (const operation of ['commit', 'restore', 'sibling'] as const) {
-      const f = fixture(),
-        before = f.session.snapshot(),
-        b = f.session.branch({ horizonTicks: 0 }),
+      const f = fixture();
+      const { before, branch: b } = beginBranch(f.session, 0),
         sibling = f.session.branch({ horizonTicks: 0 });
       expect(() =>
         prepare(
@@ -429,9 +426,8 @@ describe('atomic transport preparation in branches and workers', () => {
     }
   });
   test('guarded game updates own callback inputs and expire with the preview editor', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 0);
     let exposed!: Game;
     b.updateGame((game) => {
       exposed = game;
@@ -461,9 +457,8 @@ describe('atomic transport preparation in branches and workers', () => {
         { id: 'b', cell: [1, 1, 2] },
       ]),
     );
-    const f = fixture({ initial: s, actorFailure: 2 }),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture({ initial: s, actorFailure: 2 });
+    const { before, branch: b } = beginBranch(f.session, 0);
     expect(() =>
       prepare(
         b,
@@ -476,14 +471,12 @@ describe('atomic transport preparation in branches and workers', () => {
       ),
     ).toThrow(/actor cannot fit/);
     expect(f.counts().translations).toBe(2);
-    expect(() => f.session.commit(b)).toThrow();
-    expect(f.session.snapshot()).toEqual(before);
+    expectRollback(f.session, before, () => f.session.commit(b));
   });
   test('operation budget includes game publication and rejects before the first move', () => {
     for (const existing of [254, 255]) {
-      const f = fixture(),
-        before = f.session.snapshot(),
-        b = f.session.branch({ horizonTicks: 0 });
+      const f = fixture();
+      const { before, branch: b } = beginBranch(f.session, 0);
       for (let i = 0; i < existing; i++) b.setGame(before.game);
       if (existing === 254) {
         stage(b, { impulse: 1024 });
@@ -498,12 +491,10 @@ describe('atomic transport preparation in branches and workers', () => {
     }
   });
   test('commit validation rejects incorrectly saved memory after successful staging', () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 0);
     prepare(b, before.game.wind, [{ id: 'parcel', impulseQ: [1024, 0, 0] }], ({ game }) => game);
-    expect(() => f.session.commit(b)).toThrow();
-    expect(f.session.snapshot()).toEqual(before);
+    expectRollback(f.session, before, () => f.session.commit(b));
   });
   test('temporary structural holds still block controlled debris transport', () => {
     const s = initial(MAT.STONE),
@@ -514,13 +505,11 @@ describe('atomic transport preparation in branches and workers', () => {
     s.game.wind = capture(
       createMaterialTransport3D(s.terrain, [{ id: 'parcel', cell: [1, 1, 1] }]),
     );
-    const f = fixture({ initial: s }),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture({ initial: s });
+    const { before, branch: b } = beginBranch(f.session, 0);
     b.hold({ id: 'pin', cells: [[1, 1, 1]], expiresAtTick: 2 });
     expect(() => stage(b, { impulse: 1024 })).toThrow();
-    expect(() => f.session.commit(b)).toThrow();
-    expect(f.session.snapshot()).toEqual(before);
+    expectRollback(f.session, before, () => f.session.commit(b));
   });
   test('a new sibling revision invalidates a staged transport preview', () => {
     const f = fixture(),
@@ -530,13 +519,11 @@ describe('atomic transport preparation in branches and workers', () => {
     b.setGame({ ...b.inspect().game, rng: 81 });
     f.session.commit(b);
     const newer = f.session.snapshot();
-    expect(() => f.session.commit(a)).toThrow();
-    expect(f.session.snapshot()).toEqual(newer);
+    expectRollback(f.session, newer, () => f.session.commit(a));
   });
   test('inert tick failure after transport cannot publish actors AP or terrain', async () => {
-    const f = fixture({ failTick: 2 }),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 2 });
+    const f = fixture({ failTick: 2 });
+    const { before, branch: b } = beginBranch(f.session, 2);
     stage(b, { impulse: 1024 });
     await expect(b.advance(2)).rejects.toThrow(/inert tick failed/);
     expect(f.session.snapshot()).toEqual(before);
