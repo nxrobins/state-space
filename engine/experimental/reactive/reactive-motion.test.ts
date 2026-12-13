@@ -208,6 +208,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     ];
     const j = run(state(edits, 0, { width: 5, height: 2, depth: 1 })),
       segments = j.motion().passes[28].segments;
+    recordComparison('inputs-walkway-motion', [edits, segments]);
     expect(segments.filter((s) => s.mode === 'linear').map((s) => s.from)).toEqual([0, 1, 2, 3, 4]);
     expect(segments.find((s) => s.from === 4)).toMatchObject({ to: 9, component: 0 });
   });
@@ -401,6 +402,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
         ),
         trace = full.motion();
       boundaries.push(full.result().state.block);
+      recordComparison(`inputs-motion-${k}`, [before, trace]);
       expect(trace.status).toBe('complete');
       expect(trace.passes.map((p) => p.changes)).toEqual(
         boundaries.slice(1).map((x, i) => diff(boundaries[i], x)),

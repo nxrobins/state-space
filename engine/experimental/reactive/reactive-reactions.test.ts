@@ -239,6 +239,7 @@ describe('exact local reactive evolution', () => {
       out = advance(custom, s);
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.ASH, MAT.SMOKE]);
     expect(out.report.reactedPairs[0].transferredEnergyQ).toBe(81 * 128);
+    recordComparison('inputs-fuel', [custom.toCatalog(), out]);
     expect(out.report.energy.afterQ).toBe(out.report.energy.beforeQ);
     expect(out.report.energy.chemicalAfterQ).toBe('0');
   });
@@ -401,5 +402,6 @@ describe('exact local reactive evolution', () => {
     expect(out.state.block.packedCells[0] & 255).toBe(200);
     expect(out.state.block.structure[0]).toBe(255);
     expect(out.report.energy.beforeQ).toBe(out.report.energy.afterQ);
+    recordComparison('inputs-char', [custom.toCatalog(), out]);
   });
 });

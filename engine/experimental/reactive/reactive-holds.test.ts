@@ -37,6 +37,7 @@ beforeAll(async () => {
       properties: { ...stone.properties, cohesion: 0, softening: 0 },
     },
   ]);
+  recordComparison('inputs-holds', custom.toCatalog());
 });
 const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
@@ -219,6 +220,7 @@ describe('reactive hold state and deterministic lifetime', () => {
       w = world(r, s.block);
     w.hold(hold(3, 'support', [[0, 1, 0]]));
     const result = tick(w);
+    recordComparison('inputs-walkway-hold', [s, result]);
     expect(w.holds()).toEqual([]);
     expect(result.report.holds?.retired).toEqual([{ id: 'support', cells: [5] }]);
     expect(result.report.structure.movingCells).toEqual([0, 1, 2, 3, 4]);

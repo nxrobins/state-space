@@ -45,6 +45,7 @@ beforeAll(async () => {
       properties: { ...stone.properties, cohesion: 0, softening: 0, default_phase: PHASE.FROZEN },
     },
   ]);
+  recordComparison('inputs-translation', custom.toCatalog());
 });
 const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;

@@ -43,6 +43,7 @@ beforeAll(async () => {
       properties: { ...wood.properties, burns_into: MAT.SMOKE },
     },
   ]);
+  recordComparison('inputs-actors', r.toCatalog());
 });
 type V = [number, number, number];
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];

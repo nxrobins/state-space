@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Bounded local reaction jobs; no real world steps, support or native execution. */
@@ -228,6 +229,7 @@ describe('complete local-cycle publication and continuation', () => {
       ]).block;
       const out = advance(r, state(r, edited));
       expect(out.state.block.energyQ).toEqual([24400, 6249, 5191]);
+      recordComparison(`inputs-heat-${size.width}-${size.height}`, out);
       expect(out.report.changedCells).toEqual([0, 1, 2]);
       expect(out.report.energy.afterQ).toBe(out.report.energy.beforeQ);
     }

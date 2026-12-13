@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Tiny conservative passes only; old world stepping and global mechanics are trapped. */
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -305,6 +306,7 @@ describe('profile-aware conservative reactive movement', () => {
       );
     for (const id of [200, 201]) {
       const b = fixture([place(MAT.SAND), { ...place(id), y: 1 }], undefined, custom);
+      recordComparison(`inputs-fixed-${id}`, [custom.toCatalog(), b]);
       expect(b.structure).toEqual([0, 0]);
       expect(run(custom, b, 0, 0).swaps).toEqual([]);
       expect(run(custom, fixture([place(id)], undefined, custom), 0, 0).swaps).toEqual([]);
@@ -322,6 +324,7 @@ describe('profile-aware conservative reactive movement', () => {
       );
     expect(run(custom, fixture([place(200)], undefined, custom), 0, 0).swaps).toEqual([]);
     expect(run(custom, fixture([place(201)], undefined, custom), 0, 0).swaps).toEqual([[0, 1]]);
+    recordComparison('inputs-powders', custom.toCatalog());
   });
   test('every pass conserves complete cell tuples and uses disjoint pairs', () => {
     let b = fixture(
@@ -502,6 +505,7 @@ describe('owned movement working arrays', () => {
         classes = out.classes;
       }
       expect(initial).toEqual(original);
+      recordComparison(`inputs-movement-${k}`, [original, tick, current]);
     }
     expect(moving).toBeGreaterThan(40);
   });

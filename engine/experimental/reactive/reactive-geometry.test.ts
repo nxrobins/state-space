@@ -43,6 +43,7 @@ beforeAll(async () => {
     { ...fuel, id: 200, name: 'resin' },
     { ...sap, id: 201, name: 'sap' },
   ]);
+  recordComparison('inputs-geometry', r.toCatalog());
 });
 type V = [number, number, number];
 const vec = (x: number, y: number, z: number): V => [x * S, y * S, z * S];
@@ -589,6 +590,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     finish(b);
     expect(b.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBeNull();
     expect(b.queries().support({ box: far, maxDropQ: S }).distanceQ).toBe(S);
+    recordComparison('inputs-walkway-geometry', [edits, b.inspect()]);
     expect(s.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBe(0);
   });
   test('accounted cooling previews a new supporting ice surface after exact phase evolution', () => {

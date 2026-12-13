@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Data/edits only; any material step or support solve fails this suite. */
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -89,6 +90,7 @@ describe('reactive material blocks and atomic edits', () => {
       },
     ]);
     expect(create(r, dimensions, 200).structure).toEqual([255, 255, 255]);
+    recordComparison('inputs-materials', r.toCatalog());
     expect(create(r, dimensions, 201).structure).toEqual([0, 0, 0]);
   });
   test('fuel placement accounts for chemical and thermal external energy exactly', () => {

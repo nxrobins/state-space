@@ -1,4 +1,5 @@
 /** Reaction passes over the per-registry thermal tables, against the previous passes kept here as the oracle. */
+import { recordComparison } from '../../test-support/comparison.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
   PHASE_SHIFT,
@@ -649,6 +650,7 @@ describe('reaction passes over thermal tables', () => {
               )
                 clearedBonds++;
           const next = JSON.parse(actual.slice(3)) as ReturnType<typeof oracleCycle>;
+          recordComparison(`inputs-passes-${name}-${s}-${round}`, [actual, passes]);
           phaseChanges += next.report.phaseChangedCells.length;
           reacted += next.report.reactedPairs.length;
           extinguished += next.report.extinguishedCells.length;
@@ -721,6 +723,10 @@ describe('reaction passes over thermal tables', () => {
               .filter((j) => j >= 0),
           fuels = new Set(report.reactedPairs.map((pair) => pair.fuel));
         if (fuels.size) rotations.add(cycle % 6);
+        recordComparison(`inputs-combustion-${name.replaceAll(' ', '-')}-${round}`, [
+          actual,
+          passes,
+        ]);
         seen.pairs += report.reactedPairs.length;
         seen.extinguished += report.extinguishedCells.length;
         seen.quenched += report.extinguishedCells.filter((i) =>

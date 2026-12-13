@@ -58,6 +58,7 @@ beforeAll(async () => {
       },
     },
   ]);
+  recordComparison('inputs-structure', custom.toCatalog());
 });
 const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
@@ -610,6 +611,7 @@ describe('batched structure work replays the per-step oracle', () => {
     for (let c = 0; c < 20; c++) {
       const registry = c % 4 === 3 ? custom : r,
         out = expectReplay(registry, randomBlock(next, registry)).result!;
+      recordComparison(`inputs-structure-${c}`, out);
       if (out.report.moves.length) moved++;
       if (out.report.brokenCells.length) broken++;
     }
@@ -648,6 +650,7 @@ describe('batched structure work replays the per-step oracle', () => {
         else bad.structure[i] ^= ANCHOR_3D;
       }
       const out = expectReplay(registry, bad);
+      recordComparison(`inputs-corrupt-${c}`, [bad, out]);
       if (out.error) errors.add(out.error);
     }
     // Random corruption rarely leaves a cell that is reached but cannot be supported. A bridge whose

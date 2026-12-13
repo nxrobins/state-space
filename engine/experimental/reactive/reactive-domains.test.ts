@@ -45,6 +45,7 @@ beforeAll(async () => {
     },
     { ...structuredClone(r.material(MAT.WOOD)), id: 201, name: 'reactive_resin' },
   ]);
+  recordComparison('inputs-domains', custom.toCatalog());
 });
 const p = { x: 0, y: 0, z: 0 },
   dims = { width: 3, height: 3, depth: 1 };
@@ -569,6 +570,7 @@ describe('atomic synchronized reactive domains', () => {
     );
     const s = setup(a),
       moved = exchange(s, request({ cells: [[0, 1, 0]], offset: [0, -1, 0] }));
+    recordComparison('inputs-walkway-exchange', [a, moved]);
     expect(moved.receipt.sourceChangedCells).toEqual([5]);
     const out = tick(s),
       primary = out.receipt.domains[0].report;

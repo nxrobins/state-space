@@ -1,4 +1,5 @@
 /** Hoisted thermal tables and the block check that uses them, against the engine/thermal.ts oracle. */
+import { recordComparison } from '../../test-support/comparison.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { PHASE_SHIFT, COLD_STRIDE, COLD_COHESION } from '../../generated/materials.js';
 import { temperatureQ, thermalView, validateEnergyState } from '../../thermal.js';
@@ -238,6 +239,7 @@ describe('reactive thermal tables', () => {
         T = reactiveThermalTables3D(registry),
         n = base.packedCells.length,
         inactive = [...Array(256).keys()].filter((id) => !registry.has(id));
+      recordComparison(`inputs-thermal-${name}`, [registry.toCatalog(), base]);
       expect(outcome(() => checkReactiveMaterialBlock3D(registry, base))).toBe(
         outcome(() => oracleCheck(registry, base)),
       );

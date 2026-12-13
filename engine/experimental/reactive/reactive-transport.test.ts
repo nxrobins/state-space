@@ -50,6 +50,7 @@ beforeAll(async () => {
       properties: { ...r.material(MAT.STONE).properties, melts_into: 0 },
     },
   ]);
+  recordComparison('inputs-transport', custom.toCatalog());
 });
 type V = [number, number, number];
 type Game = { memory: ReactiveMaterialTransportMemory3D | null };
