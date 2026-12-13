@@ -1,3 +1,4 @@
+import { recordComparison } from '../../../../engine/test-support/comparison';
 import { describe, expect, it } from 'vitest';
 import { MaterialType, RESPAWN_INVULN_TICKS } from './constants';
 import { FIGHTER_SPECS } from './fighters';
@@ -236,6 +237,23 @@ describe('move contracts', () => {
   };
 
   for (const specId of Object.keys(FIGHTER_SPECS) as Array<keyof typeof FIGHTER_SPECS>) {
+    it(`${specId} moves activate once and reject a second activation on the same tick`, () => {
+      const spec = FIGHTER_SPECS[specId];
+      recordComparison(`fighter-catalog-${specId}`, spec);
+      expect(spec.moves).toHaveLength(specId === 'water' ? 18 : 4);
+      for (const { id, command } of spec.moves) {
+        const state = createBattleState(specId, 1234, { matchId: id });
+        const fighter = state.fighters.p1;
+        fighter.meter = 100;
+        const started = tryStartMove(state, fighter, command);
+        const rejected = tryStartMove(state, fighter, command);
+        expect(started.ok).toBe(true);
+        expect(rejected.deniedReason).toBe('active-move');
+        for (let tick = 0; tick < 48; tick++) stepBattle(state, undefined, actions());
+        recordComparison(`fighter-move-${id}`, [started, rejected, state, [...state.dirtyMaterialIndices]]);
+      }
+    });
+
     for (const command of commandsBySpec[specId]) {
       it(`${specId} ${command} fails without meter and succeeds with bounded materials`, () => {
         const state = createBattleState(specId);
@@ -246,6 +264,7 @@ describe('move contracts', () => {
         fighter.meter = 0;
         expect(tryStartMove(state, fighter, command).ok).toBe(false);
         expect(fighter.activeMove).toBeNull();
+        recordComparison(`fighter-meter-${specId}-${command}`, [fighter, state.runtimeStats, state.eventLog]);
 
         fighter.meter = 25;
         expect(tryStartMove(state, fighter, command).ok).toBe(true);
@@ -400,6 +419,7 @@ describe('operations hardening contracts', () => {
     const replayed = replayBattle(log);
     expect(replayed).not.toBeNull();
     expect(snapshot(replayed!)).toEqual(snapshot(manual));
+    recordComparison('fighter-replay', [log, manual, replayed]);
   });
 
   it('reports explicit move denial reasons', () => {
