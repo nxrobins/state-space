@@ -1,0 +1,128 @@
+name: Reactive transaction comparison
+on:
+  push:
+    branches: ['codex/reactive-transactions-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired reactive transactions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 01eac829074d572c87a0a7d8ca6a1e499446f3d7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 7e9bf0e51d16b66ea6fa04cf5d4b609bb09e4c94
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install, build and instrument both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+          python - <<'PY'
+          from pathlib import Path
+          probe=Path('probe/.github/observations.ts').read_text()
+          controls=Path('probe/.github/controls.ts').read_text()
+          wrap=Path('probe/.github/instrument.ts').read_text()
+          for v in ('prior','revised'):
+              root=Path(v)/'engine/experimental/reactive'
+              for group,anchors in {
+                  'world':[('return Object.freeze({','world')],
+                  'world-tick':[('const job: ReactiveWorldTickJob3D = Object.freeze({','tick')],
+                  'job':[('const job = Object.freeze(','job')],
+                  'session':[('return Object.freeze({\n    get revision()', 'session'),
+                             ('const branch: ReactiveBranch3D<T> = Object.freeze({','branch')],
+                  'domains':[('return Object.freeze({\n    get revision()', 'domains'),
+                             ('return Object.freeze({\n    progress,','groupTick')],
+              }.items():
+                  p=root/f'reactive-{group}.ts'
+                  s=p.read_text()
+                  for anchor,kind in anchors:
+                      assert s.count(anchor)==1,anchor
+                      s=s.replace(anchor,anchor.replace('Object.freeze(',f"tracedFreeze('{kind}',"))
+                  p.write_text(s+'\n'+wrap)
+              for group in ['translation','transfer']:
+                  p=root/f'reactive-{group}.ts'
+                  s=p.read_text()
+                  anchor='  const before = readReactive'
+                  assert s.count(anchor)==1
+                  p.write_text(s.replace(anchor,f"  globalThis.__transaction?.('request','{group}',null,[raw,request],undefined);\n"+anchor))
+              p=root/'reactive-mutation.ts'
+              s=p.read_text()
+              assert s.count('poisoned = true;')==1
+              p.write_text(s.replace('poisoned = true;',"""poisoned = true;
+                  globalThis.__transaction?.('reentry',owner,null,[],true);"""))
+              for file in ["engine/experimental/reactive/reactive-world.test.ts","engine/experimental/reactive/reactive-domains.test.ts","engine/experimental/reactive/reactive-holds.test.ts","engine/experimental/reactive/reactive-translation.test.ts","engine/experimental/reactive/reactive-session.test.ts"]+(['engine/test-support/transaction-checks.ts'] if v=='revised' else []):
+                  p=Path(v)/file
+                  lines=p.read_text().splitlines()
+                  s='\n'.join(row.replace('expect(',f"globalThis.__observer('{file}',{i}, ") for i,row in enumerate(lines,1))
+                  if file.endswith('.test.ts'):
+                      s+='\n'+probe.replace('SUITE_FILE',p.name[:-8])
+                      if file.endswith('reactive-world.test.ts') and v=='revised':
+                          s+='\n'+controls
+                  p.write_text(s)
+          PY
+      - name: Paired guarded CPU checks
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Pass $i $version"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/reactive/reactive-world.test.ts engine/experimental/reactive/reactive-domains.test.ts engine/experimental/reactive/reactive-holds.test.ts engine/experimental/reactive/reactive-translation.test.ts engine/experimental/reactive/reactive-session.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+            for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import Counter
+          files=list(Path('traces').glob('1.*.json'))
+          assert len(files)==5
+          for f in files:
+              passes=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.'+f.name[2:]))
+                  for event in events:
+                      event.pop('line',None)
+                      event.pop('file',None)
+                      assert event.get('test')
+                  passes.append(events)
+              print(f.name,Counter(e['kind'] for e in events),Counter(e['group'] for e in events if e['kind']=='operation'))
+              assert all(any(e['kind']==k for e in events) for k in ('assertion','case','operation'))
+              assert passes[0]==passes[1]==passes[2]==passes[3]
+          PY
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reactive-transactions
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
