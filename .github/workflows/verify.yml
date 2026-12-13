@@ -71,7 +71,7 @@ jobs:
           for file in ['check_reactive_materials_sdk.mjs','check_tactical_session_sdk.mjs']:
               p=pathlib.Path('scripts')/file
               def transform(i,s):
-                  s=re.sub(r'(?<![\w.])([\w.]+)\.(equal|deepEqual|throws|ok|advance|progress|result|cancel|commit|commitTick|commitTranslation|commitTransfer|snapshot|restore|prepareTick|prepareTranslation|prepareTransfer|request|branch|enqueue|energyBalance|inspect|movement|translation|beforeQueries|queries|hold|edit|close|resolve)\(',lambda m:f'observe({i}, {m[1]}, "{m[2]}")(',s)
+                  s=re.sub(r'(?<!\w)(\w+(?:\.\w+)*)\.(equal|deepEqual|throws|ok|advance|progress|result|cancel|commit|commitTick|commitTranslation|commitTransfer|snapshot|restore|prepareTick|prepareTranslation|prepareTransfer|request|branch|enqueue|energyBalance|inspect|movement|translation|beforeQueries|queries|hold|edit|close|resolve)\(',lambda m:f'observe({i}, {m[1]}, "{m[2]}")(',s)
                   return re.sub(r'(?<![\w.])([a-z]\w*3D)\(',lambda m:f'observe({i}, undefined, "{m[1]}", {m[1]})(',s)
               p.write_text(header+''.join(transform(i,s) for i,s in enumerate(p.read_text().splitlines(True),1)))
           PY
