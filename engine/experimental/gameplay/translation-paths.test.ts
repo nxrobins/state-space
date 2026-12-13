@@ -25,6 +25,8 @@ import type {
   TacticalBranch3D,
 } from '../tactical/tactical-session-view.js';
 
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('translation-paths');
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
 const world = () => new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
 const index = ([x, y, z]: CellCoordinate3D) => x + 8 * (y + 8 * z);
@@ -33,18 +35,18 @@ const translate = paths.translateStructuralRegionWithPaths3D;
 const originalTranslate = interventions.translateStructuralRegion3D;
 type Game = { ap: number; position: number };
 function seed() {
-  const w = world();
+  const w = traceSession('cube-1', world());
   w.setCell(3, 3, 3, MAT.STONE, 150);
   w.setIntegrity(3, 3, 3, 73);
-  return w.snapshot();
+  return traceSession('snapshot-1', w.snapshot());
 }
 function initial(terrain = seed()) {
-  return {
+  return traceSession('tacticalInput-1', {
     worldId: 'translation-world',
     gameRulesVersion: 'translation-game-1',
     terrain,
     game: { ap: 2, position: index([3, 3, 3]) },
-  };
+  });
 }
 function fixture(policy: TacticalSessionPolicy3D<Game> = {}, terrain = seed()) {
   const factory = vi.fn<TacticalSimulationFactory3D>(() => {
@@ -81,12 +83,12 @@ describe('canonical translation receipt expansion', () => {
           delta: [number, number, number] = [0, 0, 0];
         b[axis]++;
         delta[axis] = sign;
-        const w = world();
+        const w = traceSession('cube-2', world());
         w.setCell(...a, MAT.STONE, 100);
         w.setCell(...b, MAT.GLASS, 120);
         w.setIntegrity(...a, 71);
         w.setIntegrity(...b, 129);
-        const before = w.snapshot(),
+        const before = traceSession('snapshot-2', w.snapshot()),
           r = exact(before, { cells: [b, a], path: [delta] });
         for (const cell of [a, b]) {
           const to = index(cell.map((n, k) => n + delta[k]) as [number, number, number]);
@@ -108,10 +110,10 @@ describe('canonical translation receipt expansion', () => {
       }
   });
   test('run terminal occupants relocate to the head without invented transit through the slab', () => {
-    const w = world();
+    const w = traceSession('cube-3', world());
     for (const x of [2, 3, 4]) w.setCell(x, 3, 3, MAT.STONE);
     w.setEnergy(5, 3, 3, 75 * ENERGY_SCALE);
-    const r = exact(w.snapshot(), {
+    const r = exact(traceSession('snapshot-3', w.snapshot()), {
       cells: [
         [2, 3, 3],
         [3, 3, 3],
@@ -130,7 +132,7 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.energyQ[index([2, 3, 3])]).toBe(75 * ENERGY_SCALE);
   });
   test('direction changes retain original identities and deterministic source order', () => {
-    const w = world();
+    const w = traceSession('cube-4', world());
     w.setCell(2, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.GLASS);
     const req: TranslationRequest3D = {
@@ -140,8 +142,13 @@ describe('canonical translation receipt expansion', () => {
         ],
         path: liftAndTurn(),
       },
-      r = exact(w.snapshot(), req);
-    expect(translate(w.snapshot(), { ...req, cells: [...req.cells].reverse() })).toEqual(r);
+      r = exact(traceSession('snapshot-4', w.snapshot()), req);
+    expect(
+      translate(traceSession('snapshot-5', w.snapshot()), {
+        ...req,
+        cells: [...req.cells].reverse(),
+      }),
+    ).toEqual(r);
     expect(r.paths.controlledSources).toEqual([index([2, 3, 3]), index([4, 3, 3])]);
     for (const p of r.paths.passes)
       expect(p.segments.filter((s) => s.mode === 'linear').map((s) => s.origin)).toEqual(
@@ -167,11 +174,11 @@ describe('canonical translation receipt expansion', () => {
   });
   test('displaced sand water and steam preserve original energy across successive exchanges', () => {
     for (const material of [MAT.SAND, MAT.WATER, MAT.STEAM]) {
-      const w = world();
+      const w = traceSession('cube-5', world());
       w.setCell(3, 3, 3, MAT.STONE, 150);
       w.setCell(4, 3, 3, material, 90);
       w.setCell(5, 3, 3, material, 40);
-      const before = w.snapshot(),
+      const before = traceSession('snapshot-6', w.snapshot()),
         r = exact(before, {
           ...request,
           path: twoStepsX(),
@@ -188,14 +195,14 @@ describe('canonical translation receipt expansion', () => {
     }
   });
   test('explicit cuts and pin releases preserve damage and external anchors without welding', () => {
-    const w = world();
+    const w = traceSession('cube-6', world());
     for (const x of [2, 3, 4]) {
       w.setCell(x, 3, 3, MAT.STONE);
       w.setIntegrity(x, 3, 3, 61);
     }
     w.setAnchor(2, 3, 3, true);
     w.setAnchor(3, 3, 3, true);
-    const r = exact(w.snapshot(), {
+    const r = exact(traceSession('snapshot-7', w.snapshot()), {
       ...request,
       path: [[0, -1, 0]],
       externalBonds: 'cut',
@@ -207,12 +214,12 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.structure[index([2, 3, 3])]).toBe(61 | mechanics.ANCHOR_3D);
   });
   test('late obstruction or boundary failure leaves every input coordinate untouched', () => {
-    const w = world();
+    const w = traceSession('cube-7', world());
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(5, 3, 3, MAT.STONE);
     for (const [before, req] of [
       [
-        w.snapshot(),
+        traceSession('snapshot-8', w.snapshot()),
         {
           ...request,
           path: twoStepsX(),
@@ -359,13 +366,13 @@ describe('atomic translation game reduction and boundary observations', () => {
   test('public zero-horizon translation reports before and after at one physical tick', () => {
     const s = createTacticalSession3D(initial()),
       b = s.branch({ horizonTicks: 0 }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-9', s.snapshot()),
       a = b.translateWithMotion(request);
     expect(a.beforeQueries().stamp).toMatchObject({ kind: 'preview', operation: 0, tick: 0 });
     expect(a.queries().stamp).toMatchObject({ kind: 'preview', operation: 1, tick: 0 });
     expect(a.movement().from).toEqual(a.beforeQueries().stamp);
     expect(a.movement().to).toEqual(a.queries().stamp);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-10', s.snapshot())).toEqual(before);
     expect(s.commit(b).snapshot.terrain).toEqual(
       originalTranslate(before.terrain, request).snapshot,
     );
@@ -399,10 +406,10 @@ describe('atomic translation game reduction and boundary observations', () => {
     policy.reduceTranslation = vi.fn(() => {
       throw Error('Replacement must not run.');
     });
-    const before = s.snapshot(),
+    const before = traceSession('snapshot-11', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     b.translate(request);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(before);
     const saved = s.commit(b).snapshot;
     expect(saved.game).toEqual({ ap: 1, position: index([4, 3, 3]) });
     expect(saved.accounting).toEqual(before.accounting);
@@ -431,11 +438,11 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('a throwing reducer leaves all live domains holds game and accounting intact', () => {
-    const w = world();
+    const w = traceSession('cube-8', world());
     w.setCell(3, 3, 3, MAT.STONE, 150);
     w.setCell(1, 1, 1, MAT.STONE);
     const source = {
-      ...initial(w.snapshot()),
+      ...initial(traceSession('snapshot-13', w.snapshot())),
       reservoirs: [{ id: 'flask', terrain: seed() }],
       holds: [{ id: 'other', cells: [index([1, 1, 1])], expiresAtTick: 2 }],
     };
@@ -453,14 +460,17 @@ describe('atomic translation game reduction and boundary observations', () => {
       async () => {},
       emptySupport,
     );
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-14', s.snapshot()),
       b = s.branch({ horizonTicks: 0, captureJournal: true });
     b.addEnergy([{ x: 3, y: 3, z: 3, deltaQ: 3 }]);
     expect(() => b.translateWithMotion(request)).toThrow(/Actor collision/);
     expect(b.status).toBe('failed');
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-15', s.snapshot())).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
-    recordComparison('driver-failed-translation', [b.status, s.snapshot()]);
+    recordComparison('driver-failed-translation', [
+      b.status,
+      traceSession('snapshot-16', s.snapshot()),
+    ]);
   });
   test('asynchronous reducers fail without publishing and their rejected promise is observed', async () => {
     const { s } = fixture({
@@ -468,20 +478,20 @@ describe('atomic translation game reduction and boundary observations', () => {
           throw Error('asynchronous failure');
         }) as never,
       }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-17', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     expect(() => b.translate(request)).toThrow(/synchronous/);
     await Promise.resolve();
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-18', s.snapshot())).toEqual(saved);
     expect(b.status).toBe('failed');
   });
   test('nonportable reducer output fails before branch publication', () => {
     const { s } = fixture({ reduceTranslation: () => ({ ap: NaN, position: 0 }) }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-19', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     expect(() => b.translate(request)).toThrow(/finite/);
     expect(b.status).toBe('failed');
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-20', s.snapshot())).toEqual(saved);
   });
   test('reentrant edits commits restores and branch creation are rejected atomically', () => {
     for (const kind of ['edit', 'commit', 'restore', 'branch']) {
@@ -492,7 +502,7 @@ describe('atomic translation game reduction and boundary observations', () => {
             return game;
           },
         }),
-        saved = s.snapshot(),
+        saved = traceSession('snapshot-21', s.snapshot()),
         b = s.branch({ horizonTicks: 0 });
       intervene = () => {
         if (kind === 'edit') b.setGame({ ap: 0, position: 0 });
@@ -501,7 +511,7 @@ describe('atomic translation game reduction and boundary observations', () => {
         else s.branch({ horizonTicks: 0 });
       };
       expect(() => b.translate(request)).toThrow(/in progress/);
-      expect(s.snapshot()).toEqual(saved);
+      expect(traceSession('snapshot-22', s.snapshot())).toEqual(saved);
       expect(b.status).toBe('failed');
     }
   });
@@ -510,20 +520,20 @@ describe('atomic translation game reduction and boundary observations', () => {
         reduceTranslation: ({ game }) => ({ ...game, ap: -1 }),
         validateGame: ({ game }) => game.ap >= 0,
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-23', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     b.translate(request);
     expect(() => s.commit(b)).toThrow(/rejected/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-24', s.snapshot())).toEqual(before);
     expect(b.status).toBe('failed');
   });
   test('invalid and obstructed requests never invoke game policy', () => {
-    const w = world();
+    const w = traceSession('cube-9', world());
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.STONE);
     const reducer = vi.fn(({ game }: { game: Game }) => game),
-      { s } = fixture({ reduceTranslation: reducer }, w.snapshot()),
-      saved = s.snapshot();
+      { s } = fixture({ reduceTranslation: reducer }, traceSession('snapshot-25', w.snapshot())),
+      saved = traceSession('snapshot-26', s.snapshot());
     for (const req of [
       { ...request, cells: [] },
       { ...request, externalBonds: 'cut' as const },
@@ -532,7 +542,7 @@ describe('atomic translation game reduction and boundary observations', () => {
       expect(() => b.translate(req)).toThrow();
     }
     expect(reducer).not.toHaveBeenCalled();
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-27', s.snapshot())).toEqual(saved);
   });
   test('overflow reaches policy explicitly and can reject the whole action', () => {
     const { s } = fixture({
@@ -541,18 +551,18 @@ describe('atomic translation game reduction and boundary observations', () => {
           return game;
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-28', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     expect(() => b.translateWithMotion(request, { maxEntries: 0 })).toThrow(/incomplete/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-29', s.snapshot())).toEqual(before);
   });
   test('selected holds require explicit release even with translation anchor release', () => {
     const { s } = fixture(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-30', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     b.hold({ id: 'lift', cells: [[3, 3, 3]], expiresAtTick: 2 });
     expect(() => b.translateWithMotion({ ...request, anchors: 'release' })).toThrow(/Release held/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-31', s.snapshot())).toEqual(before);
     const c = s.branch({ horizonTicks: 0 });
     c.hold({ id: 'lift', cells: [[3, 3, 3]], expiresAtTick: 2 });
     c.releaseHold('lift');
@@ -560,10 +570,10 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(c).snapshot.holds).toEqual([]);
   });
   test('other held cells remain canonical and path observations bind to their exact geometry', () => {
-    const w = world();
+    const w = traceSession('cube-10', world());
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(1, 1, 1, MAT.STONE);
-    const { s } = fixture({}, w.snapshot()),
+    const { s } = fixture({}, traceSession('snapshot-32', w.snapshot())),
       b = s.branch({ horizonTicks: 0 });
     b.hold({ id: 'other', cells: [[1, 1, 1]], expiresAtTick: 2 });
     const a = b.translateWithMotion(request),
@@ -685,11 +695,11 @@ describe('atomic translation game reduction and boundary observations', () => {
         throw Error('Report observer failed');
       },
     );
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-33', s.snapshot()),
       b = s.branch({ horizonTicks: 0, captureJournal: true });
     expect(() => b.translateWithMotion(request)).toThrow(/Report observer failed/);
     expect(reduceTranslation).toHaveBeenCalledTimes(1);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-34', s.snapshot())).toEqual(saved);
     expect(b.status).toBe('failed');
   });
   test('absolute odd ticks remain unchanged and actions remain preview-stamped after commit', () => {

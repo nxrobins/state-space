@@ -25,6 +25,8 @@ import {
 import { readReactiveChangeReport3D } from './reactive-worker-changes.js';
 import { reactiveWorkerGeometryStamp3D } from './reactive-worker-queries.js';
 import type { ReactiveWorkerWire3D } from './reactive-worker-wire.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-worker-observations');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -55,14 +57,18 @@ function initial(edits = bridge()) {
   const flask = fixtures.editedBlock(r, { width: 1, height: 2, depth: 1 }, [
     place(0, 1, 0, MAT.WATER),
   ]);
-  return {
+  return traceSession('sessionInput-1', {
     worldId: 'observations',
     gameRulesVersion: 'observations-1',
     domains: domains(r, world(r, b, 3), [{ id: 'flask', world: world(r, flask, 3) }]),
     game: { ap: 2 },
-  };
+  });
 }
-const cut: ReactiveSessionCommand3D<Game> = { kind: 'edit', domain: null, edits: [bond(0, false)] };
+const cut: ReactiveSessionCommand3D<Game> = traceSession('worldEdit-1', {
+  kind: 'edit',
+  domain: null,
+  edits: [bond(0, false)],
+});
 const cellBox = (x: number, y = 1) => ({
   minQ: [x * 1024, y * 1024, 0] as V,
   maxQ: [(x + 1) * 1024, (y + 1) * 1024, 1024] as V,
@@ -74,14 +80,21 @@ const finish = (job: ReactiveChangeJob3D, work = 64) => {
 function endpoints(command: ReactiveSessionCommand3D<Game> = cut, init = initial(), ticks = 0) {
   const s = session(r, init),
     before = s.queries(),
-    saved = s.snapshot(),
+    saved = traceSession('snapshot-1', s.snapshot()),
     branch = s.branch({ horizonTicks: ticks });
   branch.enqueue(command);
   for (let n = 0; branch.progress().status !== 'ready'; n++) {
     if (n > 10000) throw Error('Tiny branch bound');
     branch.advance();
   }
-  return { s, before, after: branch.queries(), branch, saved, preview: branch.inspect() };
+  return {
+    s,
+    before,
+    after: branch.queries(),
+    branch,
+    saved,
+    preview: traceSession('inspect-1', branch.inspect()),
+  };
 }
 function fixture(init = initial()) {
   const bus = createWorkerBus<ReactiveWorkerWire3D>(20000);
@@ -129,20 +142,22 @@ describe('resumable reactive endpoint changes', () => {
     expect(indices(out.channels.support)).toContain(9);
     expect(out.channels.support.bounds).toEqual({ min: [0, 1, 0], max: [5, 2, 1] });
     expect(out.channels.material.count).toBe(0);
-    expect(f.s.snapshot()).toEqual(f.saved);
-    expect(f.branch.inspect()).toEqual(f.preview);
+    expect(traceSession('snapshot-2', f.s.snapshot())).toEqual(f.saved);
+    expect(traceSession('inspect-2', f.branch.inspect())).toEqual(f.preview);
   });
   test('support assessment never applies proposed fragment motion or damage', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }],
-    });
-    const state = f.branch.inspect().state,
+    const f = endpoints(
+      traceSession('worldEdit-2', {
+        kind: 'edit',
+        domain: null,
+        edits: [{ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }],
+      }),
+    );
+    const state = traceSession('inspect-3', f.branch.inspect()).state,
       job = changes(r, f.before, f.after);
     const result = finish(job, 1);
     expect(result.channels.support.count).toBe(5);
-    expect(f.branch.inspect().state).toEqual(state);
+    expect(traceSession('inspect-4', f.branch.inspect()).state).toEqual(state);
     expect(state.domains.world.block.structure[9] & 255).toBe(255);
   });
   test('work budgets produce identical reports and bound cell scans', () => {
@@ -172,7 +187,7 @@ describe('resumable reactive endpoint changes', () => {
       expect(() => j.result()).toThrow();
       expect(() => j.advance()).toThrow();
     }
-    expect(f.s.snapshot()).toEqual(f.saved);
+    expect(traceSession('snapshot-3', f.s.snapshot())).toEqual(f.saved);
   });
   test('zero run budget retains exact counts and full distant bounds', () => {
     const f = endpoints(),
@@ -190,11 +205,13 @@ describe('resumable reactive endpoint changes', () => {
     }
   });
   test('one shared budget bounds all channels and discards incomplete runs', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)],
-    });
+    const f = endpoints(
+      traceSession('worldEdit-3', {
+        kind: 'edit',
+        domain: null,
+        edits: [place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)],
+      }),
+    );
     const full = finish(changes(r, f.before, f.after)),
       out = finish(changes(r, f.before, f.after, { maxRuns: 1 }));
     expect(Object.values(out.channels).reduce((n, c) => n + c.runs.length, 0)).toBeLessThanOrEqual(
@@ -210,13 +227,13 @@ describe('resumable reactive endpoint changes', () => {
   test('custom fuel sensible temperature and chemical energy use the custom catalog', () => {
     const init = initial([place(0, 1, 0, 200, 70)]),
       s = session(r, init),
-      q = s.snapshot().domains.world.block.energyQ[5];
+      q = traceSession('snapshot-4', s.snapshot()).domains.world.block.energyQ[5];
     const f = endpoints(
-        {
+        traceSession('worldEnergy-1', {
           kind: 'edit',
           domain: null,
           edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: q + 256 }],
-        },
+        }),
         init,
       ),
       out = finish(changes(r, f.before, f.after));
@@ -227,7 +244,11 @@ describe('resumable reactive endpoint changes', () => {
   test('temporary constraints report metadata and actual remote support effects', () => {
     const init = initial(bridge().filter((e) => e.kind !== 'anchor'));
     const held = endpoints(
-      { kind: 'hold', domain: null, request: { id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] } },
+      traceSession('worldHold-1', {
+        kind: 'hold',
+        domain: null,
+        request: { id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] },
+      }),
       init,
     );
     const out = finish(changes(r, held.before, held.after));
@@ -495,14 +516,14 @@ describe('reactive worker observations', () => {
       commit = await f.settle(f.c.commit(t)),
       out = await f.settle(f.c.changes(commit)),
       before = structuredClone(out);
-    await f.settle(f.c.restore(f.c.snapshot()));
+    await f.settle(f.c.restore(traceSession('snapshot-5', f.c.snapshot())));
     expect(() => f.c.changes(commit)).toThrow();
     expect(out).toEqual(before);
     await close(f);
   });
   test('closing during a support assessment cancels it and retains the saved world', async () => {
     const f = await ready(),
-      before = f.c.snapshot(),
+      before = traceSession('snapshot-6', f.c.snapshot()),
       t = await preview(f),
       pending = f.c.changesPreview(t),
       rejection = expect(pending).rejects.toThrow(/closing/);
@@ -513,12 +534,12 @@ describe('reactive worker observations', () => {
     );
     await f.settle(f.c.close());
     await rejection;
-    expect(f.c.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-7', f.c.snapshot())).toEqual(before);
     expect(f.closed).toEqual([true, true]);
   });
   test('wrong domain stamps in geometry replies fail closed', async () => {
     const f = await ready(),
-      before = f.c.snapshot();
+      before = traceSession('snapshot-8', f.c.snapshot());
     f.config.mapReply = (m) => {
       const p = m.payload as {
         result?: { results?: { value: { stamp: { domain: string | null } } }[] };
@@ -528,7 +549,7 @@ describe('reactive worker observations', () => {
       return m;
     };
     await expect(f.settle(f.c.query([fit]))).rejects.toThrow(/stamp/);
-    expect(f.c.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-9', f.c.snapshot())).toEqual(before);
     expect(f.c.state.uncertain).toBe(false);
   });
   test('wrong queried cell contents are rejected without a committed mutation', async () => {
@@ -542,7 +563,7 @@ describe('reactive worker observations', () => {
       return m;
     };
     await expect(f.settle(f.c.query([fit]))).rejects.toThrow(/cell differs/);
-    expect(f.c.snapshot().revision).toBe(0);
+    expect(traceSession('snapshot-10', f.c.snapshot()).revision).toBe(0);
   });
   test('partial inspection payloads are never accepted', async () => {
     const f = await ready();
@@ -637,6 +658,6 @@ describe('reactive worker observations', () => {
     await vi.advanceTimersByTimeAsync(10001);
     await rejection;
     expect(f.c.state.uncertain).toBe(false);
-    expect(f.c.snapshot().revision).toBe(0);
+    expect(traceSession('snapshot-11', f.c.snapshot()).revision).toBe(0);
   });
 });

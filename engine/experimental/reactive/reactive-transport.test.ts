@@ -26,6 +26,8 @@ import {
   type ReactiveMaterialTransport3D,
   type ReactiveHold3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-transport');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -69,12 +71,12 @@ function fixture(
 ) {
   expect(size.width * size.height * size.depth).toBeLessThanOrEqual(125);
   const w = fixtures.world(registry, size, edits, tick, holds);
-  const initial = {
+  const initial = traceSession('sessionInput-1', {
     worldId: 'transport-fixture',
     gameRulesVersion: 'test-1',
     domains: domains(registry, w),
     game: { memory: null } as Game,
-  };
+  });
   const s = session(registry, initial, policy);
   return { s, initial, view: s.queries() };
 }
@@ -139,7 +141,7 @@ function observedTranslation(
     },
   });
   const b = f.s.branch({ horizonTicks: 0, ...(enabled ? { translation: { maxEntries } } : {}) });
-  b.enqueue({ kind: 'translate', domain: null, request });
+  b.enqueue(traceSession('worldTranslation-1', { kind: 'translate', domain: null, request }));
   finish(b);
   return {
     ...f,
@@ -158,12 +160,12 @@ const signature = (s: ReactiveMaterialTransport3D) =>
 describe('reactive conservative material control', () => {
   test('has a separate explicit clock and never publishes its candidate', () => {
     const f = single(),
-      before = f.s.snapshot(),
+      before = traceSession('snapshot-1', f.s.snapshot()),
       out = apply(r, f.state);
     expect(out.state.cycle).toBe(1);
     expect(out.state.world.tick).toBe(0);
     expect(out.receipt.externalEnergyQ).toBe('0');
-    expect(f.s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-2', f.s.snapshot())).toEqual(before);
     expect(LIMITS).toEqual({ parcels: 256, scale: 1024, speedQ: 2048, swaps: 1536 });
   });
   test('moves every axis and sign by exactly one cell', () => {
@@ -449,7 +451,7 @@ describe('reactive conservative material control', () => {
     out.state.world.block.energyQ[0] = 0;
     memory.parcels[0].remainderQ[0] = 1;
     expect(f.state).toEqual(original);
-    expect(f.s.snapshot().domains.world).toEqual(original.world);
+    expect(traceSession('snapshot-3', f.s.snapshot()).domains.world).toEqual(original.world);
   });
   test('compact saved memory restores exactly against a matching committed view', () => {
     const f = single(MAT.OIL, [10, -7, 9]);
@@ -533,7 +535,9 @@ describe('reactive transport follows executed material history', () => {
         cube(1),
       ),
       m = capture(r, create(r, f.before, [{ id: 'water', cell: [0, 0, 0] }]));
-    expect(f.b.inspect().state.domains.world.block.packedCells[0] & 255).toBe(MAT.ICE);
+    expect(
+      traceSession('inspect-1', f.b.inspect()).state.domains.world.block.packedCells[0] & 255,
+    ).toBe(MAT.ICE);
     expect(follow(r, f.before, f.after, f.movement, m)).toMatchObject({
       memory: { parcels: [] },
       retired: [{ id: 'water', cell: 0, reason: 'immobile' }],
@@ -587,7 +591,7 @@ describe('reactive transport follows executed material history', () => {
       path: [[1, 0, 0]],
       displacement: 'mobile',
     });
-    expect(f.b.inspect().state.domains).toEqual(f.initial.domains);
+    expect(traceSession('inspect-2', f.b.inspect()).state.domains).toEqual(f.initial.domains);
     const m = capture(
         r,
         create(r, f.before, [
@@ -658,12 +662,12 @@ describe('reactive transport follows executed material history', () => {
       },
     });
     memory = capture(r, create(r, f.view, [{ id: 'p', cell: center }]));
-    const before = f.s.snapshot(),
+    const before = traceSession('snapshot-4', f.s.snapshot()),
       b = f.s.branch({ horizonTicks: 1 });
     b.enqueue({ kind: 'game', game: { memory } });
     expect(() => finish(b)).toThrow(/complete/);
-    expect(b.progress().status).toBe('failed');
-    expect(f.s.snapshot()).toEqual(before);
+    expect(traceSession('progress-1', b.progress()).status).toBe('failed');
+    expect(traceSession('snapshot-5', f.s.snapshot())).toEqual(before);
   });
   test('saved game control follows odd-tick session restart exactly', () => {
     const f = fixture([place([0, 0, 0], MAT.SMOKE)], cube(1), r, 3);
@@ -681,7 +685,7 @@ describe('reactive transport follows executed material history', () => {
     };
     const initial = { ...f.initial, game: { memory } as Game },
       a = session(r, initial, policy),
-      save = a.snapshot(),
+      save = traceSession('snapshot-6', a.snapshot()),
       b = session(r, initial, policy);
     b.restore(copy(save));
     const run = (s: typeof a) => {
@@ -694,6 +698,6 @@ describe('reactive transport follows executed material history', () => {
     expect({ ...x, revision: y.revision }).toEqual(y);
     expect(x.game.memory!.cycle).toBe(5);
     expect(x.game.memory!.identity.tick).toBe(5);
-    expect(a.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('energyBalance-1', a.energyBalance()).driftQ).toBe(0n);
   });
 });

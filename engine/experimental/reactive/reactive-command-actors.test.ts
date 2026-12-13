@@ -32,6 +32,8 @@ import {
   type ReactiveTranslationRequest3D,
   type ReactiveSessionInitial3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-command-actors');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -50,19 +52,19 @@ function initial(
   dimensions = shape,
 ): ReactiveSessionInitial3D<Game> {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return {
+  return traceSession('sessionInput-1', {
     worldId: 'command-actors',
     gameRulesVersion: 'command-actors-game-1',
     domains: domains(r, fixtures.world(r, dimensions, edits)),
     game: { ap: 2, turn: 0, body: null },
-  };
+  });
 }
 function finish(b: ReactiveBranch3D<Game>) {
   return fixtures.finishBranch(b, 7, 10000, 'Tiny command bound');
 }
 const move = (req = request): ReactiveSessionCommand3D<Game> => {
   expect(req.path.length).toBeLessThanOrEqual(8);
-  return { kind: 'translate', domain: null, request: req };
+  return traceSession('worldTranslation-1', { kind: 'translate', domain: null, request: req });
 };
 function fixture(
   edits = [place()],
@@ -175,7 +177,9 @@ describe('reactive controlled material and actors', () => {
       out = f.context.resolve(input);
     expect(out.body).toEqual(input);
     expect(out.carries).toHaveLength(2);
-    expect(f.b.inspect().state.domains).toEqual(f.s.snapshot().domains);
+    expect(traceSession('inspect-1', f.b.inspect()).state.domains).toEqual(
+      traceSession('snapshot-1', f.s.snapshot()).domains,
+    );
     expect(f.context.resolve(f.make(vec(3.25, 2.25, 2.25))).movedQ).toEqual([0.75 * Q, 0, 0]);
   });
   test('all touching controlled upper faces jointly authorize a carry', () => {
@@ -306,7 +310,9 @@ describe('bounded isolated command observations', () => {
       controlledSources: [],
       requiresReexecution: true,
     });
-    expect(a.b.inspect().state).toEqual(b.b.inspect().state);
+    expect(traceSession('inspect-2', a.b.inspect()).state).toEqual(
+      traceSession('inspect-3', b.b.inspect()).state,
+    );
     recordComparison('translation-capture-limit', [a.movement, b.movement]);
     expect(b.context.resolve(b.make()).status).toBe('incomplete');
   });
@@ -444,7 +450,7 @@ describe('bounded isolated command observations', () => {
       expected = f.context.resolve(input);
     f.b.discard();
     const next = f.s.branch({ horizonTicks: 0 });
-    next.enqueue({ kind: 'edit', domain: null, edits: [place(3, 1)] });
+    next.enqueue(traceSession('worldEdit-1', { kind: 'edit', domain: null, edits: [place(3, 1)] }));
     finish(next);
     f.s.commit(next);
     expect(displace(f.c.beforeQueries(), f.c.queries(), f.c.translation()!).resolve(input)).toEqual(
@@ -484,8 +490,8 @@ describe('bounded isolated command observations', () => {
         ],
         path: [[0, 0, 1]],
       }),
-      before = f.s.snapshot().domains.world.block,
-      after = f.b.inspect().state.domains.world.block;
+      before = traceSession('snapshot-2', f.s.snapshot()).domains.world.block,
+      after = traceSession('inspect-4', f.b.inspect()).state.domains.world.block;
     for (const key of ['packedCells', 'energyQ', 'structure'] as const)
       expect(after[key].slice(87, 89)).toEqual(before[key].slice(62, 64));
     expect(after.structure[88] & 255).toBe(73);
@@ -516,7 +522,7 @@ describe('bounded isolated command observations', () => {
           undefined,
           dimensions,
         ),
-        saved = f.b.inspect().state.domains.world.block;
+        saved = traceSession('inspect-5', f.b.inspect()).state.domains.world.block;
       recordComparison(`translation-cut-${axis}`, [f.movement, saved]);
       expect(f.movement.paths.status).toBe('complete');
       expect(saved.structure[0] & BONDS_3D[axis * 2 + 1]).toBe(0);
@@ -532,8 +538,10 @@ describe('atomic command policy and continuation', () => {
     const s = session(r, initial(), {
       reduceCommand(value) {
         c = value;
-        expect(b.inspect().state).toEqual(s.snapshot());
-        expect(b.progress().completedCommands).toBe(0);
+        expect(traceSession('inspect-6', b.inspect()).state).toEqual(
+          traceSession('snapshot-3', s.snapshot()),
+        );
+        expect(traceSession('progress-1', b.progress()).completedCommands).toBe(0);
         expect(b.lastTranslation()).toBeNull();
         return { ...value.game, ap: 1 };
       },
@@ -544,7 +552,7 @@ describe('atomic command policy and continuation', () => {
     expect(c.beforeQueries().stamp).toMatchObject({ completedCommands: 0, tick: 0 });
     expect(c.queries().stamp).toMatchObject({ completedCommands: 1, tick: 0 });
     expect(c.translation()!.from).toEqual(c.beforeQueries().stamp);
-    expect(s.snapshot().game.ap).toBe(2);
+    expect(traceSession('snapshot-4', s.snapshot()).game.ap).toBe(2);
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('all command kinds invoke policy once and transfer provides no invented translation', () => {
@@ -565,18 +573,22 @@ describe('atomic command policy and continuation', () => {
       }),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 1, y: 1, z: 0, energyQ: input.domains.world.block.energyQ[5] + 256 },
-      ],
-    });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 },
-    });
+    b.enqueue(
+      traceSession('worldEnergy-1', {
+        kind: 'edit',
+        domain: null,
+        edits: [
+          { kind: 'energy', x: 1, y: 1, z: 0, energyQ: input.domains.world.block.energyQ[5] + 256 },
+        ],
+      }),
+    );
+    b.enqueue(
+      traceSession('worldHold-1', {
+        kind: 'hold',
+        domain: null,
+        request: { id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 },
+      }),
+    );
     b.enqueue({ kind: 'releaseHold', domain: null, id: 'lift' });
     b.enqueue(move({ cells: [[1, 1, 0]], path: [[1, 0, 0]] }));
     b.enqueue({
@@ -587,7 +599,10 @@ describe('atomic command policy and continuation', () => {
     const out = s.commit(b);
     expect(seen).toEqual(['game', 'edit', 'hold', 'releaseHold', 'translate', 'transfer']);
     expect(out.snapshot.game).toMatchObject({ ap: 1, turn: 6 });
-    expect(s.energyBalance()).toMatchObject({ externalQ: 256n, driftQ: 0n });
+    expect(traceSession('energyBalance-1', s.energyBalance())).toMatchObject({
+      externalQ: 256n,
+      driftQ: 0n,
+    });
   });
   test('command input game receipt and resulting state copies cannot mutate future publication', () => {
     let held!: Game;
@@ -610,22 +625,30 @@ describe('atomic command policy and continuation', () => {
   });
   test('a rejected lift rolls back prior AP and energy commands as one transaction', () => {
     const s = gameSession([place(), place(2, 0)]),
-      before = s.snapshot(),
-      balance = s.energyBalance(),
+      before = traceSession('snapshot-5', s.snapshot()),
+      balance = traceSession('energyBalance-2', s.energyBalance()),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 2, y: 2, z: 2, energyQ: before.domains.world.block.energyQ[62] + 256 },
-      ],
-    });
+    b.enqueue(
+      traceSession('worldEnergy-2', {
+        kind: 'edit',
+        domain: null,
+        edits: [
+          {
+            kind: 'energy',
+            x: 2,
+            y: 2,
+            z: 2,
+            energyQ: before.domains.world.block.energyQ[62] + 256,
+          },
+        ],
+      }),
+    );
     b.enqueue(move({ ...request, path: [[0, -1, 0]] }));
     expect(() => finish(b)).toThrow(/crushed/);
-    expect(b.progress().status).toBe('failed');
-    expect(s.snapshot()).toEqual(before);
-    expect(s.energyBalance()).toEqual(balance);
+    expect(traceSession('progress-2', b.progress()).status).toBe('failed');
+    expect(traceSession('snapshot-6', s.snapshot())).toEqual(before);
+    expect(traceSession('energyBalance-3', s.energyBalance())).toEqual(balance);
     expect(() => s.commit(b)).toThrow();
   });
   test('invalid returned games and promises reject the entire branch', async () => {
@@ -637,12 +660,12 @@ describe('atomic command policy and continuation', () => {
       Promise.reject(Error('async policy')),
     ]) {
       const s = session(r, initial(), { reduceCommand: () => value as never }),
-        before = s.snapshot(),
+        before = traceSession('snapshot-7', s.snapshot()),
         b = s.branch({ horizonTicks: 0 });
       b.enqueue(move());
       expect(() => finish(b)).toThrow();
-      expect(b.progress().status).toBe('failed');
-      expect(s.snapshot()).toEqual(before);
+      expect(traceSession('progress-3', b.progress()).status).toBe('failed');
+      expect(traceSession('snapshot-8', s.snapshot())).toEqual(before);
     }
     await Promise.resolve();
   });
@@ -657,12 +680,12 @@ describe('atomic command policy and continuation', () => {
           return c.game;
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-9', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue(move());
     expect(() => finish(b)).toThrow(/reentry/);
-    expect(s.snapshot()).toEqual(before);
-    expect(b.progress().status).toBe('failed');
+    expect(traceSession('snapshot-10', s.snapshot())).toEqual(before);
+    expect(traceSession('progress-4', b.progress()).status).toBe('failed');
   });
   test('policy validation rejects accessors and owns the callback identity', () => {
     const get = vi.fn(),
@@ -682,7 +705,7 @@ describe('atomic command policy and continuation', () => {
   });
   test('cancelling a partially executed path retains every committed coordinate and ledger', () => {
     const s = gameSession(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-11', s.snapshot()),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
     b.enqueue(
@@ -694,34 +717,36 @@ describe('atomic command policy and continuation', () => {
     b.advance(1);
     b.advance(1);
     b.advance(1);
-    expect(b.progress().completedCommands).toBe(1);
+    expect(traceSession('progress-5', b.progress()).completedCommands).toBe(1);
     expect(b.discard()).toBe(true);
-    expect(s.snapshot()).toEqual(before);
-    recordComparison('translation-cancel', s.snapshot());
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(before);
+    recordComparison('translation-cancel', traceSession('snapshot-13', s.snapshot()));
     expect(() => b.lastTranslation()).toThrow();
   });
   test('held cells cannot translate or publish prior game costs', () => {
     const s = gameSession(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-14', s.snapshot()),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 },
-    });
+    b.enqueue(
+      traceSession('worldHold-2', {
+        kind: 'hold',
+        domain: null,
+        request: { id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 },
+      }),
+    );
     b.enqueue(move());
     expect(() => finish(b)).toThrow(/release the reactive hold/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-15', s.snapshot())).toEqual(before);
   });
   test('final game validation and competing commits still govern publication', () => {
     const s = gameSession(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-16', s.snapshot()),
       rejected = s.branch({ horizonTicks: 0, translation: {} });
     rejected.enqueue({ kind: 'game', game: { ...before.game, ap: -1 } });
     rejected.enqueue(move());
     expect(() => finish(rejected)).toThrow(/policy/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-17', s.snapshot())).toEqual(before);
     const a = s.branch({ horizonTicks: 0, translation: {} }),
       b = s.branch({ horizonTicks: 0, translation: {} });
     a.enqueue(move());
@@ -734,51 +759,67 @@ describe('atomic command policy and continuation', () => {
   test('repeated command staging accumulates charges across translations and physical ticks exactly', () => {
     const s = session(r, initial()),
       b = s.branch({ horizonTicks: 1, translation: {} });
-    let energyQ = s.snapshot().domains.world.block.energyQ[62];
+    let energyQ = traceSession('snapshot-18', s.snapshot()).domains.world.block.energyQ[62];
     for (const amount of [256, 512, -128]) {
       energyQ += amount;
-      b.enqueue({
-        kind: 'edit',
-        domain: null,
-        edits: [{ kind: 'energy', x: 2, y: 2, z: 2, energyQ }],
-      });
+      b.enqueue(
+        traceSession('worldEnergy-3', {
+          kind: 'edit',
+          domain: null,
+          edits: [{ kind: 'energy', x: 2, y: 2, z: 2, energyQ }],
+        }),
+      );
       b.enqueue({ kind: 'game', game: { ap: 1, turn: 0, body: null } });
     }
     b.enqueue(move());
     finish(b);
     s.commit(b);
-    expect(s.energyBalance()).toMatchObject({ externalQ: 640n, driftQ: 0n });
-    const saved = JSON.parse(JSON.stringify(s.snapshot()));
+    expect(traceSession('energyBalance-4', s.energyBalance())).toMatchObject({
+      externalQ: 640n,
+      driftQ: 0n,
+    });
+    const saved = JSON.parse(JSON.stringify(traceSession('snapshot-19', s.snapshot())));
     const restored = session(r, initial());
     restored.restore(saved);
-    expect(restored.energyBalance()).toEqual(s.energyBalance());
+    expect(traceSession('energyBalance-5', restored.energyBalance())).toEqual(
+      traceSession('energyBalance-6', s.energyBalance()),
+    );
   });
   test('actor AP and material history publish atomically and resume through the next command and tick', () => {
     const s = gameSession([
         place(2, 2, 2, MAT.STONE, 100),
         { kind: 'integrity', x: 2, y: 2, z: 2, integrity: 73 },
       ]),
-      before = s.snapshot(),
+      before = traceSession('snapshot-20', s.snapshot()),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
     b.enqueue(move());
     finish(b);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-21', s.snapshot())).toEqual(before);
     s.commit(b);
-    expect(s.snapshot().game).toMatchObject({ ap: 1, body: { minQ: vec(3.25, 1.5, 2.25) } });
+    expect(traceSession('snapshot-22', s.snapshot()).game).toMatchObject({
+      ap: 1,
+      body: { minQ: vec(3.25, 1.5, 2.25) },
+    });
     for (const key of ['packedCells', 'energyQ', 'structure'] as const)
-      expect(s.snapshot().domains.world.block[key][63]).toBe(before.domains.world.block[key][62]);
+      expect(traceSession('snapshot-23', s.snapshot()).domains.world.block[key][63]).toBe(
+        before.domains.world.block[key][62],
+      );
     const resumed = session(r, initial(), policy);
-    resumed.restore(JSON.parse(JSON.stringify(s.snapshot())));
+    resumed.restore(JSON.parse(JSON.stringify(traceSession('snapshot-24', s.snapshot()))));
     for (const owner of [s, resumed]) {
       const next = owner.branch({ horizonTicks: 1, translation: {} });
       next.enqueue(move({ cells: [[3, 2, 2]], path: [[0, 0, 1]] }));
       finish(next);
       owner.commit(next);
     }
-    expect(resumed.snapshot()).toEqual(s.snapshot());
-    recordComparison('translation-restart', resumed.snapshot());
-    expect(resumed.energyBalance()).toEqual(s.energyBalance());
-    expect(s.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('snapshot-25', resumed.snapshot())).toEqual(
+      traceSession('snapshot-26', s.snapshot()),
+    );
+    recordComparison('translation-restart', traceSession('snapshot-27', resumed.snapshot()));
+    expect(traceSession('energyBalance-7', resumed.energyBalance())).toEqual(
+      traceSession('energyBalance-8', s.energyBalance()),
+    );
+    expect(traceSession('energyBalance-9', s.energyBalance()).driftQ).toBe(0n);
   });
 });

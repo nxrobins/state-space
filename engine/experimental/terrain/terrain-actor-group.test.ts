@@ -26,19 +26,26 @@ import { createTacticalWorkerClient3D } from '../tactical/tactical-worker-client
 import type { TacticalTransport3D } from '../tactical/tactical-worker-wire.js';
 import type { TranslationRequest3D } from '../interventions.js';
 import type { TerrainActorGroup3D } from './terrain-actor-group.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('terrain-actor-group');
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type V = [number, number, number];
 const Q = 1024;
 const platform: TranslationRequest3D = { cells: [[2, 4, 3]], path: [[1, 0, 0]] };
 function fixture(request = platform, extra: V[] = [], maxEntries?: number) {
-  const w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
+  const w = traceSession(
+    'cube-1',
+    new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 }),
+  );
   for (const p of [...request.cells, ...extra]) w.setCell(...p, MAT.STONE);
-  const s = createTacticalSession3D({
-      worldId: 'peer-room',
-      gameRulesVersion: 'peer-test-1',
-      terrain: w.snapshot(),
-      game: null,
-    }),
+  const s = createTacticalSession3D(
+      traceSession('tacticalInput-1', {
+        worldId: 'peer-room',
+        gameRulesVersion: 'peer-test-1',
+        terrain: traceSession('snapshot-1', w.snapshot()),
+        game: null,
+      }),
+    ),
     b = s.branch({ horizonTicks: 0 });
   const action = b.translateWithMotion(request, { maxEntries }),
     before = action.beforeQueries(),
@@ -339,12 +346,12 @@ describe('exact terrain-driven peer contacts', () => {
   test('synthetic falling terrain reports the exact peer collision within its tick pass', async () => {
     let group!: TerrainActorGroup3D, units!: NamedTerrainBody3D[];
     const s = createTacticalSessionCore3D(
-      {
+      traceSession('tacticalInput-2', {
         worldId: 'inert-peer',
         gameRulesVersion: 'test-1',
         terrain: seed([[1, 1, 1, MAT.STONE]]),
         game: null,
-      },
+      }),
       factory({ falls: [[index(1, 1, 1)]] }),
       {
         requiresPaths: true,
@@ -376,19 +383,19 @@ describe('exact terrain-driven peer contacts', () => {
   });
   test('chamber peer conflict atomically rejects terrain actors AP and saved wind', async () => {
     const s = peerChamber(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-2', s.snapshot()),
       c = createSlabController(s),
       result = await c.request({ kind: 'lift' }, 0).result;
     expect(result).toMatchObject({
       status: 'failed',
       error: expect.stringMatching(/actor contact between rider and scout/),
     });
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-3', s.snapshot())).toEqual(before);
     await c.close();
   });
   test('mock worker reports chamber contact failure without publishing a revision', async () => {
     const s = peerChamber(),
-      before = s.snapshot();
+      before = traceSession('snapshot-4', s.snapshot());
     let receiveHost = (_: unknown) => {},
       receiveClient = (_: unknown) => {};
     const transport = (host: boolean): TacticalTransport3D => ({
@@ -411,17 +418,17 @@ describe('exact terrain-driven peer contacts', () => {
     await client.ready;
     const r = await client.request({ kind: 'lift' }, 0).result;
     expect(r).toMatchObject({ status: 'failed', error: expect.stringMatching(/actor contact/) });
-    expect(client.snapshot()).toEqual(before);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-5', client.snapshot())).toEqual(before);
+    expect(traceSession('snapshot-6', s.snapshot())).toEqual(before);
     await client.close();
     await host.close();
   });
   test('chamber v4 rejects the earlier save contract without mutating current state', () => {
     const s = createSlabSession(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-7', s.snapshot()),
       bad = structuredClone(before);
     bad.gameRulesVersion = 'hot-slab-game-3';
     expect(() => s.restore(bad)).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-8', s.snapshot())).toEqual(before);
   });
 });

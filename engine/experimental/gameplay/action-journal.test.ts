@@ -26,18 +26,20 @@ import type {
   TacticalSessionPolicy3D,
 } from '../tactical/tactical-session-view.js';
 
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('action-journal');
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion');
 const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 function initial(): TacticalSessionInitial3D<{ ap: number }> {
-  const w = world();
+  const w = traceSession('cube-1', world());
   w.setCell(1, 1, 1, MAT.STONE, 100);
   w.setIntegrity(1, 1, 1, 73);
-  return {
+  return traceSession('tacticalInput-1', {
     worldId: 'action-world',
     gameRulesVersion: 'action-game-1',
-    terrain: w.snapshot(),
+    terrain: traceSession('snapshot-1', w.snapshot()),
     game: { ap: 2 },
-  };
+  });
 }
 function trace(s: StructuralSnapshot3D): MaterialMotionTrace3D {
   // The journal fixture serializes dimensions before the rule versions.
@@ -67,10 +69,10 @@ function fixture(
       ...driver,
       step() {
         driver.step();
-        options.tick?.(driver.snapshot(), domain);
+        options.tick?.(traceSession('snapshot-2', driver.snapshot()), domain);
       },
       motion() {
-        const s = driver.snapshot();
+        const s = traceSession('snapshot-3', driver.snapshot());
         return options.motion ? options.motion(s, domain) : trace(s);
       },
       close() {
@@ -217,11 +219,13 @@ describe('ordered action capture with inert simulation and support observers', (
     expect(b.journal().events[0].action).toMatchObject({ receipt: { path: [[1, 0, 0]] } });
   });
   test('explicit cuts and released permanent anchors remain in the translation receipt', () => {
-    const w = world();
+    const w = traceSession('cube-2', world());
     w.setCell(1, 1, 1, MAT.STONE);
     w.setCell(2, 1, 1, MAT.STONE);
     w.setAnchor(1, 1, 1, true);
-    const { s } = fixture({ source: { ...initial(), terrain: w.snapshot() } }),
+    const { s } = fixture({
+        source: { ...initial(), terrain: traceSession('snapshot-4', w.snapshot()) },
+      }),
       b = s.branch({ horizonTicks: 0, captureJournal: true });
     b.translate({
       cells: [[1, 1, 1]],
@@ -235,7 +239,15 @@ describe('ordered action capture with inert simulation and support observers', (
     });
   });
   test('reservoir transfer reports both domains and exact accounted handoff', () => {
-    const source = { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+    const source = {
+        ...initial(),
+        reservoirs: [
+          {
+            id: 'flask',
+            terrain: traceSession('cube-3', traceSession('snapshot-5', world()).snapshot()),
+          },
+        ],
+      },
       { s } = fixture({ source });
     const b = s.branch({ horizonTicks: 0, captureJournal: true });
     const receipt = b.transfer({ from: null, to: 'flask', cells: [[1, 1, 1]], offset: [1, 0, 0] });
@@ -254,7 +266,15 @@ describe('ordered action capture with inert simulation and support observers', (
   });
   test('tick events include all domains and the resulting game-policy change', async () => {
     const { s } = fixture({
-      source: { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+      source: {
+        ...initial(),
+        reservoirs: [
+          {
+            id: 'flask',
+            terrain: traceSession('cube-4', traceSession('snapshot-6', world()).snapshot()),
+          },
+        ],
+      },
       policy: { reduceTick: ({ game }) => ({ ap: game.ap - 1 }) },
     });
     const b = s.branch({ horizonTicks: 2, captureJournal: true });
@@ -266,7 +286,7 @@ describe('ordered action capture with inert simulation and support observers', (
       expect(event.motion.map((f) => f.domain)).toEqual([null, 'flask']);
       expect(event.changes.gameChanged).toBe(true);
     }
-    expect(b.inspect().game.ap).toBe(0);
+    expect(traceSession('inspect-1', b.inspect()).game.ap).toBe(0);
   });
   test('temporary hold expiry and its distant support consequence belong to the expiring tick', async () => {
     const { s } = fixture({
@@ -283,7 +303,7 @@ describe('ordered action capture with inert simulation and support observers', (
     expect(event.action.kind).toBe('tick');
     expect(event.changes.domains[0].channels.constraints.runs).toEqual([[21, 1]]);
     expect(event.changes.domains[0].channels.support.runs).toEqual([[63, 1]]);
-    expect(b.inspect().holds).toEqual([]);
+    expect(traceSession('inspect-2', b.inspect()).holds).toEqual([]);
   });
   test('net-zero two-tick motion retains each observed correspondence', async () => {
     const { s } = fixture({
@@ -302,10 +322,12 @@ describe('ordered action capture with inert simulation and support observers', (
         touched: [[21, 2]],
       }),
     });
-    const original = s.snapshot(),
+    const original = traceSession('snapshot-7', s.snapshot()),
       b = s.branch({ horizonTicks: 2, captureJournal: true });
     await b.advance(2);
-    expect(b.inspect().terrain.packedCells).toEqual(original.terrain.packedCells);
+    expect(traceSession('inspect-3', b.inspect()).terrain.packedCells).toEqual(
+      original.terrain.packedCells,
+    );
     for (const event of b.journal().events) {
       expect(event.changes.domains[0].channels.material.count).toBe(2);
       expect(event.motion[0].trace.movedCells).toBe(2);
@@ -353,7 +375,7 @@ describe('ordered action capture with inert simulation and support observers', (
   });
   test('committed journals survive later restore and own report, hold and motion detail', async () => {
     const { s } = fixture(),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-8', s.snapshot()),
       b = s.branch({ horizonTicks: 1, captureJournal: true });
     b.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 2 });
     await b.advance(1);
@@ -374,10 +396,10 @@ describe('ordered action capture with inert simulation and support observers', (
           throw Error('fixture observation failed');
         },
       }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-9', s.snapshot()),
       b = s.branch({ horizonTicks: 0, captureJournal: true });
     expect(() => b.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }])).toThrow(/observation/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-10', s.snapshot())).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
     expect(() => s.commit(b)).toThrow(/failed/);
   });
@@ -389,11 +411,11 @@ describe('ordered action capture with inert simulation and support observers', (
           return emptySupport(value);
         },
       }),
-      saved = s.snapshot();
+      saved = traceSession('snapshot-11', s.snapshot());
     const b = s.branch({ horizonTicks: 0, captureJournal: true });
     reenter = () => b.setGame({ ap: 0 });
     expect(() => b.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }])).toThrow(/in progress/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(saved);
   });
   test('failure on a later game tick exposes neither earlier staged ticks nor journal records', async () => {
     const { s, closed } = fixture({
@@ -404,19 +426,19 @@ describe('ordered action capture with inert simulation and support observers', (
         },
       },
     });
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-13', s.snapshot()),
       b = s.branch({ horizonTicks: 2, captureJournal: true });
     await expect(b.advance(2)).rejects.toThrow(/game failure/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-14', s.snapshot())).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
     expect(closed).toEqual([null]);
   });
   test('cleanup failure discards a complete but unpublished journal', async () => {
     const { s, closed } = fixture({ closeFails: true }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-15', s.snapshot()),
       b = s.branch({ horizonTicks: 1, captureJournal: true });
     await expect(b.advance(1)).rejects.toThrow(/cleanup/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-16', s.snapshot())).toEqual(saved);
     expect(closed).toEqual([null]);
     expect(() => b.journal()).toThrow(/failed/);
   });
@@ -435,7 +457,7 @@ describe('ordered action capture with inert simulation and support observers', (
           return trace(state);
         },
       }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-17', s.snapshot()),
       controller = new AbortController();
     const b = s.branch({ horizonTicks: 1, captureJournal: true }),
       running = b.advance(1, { signal: controller.signal });
@@ -444,18 +466,26 @@ describe('ordered action capture with inert simulation and support observers', (
     controller.abort();
     release();
     await expect(running).rejects.toThrow(/discarded/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-18', s.snapshot())).toEqual(saved);
     expect(closed).toEqual([null]);
   });
   test('bad final-domain motion cannot publish a primary-only action event', async () => {
     const { s, closed } = fixture({
-      source: { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+      source: {
+        ...initial(),
+        reservoirs: [
+          {
+            id: 'flask',
+            terrain: traceSession('cube-5', traceSession('snapshot-19', world()).snapshot()),
+          },
+        ],
+      },
       motion: (state, domain) => ({ ...trace(state), fromTick: domain ? 99 : state.tick - 1 }),
     });
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-20', s.snapshot()),
       b = s.branch({ horizonTicks: 1, captureJournal: true });
     await expect(b.advance(1)).rejects.toThrow(/identity/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-21', s.snapshot())).toEqual(saved);
     expect(closed).toEqual(['flask', null]);
     expect(() => b.journal()).toThrow(/failed/);
   });
@@ -473,7 +503,7 @@ describe('ordered action capture with inert simulation and support observers', (
   });
   test('invalid capture options fail before driver creation or any live mutation', () => {
     const { s, requested } = fixture(),
-      before = s.snapshot();
+      before = traceSession('snapshot-22', s.snapshot());
     for (const options of [
       { captureJournal: null },
       { captureJournal: 1 },
@@ -485,7 +515,7 @@ describe('ordered action capture with inert simulation and support observers', (
       expect(() => s.branch({ horizonTicks: 1, ...options } as never)).toThrow();
     }
     expect(requested).toEqual([]);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-23', s.snapshot())).toEqual(before);
   });
 });
 

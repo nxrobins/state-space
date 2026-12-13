@@ -12,12 +12,17 @@ import {
   followTranslatedMaterialTransport3D as follow,
 } from './material-transport-coupling.js';
 import type { TacticalSessionPolicy3D } from '../tactical/tactical-session-view.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('material-transport-translation');
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 function fixture(identical = false) {
-  const w = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const w = traceSession(
+    'cube-1',
+    new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
+  );
   w.setCell(1, 1, 1, identical ? MAT.STEAM : MAT.SAND, identical ? 110 : 20);
   w.setCell(2, 1, 1, MAT.STEAM, 110);
-  const terrain = w.snapshot(),
+  const terrain = traceSession('snapshot-1', w.snapshot()),
     state = createMaterialTransport3D(terrain, [
       { id: 'a', cell: [1, 1, 1], velocityQ: [23, 0, 0] },
       { id: 'b', cell: [2, 1, 1], velocityQ: [-47, 0, 0] },
@@ -29,12 +34,12 @@ function fixture(identical = false) {
   const actions: Parameters<NonNullable<TacticalSessionPolicy3D<Game>['reduceTranslation']>>[0][] =
     [];
   const session = createTacticalSession3D(
-    {
+    traceSession('tacticalInput-1', {
       worldId: 'transport-translation',
       gameRulesVersion: 'test-1',
       terrain,
       game: { wind: memory },
-    },
+    }),
     {
       validateGame({ game, terrain: s }) {
         restore(s, game.wind);
@@ -55,9 +60,9 @@ function step(f: ReturnType<typeof fixture>) {
 describe('parcel controls through terrain translations', () => {
   test('selected matter and displaced steam keep all saved controls and thermal history', () => {
     const f = fixture(),
-      before = f.session.snapshot();
+      before = traceSession('snapshot-2', f.session.snapshot());
     step(f);
-    const after = f.b.inspect();
+    const after = traceSession('inspect-1', f.b.inspect());
     expect(
       after.game.wind.parcels.map((p) => [p.id, p.cell, p.velocityQ[0], p.remainderQ[0]]),
     ).toEqual([
@@ -71,15 +76,17 @@ describe('parcel controls through terrain translations', () => {
       expect(after.terrain[key][22]).toBe(before.terrain[key][21]);
       expect(after.terrain[key][21]).toBe(before.terrain[key][22]);
     }
-    expect(f.session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-3', f.session.snapshot())).toEqual(before);
     f.session.commit(f.b);
   });
   test('identical steam values exchange identities without guessing from cell values', () => {
     const f = fixture(true),
-      before = f.session.snapshot();
+      before = traceSession('snapshot-4', f.session.snapshot());
     step(f);
-    expect(f.b.inspect().terrain).toEqual(before.terrain);
-    expect(f.b.inspect().game.wind.parcels.map((p) => p.cell)).toEqual([22, 21]);
+    expect(traceSession('inspect-2', f.b.inspect()).terrain).toEqual(before.terrain);
+    expect(traceSession('inspect-3', f.b.inspect()).game.wind.parcels.map((p) => p.cell)).toEqual([
+      22, 21,
+    ]);
     f.b.discard();
   });
   test('multi-axis paths retain the last destination of each original parcel', () => {
@@ -93,12 +100,14 @@ describe('parcel controls through terrain translations', () => {
       ],
       displacement: 'mobile',
     });
-    expect(f.b.inspect().game.wind.parcels.map((p) => p.cell)).toEqual([34, 21]);
+    expect(traceSession('inspect-4', f.b.inspect()).game.wind.parcels.map((p) => p.cell)).toEqual([
+      34, 21,
+    ]);
     f.b.discard();
   });
   test('closed paths restore parcel positions including a displaced occupant', () => {
     const f = fixture(),
-      before = f.b.inspect();
+      before = traceSession('inspect-5', f.b.inspect());
     f.b.translateWithMotion({
       cells: [[1, 1, 1]],
       path: [
@@ -107,8 +116,8 @@ describe('parcel controls through terrain translations', () => {
       ],
       displacement: 'mobile',
     });
-    expect(f.b.inspect().game.wind).toEqual(before.game.wind);
-    expect(f.b.inspect().terrain).toEqual(before.terrain);
+    expect(traceSession('inspect-6', f.b.inspect()).game.wind).toEqual(before.game.wind);
+    expect(traceSession('inspect-7', f.b.inspect()).terrain).toEqual(before.terrain);
     f.b.discard();
   });
   test('sequential translations can be saved and continued with unchanged velocity', () => {
@@ -119,7 +128,7 @@ describe('parcel controls through terrain translations', () => {
     const other = fixture();
     other.b.discard();
     other.session.restore(saved);
-    expect(other.session.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-5', other.session.snapshot())).toEqual(saved);
     expect(restore(saved.terrain, saved.game.wind).parcels[0].cell).toBe(38);
   });
   test('cloned reports and foreign or reversed geometry are rejected', () => {
@@ -146,7 +155,7 @@ describe('parcel controls through terrain translations', () => {
     m.paths.passes.length = 0;
     m.status = 'overflow';
     expect(follow(c.beforeQueries(), c.queries(), m, f.memory).memory).toEqual(
-      f.b.inspect().game.wind,
+      traceSession('inspect-8', f.b.inspect()).game.wind,
     );
     f.b.discard();
   });
@@ -161,7 +170,7 @@ describe('parcel controls through terrain translations', () => {
   });
   test('incomplete provenance fails the entire translation candidate', () => {
     const f = fixture(),
-      before = f.session.snapshot();
+      before = traceSession('snapshot-6', f.session.snapshot());
     expect(() =>
       f.b.translateWithMotion(
         { cells: [[1, 1, 1]], path: [[1, 0, 0]], displacement: 'mobile' },
@@ -170,7 +179,7 @@ describe('parcel controls through terrain translations', () => {
     ).toThrow(/complete material/);
     expect(f.b.status).toBe('failed');
     expect(() => f.session.commit(f.b)).toThrow();
-    expect(f.session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-7', f.session.snapshot())).toEqual(before);
   });
   test('returned memory and observations are isolated from the branch and source', () => {
     const f = fixture();
@@ -179,7 +188,7 @@ describe('parcel controls through terrain translations', () => {
       out = follow(c.beforeQueries(), c.queries(), c.movement(), f.memory);
     out.memory.parcels[0].velocityQ[0] = 999;
     out.moved.length = 0;
-    expect(f.b.inspect().game.wind.parcels[0].velocityQ[0]).toBe(23);
+    expect(traceSession('inspect-9', f.b.inspect()).game.wind.parcels[0].velocityQ[0]).toBe(23);
     expect(f.memory.parcels[0].cell).toBe(21);
     f.b.discard();
   });

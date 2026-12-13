@@ -26,6 +26,8 @@ import {
 import type { GameplayGeometry3D } from './gameplay-geometry.js';
 
 // Only real edits and inert domain drivers. No production material ticks/solves.
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('path-journal');
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
 const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 type Game = { ap: number; tick: number };
@@ -89,7 +91,10 @@ function frame(swapped = false): PathJournalFrame3D {
   return {
     domain: null,
     operation: 1,
-    ...observation({ ...world().snapshot(), tick: 1 }, swapped),
+    ...observation(
+      { ...traceSession('cube-1', traceSession('snapshot-1', world()).snapshot()), tick: 1 },
+      swapped,
+    ),
   };
 }
 function fixture(
@@ -127,12 +132,16 @@ function fixture(
     const driver = inertDriver(input);
     return {
       ...driver,
-      motion: () => observation(driver.snapshot(), options.swapped).motion,
+      motion: () =>
+        observation(traceSession('snapshot-2', driver.snapshot()), options.swapped).motion,
       ...(!options.missing
         ? {
             paths() {
               pathReads.push(domain);
-              const value = observation(driver.snapshot(), options.swapped).paths;
+              const value = observation(
+                traceSession('snapshot-3', driver.snapshot()),
+                options.swapped,
+              ).paths;
               return options.paths ? options.paths(value, domain) : value;
             },
           }
@@ -143,7 +152,8 @@ function fixture(
       },
     };
   };
-  const terrain = options.seed ?? world().snapshot();
+  const terrain =
+    options.seed ?? traceSession('cube-2', traceSession('snapshot-4', world()).snapshot());
   const s = createTacticalSessionCore3D(
     {
       worldId: 'path-world',
@@ -152,7 +162,7 @@ function fixture(
       game: { ap: 2, tick: 0 },
       reservoirs: Array.from({ length: options.reservoirs ?? 0 }, (_, i) => ({
         id: 'flask' + i,
-        terrain: world().snapshot(),
+        terrain: traceSession('cube-3', traceSession('snapshot-5', world()).snapshot()),
       })),
     },
     factory,
@@ -229,12 +239,14 @@ describe('tactical capture with inert domain execution', () => {
     }
   });
   test('zero-horizon public branches expose a complete empty path journal without stepping', () => {
-    const s = createTacticalSession3D({
-      worldId: 'zero',
-      gameRulesVersion: 'zero-1',
-      terrain: world().snapshot(),
-      game: { ap: 2 },
-    });
+    const s = createTacticalSession3D(
+      traceSession('tacticalInput-1', {
+        worldId: 'zero',
+        gameRulesVersion: 'zero-1',
+        terrain: traceSession('cube-4', traceSession('snapshot-6', world()).snapshot()),
+        game: { ap: 2 },
+      }),
+    );
     const b = s.branch({ horizonTicks: 0, capturePaths: true }),
       r = s.commit(b);
     expect(r.paths()).toMatchObject({
@@ -303,10 +315,10 @@ describe('tactical capture with inert domain execution', () => {
   });
   test('missing driver support fails atomically and closes every created domain', async () => {
     const { s, closed } = fixture({ reservoirs: 1, missing: true }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-7', s.snapshot()),
       b = s.branch({ horizonTicks: 1, capturePaths: true });
     await expect(b.advance(1)).rejects.toThrow(/requested paths/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-8', s.snapshot())).toEqual(before);
     expect(closed).toEqual(['flask0', null]);
     expect(() => b.paths()).toThrow(/failed/);
   });
@@ -317,19 +329,19 @@ describe('tactical capture with inert domain execution', () => {
         policy: { reduceTick },
         paths: (p, domain) => (domain ? { ...p, toTick: 99 } : p),
       });
-    const before = s.snapshot(),
+    const before = traceSession('snapshot-9', s.snapshot()),
       b = s.branch({ horizonTicks: 1, capturePaths: true });
     await expect(b.advance(1)).rejects.toThrow(/identity/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-10', s.snapshot())).toEqual(before);
     expect(reduceTick).not.toHaveBeenCalled();
     expect(closed).toEqual(['flask0', null]);
   });
   test('valid detail above the requested per-tick budget rejects before publication', async () => {
     const { s } = fixture({ swapped: true }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-11', s.snapshot()),
       b = s.branch({ horizonTicks: 1, capturePaths: true, pathMaxEntries: 2 });
     await expect(b.advance(1)).rejects.toThrow(/requested detail/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(before);
   });
   test('a declared overflow remains observable without inventing partial paths', async () => {
     const seen: TickMovement3D[] = [],
@@ -397,10 +409,10 @@ describe('tactical capture with inert domain execution', () => {
           },
         },
       });
-    const before = s.snapshot(),
+    const before = traceSession('snapshot-13', s.snapshot()),
       b = s.branch({ horizonTicks: 2 });
     await b.advance(2);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-14', s.snapshot())).toEqual(before);
     expect(s.commit(b).snapshot.game.tick).toBe(2);
     expect(seen).toEqual([
       [0, 1, 0, 1],
@@ -415,10 +427,10 @@ describe('tactical capture with inert domain execution', () => {
       after: () => GameplayGeometry3D;
       motion: () => TickMovement3D;
     }[] = [];
-    const w = world();
+    const w = traceSession('cube-5', world());
     w.setCell(1, 1, 1, MAT.WATER);
     const { s } = fixture({
-      seed: w.snapshot(),
+      seed: traceSession('snapshot-15', w.snapshot()),
       swapped: true,
       policy: {
         requiresPaths: true,
@@ -481,10 +493,10 @@ describe('tactical capture with inert domain execution', () => {
               }
             : undefined,
       });
-      const before = s.snapshot(),
+      const before = traceSession('snapshot-16', s.snapshot()),
         b = s.branch({ horizonTicks: 1, capturePaths: true });
       await expect(b.advance(1)).rejects.toThrow();
-      expect(s.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-17', s.snapshot())).toEqual(before);
       expect(closed).toEqual([null]);
       expect(() => b.paths()).toThrow(/failed/);
     }
@@ -504,7 +516,7 @@ describe('tactical capture with inert domain execution', () => {
           return p;
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-18', s.snapshot()),
       b = s.branch({ horizonTicks: 1, capturePaths: true }),
       controller = new AbortController();
     const pending = b.advance(1, { signal: controller.signal });
@@ -512,13 +524,13 @@ describe('tactical capture with inert domain execution', () => {
     controller.abort();
     release();
     await expect(pending).rejects.toThrow(/discarded/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-19', s.snapshot())).toEqual(before);
     expect(closed).toEqual([null]);
     expect(() => b.paths()).toThrow(/discarded/);
   });
   test('stale previews reject, while committed journals survive restore and caller mutation', async () => {
     const { s } = fixture({ swapped: true }),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-20', s.snapshot()),
       b = s.branch({ horizonTicks: 1, capturePaths: true }),
       stale = s.branch({ horizonTicks: 0, capturePaths: true });
     await b.advance(1);

@@ -14,19 +14,21 @@ import type { TacticalSessionInitial3D } from '../tactical/tactical-session-view
 import type { SupportObserver3D } from './change-reports.js';
 
 // Selected suite: real edits, inert support observations, no physical solve/tick.
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('change-reports');
 holdPhysics('solveStructure3D', 'step');
 function volume() {
   return new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 }
 function initial(): TacticalSessionInitial3D<{ ap: number }> {
-  const w = volume();
+  const w = traceSession('cube-1', volume());
   w.setCell(1, 1, 1, MAT.STONE);
-  return {
+  return traceSession('tacticalInput-1', {
     worldId: 'change-world',
     gameRulesVersion: 'change-game-1',
-    terrain: w.snapshot(),
+    terrain: traceSession('snapshot-1', w.snapshot()),
     game: { ap: 2 },
-  };
+  });
 }
 function session(source = initial(), observe: SupportObserver3D = empty) {
   const observed = vi.fn(observe);
@@ -55,10 +57,12 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('one quantum changes exact temperature even when the packed thermal byte is unchanged', () => {
     const { s } = session(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-2', s.snapshot()),
       branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
-    expect(branch.inspect().terrain.packedCells).toEqual(before.terrain.packedCells);
+    expect(traceSession('inspect-1', branch.inspect()).terrain.packedCells).toEqual(
+      before.terrain.packedCells,
+    );
     const report = branch.changes(),
       c = report.domains[0].channels;
     expect(c.energy.runs).toEqual([[21, 1]]);
@@ -70,10 +74,10 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('latent energy changes do not falsely report a temperature change', () => {
     const source = initial(),
-      w = volume();
+      w = traceSession('cube-2', volume());
     w.setCell(1, 1, 1, MAT.WATER);
     w.setEnergy(1, 1, 1, 120 * 256);
-    const { s } = session({ ...source, terrain: w.snapshot() }),
+    const { s } = session({ ...source, terrain: traceSession('snapshot-3', w.snapshot()) }),
       branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const c = branch.changes().domains[0].channels;
@@ -128,7 +132,7 @@ describe('complete endpoint reports with inert support observations', () => {
       p.distances[63] = state.structure[21] & mechanics.ANCHOR_3D ? 3 : -1;
       return p;
     });
-    const before = s.snapshot(),
+    const before = traceSession('snapshot-4', s.snapshot()),
       branch = s.branch({ horizonTicks: 0 });
     branch.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 2 });
     const c = branch.changes().domains[0].channels;
@@ -136,15 +140,18 @@ describe('complete endpoint reports with inert support observations', () => {
     expect(c.support.runs).toEqual([[63, 1]]);
     expect(c.structure.count).toBe(0);
     expect(observed).toHaveBeenCalledTimes(2);
-    expect(branch.inspect().terrain).toEqual(before.terrain);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('inspect-2', branch.inspect()).terrain).toEqual(before.terrain);
+    expect(traceSession('snapshot-5', s.snapshot())).toEqual(before);
   });
 
   test('holding an already permanent anchor does not invent a support-input change', () => {
-    const w = volume();
+    const w = traceSession('cube-3', volume());
     w.setCell(1, 1, 1, MAT.STONE);
     w.setAnchor(1, 1, 1, true);
-    const { s, observed } = session({ ...initial(), terrain: w.snapshot() }),
+    const { s, observed } = session({
+        ...initial(),
+        terrain: traceSession('snapshot-6', w.snapshot()),
+      }),
       branch = s.branch({ horizonTicks: 0 });
     branch.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 2 });
     expect(branch.changes().domains[0].channels.constraints.count).toBe(1);
@@ -185,7 +192,12 @@ describe('complete endpoint reports with inert support observations', () => {
   test('one budget covers all channels and separate reservoir domains', () => {
     const { s } = session({
         ...initial(),
-        reservoirs: [{ id: 'flask', terrain: volume().snapshot() }],
+        reservoirs: [
+          {
+            id: 'flask',
+            terrain: traceSession('cube-4', traceSession('snapshot-7', volume()).snapshot()),
+          },
+        ],
       }),
       branch = s.branch({ horizonTicks: 0 });
     branch.transfer({ from: null, to: 'flask', cells: [[1, 1, 1]], offset: [0, 0, 0] });
@@ -244,7 +256,7 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('commit is lazy and retained reports survive later commits, restore and caller mutations', () => {
     const { s, observed } = session(),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-8', s.snapshot()),
       branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 7 }]);
     const commit = s.commit(branch);
@@ -258,7 +270,7 @@ describe('complete endpoint reports with inert support observations', () => {
     s.commit(next);
     s.restore(saved);
     expect(commit.changes()).toEqual(expected);
-    expect(s.snapshot().terrain).toEqual(saved.terrain);
+    expect(traceSession('snapshot-9', s.snapshot()).terrain).toEqual(saved.terrain);
   });
 
   test('inert advancement reports absolute ticks but never claims an observed motion trajectory', async () => {
@@ -277,14 +289,14 @@ describe('complete endpoint reports with inert support observations', () => {
     const { s } = session(initial(), (state) =>
       invalid ? { ...empty(state), loads: new Uint32Array(1) } : empty(state),
     );
-    const before = s.snapshot(),
+    const before = traceSession('snapshot-10', s.snapshot()),
       branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
-    const candidate = branch.inspect();
+    const candidate = traceSession('inspect-3', branch.inspect());
     expect(() => branch.changes()).toThrow(/observation/);
     expect(branch.status).toBe('ready');
-    expect(branch.inspect()).toEqual(candidate);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('inspect-4', branch.inspect())).toEqual(candidate);
+    expect(traceSession('snapshot-11', s.snapshot())).toEqual(before);
     invalid = false;
     expect(branch.changes().domains[0].channels.energy.count).toBe(1);
   });
@@ -297,11 +309,11 @@ describe('complete endpoint reports with inert support observations', () => {
     });
     const branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
-    const candidate = branch.inspect(),
-      before = s.snapshot();
+    const candidate = traceSession('inspect-5', branch.inspect()),
+      before = traceSession('snapshot-12', s.snapshot());
     branch.changes();
-    expect(branch.inspect()).toEqual(candidate);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('inspect-6', branch.inspect())).toEqual(candidate);
+    expect(traceSession('snapshot-13', s.snapshot())).toEqual(before);
   });
 
   test('invalid options reject before observation without invoking getters', () => {
@@ -343,10 +355,10 @@ describe('complete endpoint reports with inert support observations', () => {
     });
     const branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
-    const candidate = branch.inspect();
+    const candidate = traceSession('inspect-7', branch.inspect());
     edit = () => branch.setGame({ ap: 0 });
     expect(() => branch.changes()).toThrow(/in progress/);
-    expect(branch.inspect()).toEqual(candidate);
+    expect(traceSession('inspect-8', branch.inspect())).toEqual(candidate);
     expect(branch.status).toBe('ready');
   });
 });

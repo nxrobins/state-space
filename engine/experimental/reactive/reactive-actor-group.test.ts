@@ -30,6 +30,8 @@ import {
   type NamedReactiveBody3D,
   type ReactiveActorGroupResult3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-actor-group');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -54,12 +56,12 @@ const place = fixtures.placement([1, 3, 2], MAT.STONE, 70);
 const platform: ReactiveTranslationRequest3D = { cells: [[1, 3, 2]], path: [[1, 0, 0]] };
 function initial(edits: ReactiveMaterialEdit3D[] = [], dimensions = shape) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return {
+  return traceSession('sessionInput-1', {
     worldId: 'group-room',
     gameRulesVersion: 'group-game-1',
     domains: domains(registry, fixtures.world(registry, dimensions, edits)),
     game: { ap: 2, units: [], commands: [] } as Game,
-  };
+  });
 }
 function finish(b: ReactiveBranch3D<Game>) {
   return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture bound');
@@ -93,7 +95,7 @@ function translated(
     },
   );
   const b = s.branch({ horizonTicks: 0, ...(enabled ? { translation: { maxEntries } } : {}) });
-  b.enqueue({ kind: 'translate', domain: null, request });
+  b.enqueue(traceSession('worldTranslation-1', { kind: 'translate', domain: null, request }));
   finish(b);
   const before = c.beforeQueries(),
     after = c.queries(),
@@ -208,7 +210,9 @@ describe('reactive terrain and peer groups', () => {
       [-1, 0, 0],
       [-1, 0, 0],
     ]);
-    expect(f.b.inspect().state.domains).toEqual(f.s.snapshot().domains);
+    expect(traceSession('inspect-1', f.b.inspect()).state.domains).toEqual(
+      traceSession('snapshot-1', f.s.snapshot()).domains,
+    );
     expect(f.group.resolve(f.units).peerContact?.pass).toBe(1);
   });
   test('delayed pushes retain exact peer times on every axis and sign', () => {
@@ -591,7 +595,13 @@ describe('reactive serial actor movement', () => {
     const s = session(registry, initial([place(1, 2, 1)])),
       a = actor(s.queries(), 'a', vec(1, 1, 1), vec(1, 1, 1), [0, 0, 0], 64),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place(1, 2, 1, MAT.AIR), place(2, 1, 1)] });
+    b.enqueue(
+      traceSession('worldEdit-1', {
+        kind: 'edit',
+        domain: null,
+        edits: [place(1, 2, 1, MAT.AIR), place(2, 1, 1)],
+      }),
+    );
     finish(b);
     const out = moveActors(b.queries(), [a], [{ id: 'a', impulseQ: vec(3, 0, 0) }]).responses[0];
     expect(out.movedQ).toEqual([0, 64, 0]);
@@ -600,14 +610,14 @@ describe('reactive serial actor movement', () => {
   });
   test('body exposure follows movement into hot water without changing the material world', () => {
     const s = session(registry, initial([place(3, 2, 1, MAT.WATER, 80)])),
-      before = s.snapshot(),
+      before = traceSession('snapshot-2', s.snapshot()),
       v = s.queries(),
       a = actor(v, 'a', vec(1, 2, 1), vec(1, 1, 1), vec(2, 0, 0)),
       out = moveActors(v, [a]);
     expect(out.responses[0].exposure.materials.find((m) => m.material === MAT.WATER)).toMatchObject(
       { minTemperatureQ: 80 * 256, maxImmersionDepthQ: Q },
     );
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-3', s.snapshot())).toEqual(before);
   });
   test('initial overlap outside and embedded late actors reject the entire group', () => {
     const v = session(registry, initial([place(4, 1, 1)])).queries(),
@@ -675,14 +685,19 @@ describe('reactive serial actor movement', () => {
     expect(moveActors(v, units, commands)).toEqual(expected);
   });
   test('M5 and reactive adapters preserve identical geometry and movement arithmetic', () => {
-    const old = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+    const old = traceSession(
+      'cube-1',
+      new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
+    );
     old.setCell(3, 1, 1, MAT.STONE, 70);
-    const v = createTacticalSession3D({
-        worldId: 'old',
-        gameRulesVersion: 'g',
-        terrain: old.snapshot(),
-        game: {},
-      }).queries(),
+    const v = createTacticalSession3D(
+        traceSession('tacticalInput-1', {
+          worldId: 'old',
+          gameRulesVersion: 'g',
+          terrain: traceSession('snapshot-4', old.snapshot()),
+          game: {},
+        }),
+      ).queries(),
       modern = session(
         registry,
         initial([place(3, 1, 1)], { width: 4, height: 4, depth: 4 }),
@@ -729,45 +744,55 @@ describe('group policies and exact application transactions', () => {
       input = initial([place()]);
     input.game.units = f.units;
     const s = session(registry, input, policy),
-      before = s.snapshot(),
+      before = traceSession('snapshot-5', s.snapshot()),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({
       kind: 'game',
       game: { ...before.game, ap: 1, commands: [{ id: 'a', impulseQ: [0, 0, 1] }] },
     });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 1, y: 3, z: 2, energyQ: before.domains.world.block.energyQ[66] + 256 },
-      ],
-    });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        ...platform,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
+    b.enqueue(
+      traceSession('worldEnergy-1', {
+        kind: 'edit',
+        domain: null,
+        edits: [
+          {
+            kind: 'energy',
+            x: 1,
+            y: 3,
+            z: 2,
+            energyQ: before.domains.world.block.energyQ[66] + 256,
+          },
         ],
-      },
-    });
+      }),
+    );
+    b.enqueue(
+      traceSession('worldTranslation-2', {
+        kind: 'translate',
+        domain: null,
+        request: {
+          ...platform,
+          path: [
+            [1, 0, 0],
+            [1, 0, 0],
+          ],
+        },
+      }),
+    );
     expect(() => finish(b)).toThrow(/peer-contact/);
-    expect(s.snapshot()).toEqual(before);
-    expect(s.energyBalance().driftQ).toBe(0n);
-    expect(b.progress().status).toBe('failed');
+    expect(traceSession('snapshot-6', s.snapshot())).toEqual(before);
+    expect(traceSession('energyBalance-1', s.energyBalance()).driftQ).toBe(0n);
+    expect(traceSession('progress-1', b.progress()).status).toBe('failed');
   });
   test('an actual falling-debris peer conflict rejects the whole paid tick', () => {
     const f = tick([place(2, 1, 2)]),
       input = initial([place(2, 1, 2)]);
     input.game.units = [f.actor('a', vec(2.25, 2.25, 2.25)), f.actor('b', vec(2.25, 3.25, 2.25))];
     const s = session(registry, input, policy),
-      before = s.snapshot(),
+      before = traceSession('snapshot-7', s.snapshot()),
       b = s.branch({ horizonTicks: 1, motion: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
     expect(() => finish(b)).toThrow(/peer-contact/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-8', s.snapshot())).toEqual(before);
   });
   test('group state and accounting resume exactly through translation tick and movement', () => {
     const input = initial([place(1, 3, 1), place(3, 3, 3)]),
@@ -779,33 +804,42 @@ describe('group policies and exact application transactions', () => {
     const s = session(registry, input, policy),
       b = s.branch({ horizonTicks: 1, translation: {}, motion: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        cells: [
-          [1, 3, 1],
-          [3, 3, 3],
-        ],
-        path: [[0, -1, 0]],
-      },
-    });
+    b.enqueue(
+      traceSession('worldTranslation-3', {
+        kind: 'translate',
+        domain: null,
+        request: {
+          cells: [
+            [1, 3, 1],
+            [3, 3, 3],
+          ],
+          path: [[0, -1, 0]],
+        },
+      }),
+    );
     finish(b);
     s.commit(b);
     const resumed = session(registry, input, policy);
-    resumed.restore(JSON.parse(JSON.stringify(s.snapshot())));
+    resumed.restore(JSON.parse(JSON.stringify(traceSession('snapshot-9', s.snapshot()))));
     for (const owner of [s, resumed]) {
       const next = owner.branch({ horizonTicks: 1, translation: {}, motion: {} });
       next.enqueue({
         kind: 'game',
-        game: { ...owner.snapshot().game, commands: [{ id: 'a', impulseQ: [7, 0, 5] }] },
+        game: {
+          ...traceSession('snapshot-10', owner.snapshot()).game,
+          commands: [{ id: 'a', impulseQ: [7, 0, 5] }],
+        },
       });
       finish(next);
       owner.commit(next);
     }
-    expect(resumed.snapshot()).toEqual(s.snapshot());
-    expect(resumed.energyBalance()).toEqual(s.energyBalance());
-    expect(s.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('snapshot-11', resumed.snapshot())).toEqual(
+      traceSession('snapshot-12', s.snapshot()),
+    );
+    expect(traceSession('energyBalance-2', resumed.energyBalance())).toEqual(
+      traceSession('energyBalance-3', s.energyBalance()),
+    );
+    expect(traceSession('energyBalance-4', s.energyBalance()).driftQ).toBe(0n);
   });
   test('observed group policy leaves exact material state equal to an unobserved command and tick', () => {
     const input = initial([place()]),
@@ -818,11 +852,17 @@ describe('group policies and exact application transactions', () => {
         horizonTicks: 1,
         ...(owner === a ? { translation: {}, motion: {} } : {}),
       });
-      branch.enqueue({ kind: 'translate', domain: null, request: platform });
+      branch.enqueue(
+        traceSession('worldTranslation-4', { kind: 'translate', domain: null, request: platform }),
+      );
       finish(branch);
       owner.commit(branch);
     }
-    expect(a.snapshot().domains).toEqual(b.snapshot().domains);
-    expect(a.energyBalance()).toEqual(b.energyBalance());
+    expect(traceSession('snapshot-13', a.snapshot()).domains).toEqual(
+      traceSession('snapshot-14', b.snapshot()).domains,
+    );
+    expect(traceSession('energyBalance-5', a.energyBalance())).toEqual(
+      traceSession('energyBalance-6', b.energyBalance()),
+    );
   });
 });

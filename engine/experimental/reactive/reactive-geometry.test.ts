@@ -29,6 +29,8 @@ import {
   type ReactiveSessionQueryAccess3D,
   type GeometryBox3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-geometry');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -56,18 +58,21 @@ function initial(
   const a = fixtures.world(r, shape, edits, tick),
     b = fixtures.world(r, gridSize(2, 3, 1), stored, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
-  return {
+  return traceSession('sessionInput-1', {
     worldId: 'query-mission',
     gameRulesVersion: 'query-game-1',
     domains: domains(r, a, [{ id: 'flask', world: b }]),
     game: { ap: 2, turn: 0 },
-  };
+  });
 }
 type Game = ReturnType<typeof initial>['game'];
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
   create(r, input, policy);
 const finish = (b: ReactiveBranch3D<Game>) => {
-  return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture work bound').inspect();
+  return traceSession(
+    'inspect-1',
+    fixtures.finishBranch(b, 7, 10000, 'Tiny fixture work bound').inspect(),
+  );
 };
 const plain = <T extends { stamp: unknown }>(value: T) => {
   const { stamp: _stamp, ...rest } = value;
@@ -95,18 +100,23 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(Object.isFrozen(q.stamp.kind === 'committed' && q.stamp.revision)).toBe(true);
   });
   test('all five shared queries match the existing M5 adapter for the same complete builtin cells', () => {
-    const old = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+    const old = traceSession(
+      'cube-1',
+      new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
+    );
     old.setCell(2, 1, 1, MAT.STONE, 70);
     old.setCell(1, 2, 1, MAT.WATER, 40);
     old.setCell(2, 2, 1, MAT.ICE, 10);
     old.setCell(0, 0, 0, MAT.GLASS, 50);
-    const saved = old.snapshot(),
-      legacy = createTacticalSession3D({
-        worldId: 'parity',
-        gameRulesVersion: 'parity-1',
-        terrain: saved,
-        game: {},
-      }).queries();
+    const saved = traceSession('snapshot-1', old.snapshot()),
+      legacy = createTacticalSession3D(
+        traceSession('tacticalInput-1', {
+          worldId: 'parity',
+          gameRulesVersion: 'parity-1',
+          terrain: saved,
+          game: {},
+        }),
+      ).queries();
     const b = {
       ...block(r, cube(4)),
       packedCells: saved.packedCells,
@@ -146,7 +156,9 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   test('custom fuel exposure excludes chemical energy and reports exact sensible temperature', () => {
     const s = session(initial([place(0, 0, 0, 200, 50)])),
       e = expose(s.queries());
-    expect(s.snapshot().domains.world.block.energyQ[0]).toBe((120 + 50) * 256);
+    expect(traceSession('snapshot-2', s.snapshot()).domains.world.block.energyQ[0]).toBe(
+      (120 + 50) * 256,
+    );
     expect(e.materials).toEqual([
       {
         material: 200,
@@ -272,7 +284,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   });
   test('malformed queries reject without executing accessors or changing state', () => {
     const s = session(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-3', s.snapshot()),
       q = s.queries(),
       getter = vi.fn(() => cellBox);
     expect(() =>
@@ -286,7 +298,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     ])
       expect(() => q.exposure({ box: b as never })).toThrow();
     expect(() => q.support({ box: cellBox, maxDropQ: Infinity })).toThrow();
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-4', s.snapshot())).toEqual(before);
   });
   test('query arrays cannot run caller array methods', () => {
     const q = session().queries(),
@@ -327,7 +339,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     const s = session(),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place()] });
+    b.enqueue(traceSession('worldEdit-1', { kind: 'edit', domain: null, edits: [place()] }));
     expect(b.queries().stamp).toMatchObject({
       kind: 'preview',
       completedCommands: 0,
@@ -385,21 +397,23 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   test('a held slab reports constrained world identity without temporary structural anchor bits', () => {
     const s = session(initial([place()])),
       b = s.branch({ horizonTicks: 1 });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[0, 0, 0]], expiresAtTick: 2 },
-    });
+    b.enqueue(
+      traceSession('worldHold-1', {
+        kind: 'hold',
+        domain: null,
+        request: { id: 'lift', cells: [[0, 0, 0]], expiresAtTick: 2 },
+      }),
+    );
     finish(b);
     expect(b.queries().stamp.worldRulesVersion).toBe('reactive-world-2');
     expect(b.queries().fit({ box: cellBox }).blocker?.structure).toBe(255);
   });
   test('retained committed and preview views survive commit and restore as historical observations', () => {
     const s = session(),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-5', s.snapshot()),
       old = s.queries(),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place()] });
+    b.enqueue(traceSession('worldEdit-2', { kind: 'edit', domain: null, edits: [place()] }));
     finish(b);
     const preview = b.queries();
     s.commit(b);
@@ -411,7 +425,12 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(s.queries().fit({ box: cellBox }).fits).toBe(true);
     expect(committed.stamp.kind === 'committed' && committed.stamp.revision.revision).toBe(1);
     expect(s.revision.revision).toBe(2);
-    recordComparison('geometry-restore', [old.stamp, preview.stamp, committed.stamp, s.snapshot()]);
+    recordComparison('geometry-restore', [
+      old.stamp,
+      preview.stamp,
+      committed.stamp,
+      traceSession('snapshot-6', s.snapshot()),
+    ]);
     expect(() => b.queries()).toThrow();
   });
   test('discarded failed and stale branches reject new views but retained views remain usable', () => {
@@ -433,7 +452,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   test('query results and caller snapshots cannot mutate owned observations or future physics', () => {
     const s = session(initial([place()])),
       q = s.queries(),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-7', s.snapshot()),
       hit = q.fit({ box: cellBox }).blocker!;
     hit.coordinate = [9, 9, 9];
     hit.energyQ = 0;
@@ -446,10 +465,10 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       structure: 255,
     });
     expect(expose(q).materials[0].minTemperatureQ).toBe(70 * 256);
-    const before = s.snapshot();
+    const before = traceSession('snapshot-8', s.snapshot());
     for (let i = 0; i < 8; i++) q.raycast({ fromQ: vec(0.5, 0.5, 0.5), toQ: vec(2, 2, 2) });
-    expect(s.snapshot()).toEqual(before);
-    expect(s.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('snapshot-9', s.snapshot())).toEqual(before);
+    expect(traceSession('energyBalance-1', s.energyBalance()).driftQ).toBe(0n);
   });
   test('reactive observations do not acquire the old M5 geometry brand', () => {
     const q = session().queries();
@@ -458,7 +477,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   });
   test('internal reactive adapter rejects mismatched catalog tick and malformed state before querying', () => {
     const s = session(),
-      state = s.snapshot(),
+      state = traceSession('snapshot-10', s.snapshot()),
       identity = { kind: 'committed' as const, revision: s.revision, domain: null };
     expect(() =>
       createReactiveGeometry3D(r, { ...state.domains.world, tick: 1 }, identity),
@@ -488,7 +507,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     });
     b = s.branch({ horizonTicks: 1 });
     finish(b);
-    expect(b.inspect().state.game.turn).toBe(1);
+    expect(traceSession('inspect-2', b.inspect()).state.game.turn).toBe(1);
   });
   test('retained reducer query access keeps its own tick and reservoir boundaries after later ticks and discard', () => {
     const kept: { before: ReactiveSessionQueryAccess3D; after: ReactiveSessionQueryAccess3D }[] =
@@ -532,20 +551,22 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
           return c.game;
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-11', s.snapshot()),
       b = s.branch({ horizonTicks: 1 });
     b.enqueue({ kind: 'game', game: { ap: 0, turn: 0 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 0, y: 0, z: 0, energyQ: before.domains.world.block.energyQ[0] + 7 },
-      ],
-    });
+    b.enqueue(
+      traceSession('worldEnergy-1', {
+        kind: 'edit',
+        domain: null,
+        edits: [
+          { kind: 'energy', x: 0, y: 0, z: 0, energyQ: before.domains.world.block.energyQ[0] + 7 },
+        ],
+      }),
+    );
     expect(() => finish(b)).toThrow(/Teammate trapped/);
-    expect(s.snapshot()).toEqual(before);
-    expect(b.progress().status).toBe('failed');
-    expect(s.energyBalance().externalQ).toBe(0n);
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(before);
+    expect(traceSession('progress-1', b.progress()).status).toBe('failed');
+    expect(traceSession('energyBalance-2', s.energyBalance()).externalQ).toBe(0n);
   });
   test('invalid reducer queries roll back a complete physical tick and earlier game costs', () => {
     const s = session(initial([place()]), {
@@ -554,11 +575,11 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
           return c.game;
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-13', s.snapshot()),
       b = s.branch({ horizonTicks: 1 });
     b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
     expect(() => finish(b)).toThrow(/reservoir/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-14', s.snapshot())).toEqual(before);
   });
   test('queries report lost support after extraction at the far end of a bonded walkway', () => {
     const edits: ReactiveMaterialEdit3D[] = [place(0, 2, 0), ...fixtures.bondedStoneRow(1, 70)];
@@ -573,24 +594,28 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     finish(b);
     expect(b.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBeNull();
     expect(b.queries().support({ box: far, maxDropQ: S }).distanceQ).toBe(S);
-    recordComparison('inputs-walkway-geometry', [edits, b.inspect()]);
+    recordComparison('inputs-walkway-geometry', [edits, traceSession('inspect-3', b.inspect())]);
     expect(s.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBe(0);
   });
   test('accounted cooling previews a new supporting ice surface after exact phase evolution', () => {
     const s = session(initial([place(0, 1, 0, MAT.WATER, 40)], 0, gridSize(1, 2, 1))),
       b = s.branch({ horizonTicks: 1 });
     expect(s.queries().support({ box: cellBox, maxDropQ: 0 }).distanceQ).toBeNull();
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: 0 }],
-    });
+    b.enqueue(
+      traceSession('worldEnergy-2', {
+        kind: 'edit',
+        domain: null,
+        edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: 0 }],
+      }),
+    );
     finish(b);
     expect(b.queries().support({ box: cellBox, maxDropQ: 0 }).surfaces[0].cell?.material).toBe(
       MAT.ICE,
     );
     expect(b.queries().stamp.tick).toBe(1);
-    expect(BigInt(b.inspect().state.accounting.externalQ)).toBeLessThan(0n);
+    expect(BigInt(traceSession('inspect-4', b.inspect()).state.accounting.externalQ)).toBeLessThan(
+      0n,
+    );
     expect(s.queries().support({ box: cellBox, maxDropQ: 0 }).distanceQ).toBeNull();
   });
   test('query-driven game results and full physical states continue exactly after an odd-tick JSON restart', () => {
@@ -607,15 +632,19 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     finish(first);
     a.commit(first);
     const b = session(input, policy);
-    b.restore(JSON.parse(JSON.stringify(a.snapshot())));
+    b.restore(JSON.parse(JSON.stringify(traceSession('snapshot-15', a.snapshot()))));
     for (const current of [a, b]) {
       const branch = current.branch({ horizonTicks: 2 });
       finish(branch);
       current.commit(branch);
     }
-    expect(a.snapshot()).toEqual(b.snapshot());
+    expect(traceSession('snapshot-16', a.snapshot())).toEqual(
+      traceSession('snapshot-17', b.snapshot()),
+    );
     expect(a.queries().exposure({ box: cellBox })).toEqual(b.queries().exposure({ box: cellBox }));
-    expect(a.energyBalance()).toEqual(b.energyBalance());
+    expect(traceSession('energyBalance-3', a.energyBalance())).toEqual(
+      traceSession('energyBalance-4', b.energyBalance()),
+    );
   });
   test('query-heavy and unobserved previews produce identical complete physics and accounting', () => {
     const input = initial([place(0, 0, 0, MAT.WATER, 40)]),
@@ -636,6 +665,8 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       finish(b);
       s.commit(b);
     }
-    expect(observed.snapshot()).toEqual(plainSession.snapshot());
+    expect(traceSession('snapshot-18', observed.snapshot())).toEqual(
+      traceSession('snapshot-19', plainSession.snapshot()),
+    );
   });
 });

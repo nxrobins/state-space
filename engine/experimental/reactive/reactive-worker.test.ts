@@ -31,6 +31,8 @@ import {
   REACTIVE_WORKER_PROTOCOL_3D,
   type ReactiveWorkerWire3D,
 } from './reactive-worker-wire.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-worker');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -91,12 +93,15 @@ function initial(): ReactiveSessionInitial3D<Game> {
   const edits = [fixtures.place(0, 1, 0, MAT.SAND, 70)];
   const start = fixtures.world(registry, { width: 5, height: 2, depth: 1 }, edits, 3);
   const domains = createReactiveDomainsSnapshot3D(registry, start);
-  const stub = createReactiveSession3D(registry, {
-    worldId: 'worker-world',
-    gameRulesVersion: 'worker-game-1',
-    domains,
-    game: null,
-  });
+  const stub = createReactiveSession3D(
+    registry,
+    traceSession('sessionInput-1', {
+      worldId: 'worker-world',
+      gameRulesVersion: 'worker-game-1',
+      domains,
+      game: null,
+    }),
+  );
   const view = stub.queries(),
     memory = captureReactiveMaterialTransportMemory3D(
       registry,
@@ -104,7 +109,7 @@ function initial(): ReactiveSessionInitial3D<Game> {
         { id: 'p', cell: [0, 1, 0], velocityQ: [1024, 0, 0] },
       ]),
     );
-  return {
+  return traceSession('sessionInput-2', {
     worldId: 'worker-world',
     gameRulesVersion: 'worker-game-1',
     domains,
@@ -123,7 +128,7 @@ function initial(): ReactiveSessionInitial3D<Game> {
         },
       ],
     },
-  };
+  });
 }
 const bus = () => createWorkerBus<ReactiveWorkerWire3D>();
 const resources: (() => void)[] = [];
@@ -173,32 +178,35 @@ function direct(
     if (n > 4096) throw Error('Direct slice limit');
     branch.advance();
   }
-  return { s, branch, preview: branch.inspect() };
+  return { s, branch, preview: traceSession('inspect-1', branch.inspect()) };
 }
 describe('bounded reactive worker authority', () => {
   test('handshake publishes an isolated catalog-bound save without executing physics', async () => {
     const f = await ready(fixture());
-    const expected = createReactiveSession3D(registry, f.init, policy).snapshot();
-    expect(f.client.snapshot()).toEqual(expected);
-    const s = f.client.snapshot();
+    const expected = traceSession(
+      'snapshot-1',
+      createReactiveSession3D(registry, f.init, policy).snapshot(),
+    );
+    expect(traceSession('snapshot-2', f.client.snapshot())).toEqual(expected);
+    const s = traceSession('snapshot-3', f.client.snapshot());
     s.game.ap = 99;
     s.domains.world.block.energyQ[0] = 0;
-    expect(f.client.snapshot()).toEqual(expected);
+    expect(traceSession('snapshot-4', f.client.snapshot())).toEqual(expected);
     expect(f.b.sent[0].map((m) => m.kind)).toEqual(['hello']);
     await done(f);
   });
   test('transport tick actor and accounting match a direct session exactly', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-5', f.client.snapshot()),
       d = direct(f.init, [command]);
     const ticket = f.client.request([command], options),
       result = await f.b.settle(ticket.result);
     expect(result.status).toBe('ready');
     if (result.status !== 'ready') throw Error('Expected ready');
     expect(result.preview).toEqual(d.preview);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-6', f.client.snapshot())).toEqual(before);
     expect(await f.b.settle(f.client.commit(ticket))).toEqual(d.s.commit(d.branch));
-    expect(f.client.snapshot().game.units[0].body.minQ[0]).toBe(1280);
+    expect(traceSession('snapshot-7', f.client.snapshot()).game.units[0].body.minQ[0]).toBe(1280);
     expect(f.b.maximum()).toBe(1);
     await done(f);
   });
@@ -249,12 +257,12 @@ describe('bounded reactive worker authority', () => {
   });
   test('cancellation during a physical slice preserves the acknowledged save', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-8', f.client.snapshot()),
       t = f.client.request([command], options);
     await f.b.until(() => f.b.sent[0].some((m) => m.kind === 'advance'));
     t.cancel();
     expect((await f.b.settle(t.result)).status).toBe('cancelled');
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-9', f.client.snapshot())).toEqual(before);
     expect(f.b.maximum()).toBe(1);
     await done(f);
   });
@@ -265,7 +273,7 @@ describe('bounded reactive worker authority', () => {
     t.cancel();
     expect(() => f.client.commit(t)).toThrow();
     await f.b.until(() => f.client.state.activeId === null);
-    expect(f.client.snapshot().revision).toBe(0);
+    expect(traceSession('snapshot-10', f.client.snapshot()).revision).toBe(0);
     await done(f);
   });
   test('copied tickets and mutated candidates cannot change commit authority', async () => {
@@ -285,7 +293,10 @@ describe('bounded reactive worker authority', () => {
     init.game.ap = 99;
     await ready(f);
     const commands: ReactiveSessionCommand3D<Game>[] = [
-        { kind: 'game', game: { ...f.client.snapshot().game, label: 'owned' } },
+        {
+          kind: 'game',
+          game: { ...traceSession('snapshot-11', f.client.snapshot()).game, label: 'owned' },
+        },
       ],
       o = { horizonTicks: 0 };
     const t = f.client.request(commands, o);
@@ -310,13 +321,13 @@ describe('bounded reactive worker authority', () => {
   });
   test('slice budget exhaustion discards work without poisoning the connection', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-12', f.client.snapshot()),
       t = f.client.request([command], { ...options, maxSlices: 1 });
     expect(await f.b.settle(t.result)).toMatchObject({
       status: 'failed',
       error: expect.stringMatching(/slice budget/),
     });
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-13', f.client.snapshot())).toEqual(before);
     const next = f.client.request([], { horizonTicks: 0 });
     expect((await f.b.settle(next.result)).status).toBe('ready');
     await done(f);
@@ -325,10 +336,10 @@ describe('bounded reactive worker authority', () => {
     const init = initial();
     init.game.ap = 1;
     const f = await ready(fixture(policy, init)),
-      before = f.client.snapshot();
+      before = traceSession('snapshot-14', f.client.snapshot());
     const t = f.client.request([command, command], options);
     expect((await f.b.settle(t.result)).status).toBe('failed');
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-15', f.client.snapshot())).toEqual(before);
     await done(f);
   });
   test('actor conflict rejects the complete ability', async () => {
@@ -343,13 +354,13 @@ describe('bounded reactive worker authority', () => {
       }),
     });
     const f = await ready(fixture(policy, init)),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-16', f.client.snapshot()),
       t = f.client.request([command], { ...options, horizonTicks: 0 });
     expect(await f.b.settle(t.result)).toMatchObject({
       status: 'failed',
       error: expect.stringContaining('peer-contact'),
     });
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-17', f.client.snapshot())).toEqual(before);
     await done(f);
   });
   test('JSON restore and continued transport equal uninterrupted execution', async () => {
@@ -358,19 +369,26 @@ describe('bounded reactive worker authority', () => {
     await a.b.settle(first.result);
     await a.b.settle(a.client.commit(first));
     const b = await ready(fixture());
-    await b.b.settle(b.client.restore(JSON.parse(JSON.stringify(a.client.snapshot()))));
+    await b.b.settle(
+      b.client.restore(
+        JSON.parse(JSON.stringify(traceSession('snapshot-18', a.client.snapshot()))),
+      ),
+    );
     const ta = a.client.request([command], options),
       tb = b.client.request([command], options);
     await a.b.settle(ta.result);
     await b.b.settle(tb.result);
     expect(await a.b.settle(a.client.commit(ta))).toEqual(await b.b.settle(b.client.commit(tb)));
-    recordComparison('worker-continued-transport', b.client.snapshot());
+    recordComparison(
+      'worker-continued-transport',
+      traceSession('snapshot-19', b.client.snapshot()),
+    );
     await done(a);
     await done(b);
   });
   test('restore validates first and refuses active previews', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot();
+      before = traceSession('snapshot-20', f.client.snapshot());
     expect(() =>
       f.client.restore({ ...before, accounting: { initialQ: '0', externalQ: '0' } }),
     ).toThrow();
@@ -389,7 +407,7 @@ describe('bounded reactive worker authority', () => {
     await f.b.settle(closing);
     expect(f.b.closed).toEqual([true, true]);
     expect(() => f.client.request([], options)).toThrow();
-    expect(f.client.snapshot().revision).toBe(0);
+    expect(traceSession('snapshot-21', f.client.snapshot()).revision).toBe(0);
   });
   test('closing during handshake waits for its acknowledgement then closes', async () => {
     const f = fixture(),
@@ -439,14 +457,14 @@ describe('bounded reactive worker authority', () => {
   });
   test('wrong protocol reply fails closed and retains the acknowledged save', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot();
+      before = traceSession('snapshot-22', f.client.snapshot());
     f.b.config.mapReply = (m) => ({
       ...m,
       protocol: 'wrong' as typeof REACTIVE_WORKER_PROTOCOL_3D,
     });
     const t = f.client.request([], { horizonTicks: 0 });
     expect((await f.b.settle(t.result)).status).toBe('failed');
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-23', f.client.snapshot())).toEqual(before);
   });
   test('wrong channel reply fails closed', async () => {
     const f = await ready(fixture());
@@ -492,7 +510,7 @@ describe('bounded reactive worker authority', () => {
   });
   test('commit acknowledgement differing from the accepted preview is uncertain', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-24', f.client.snapshot()),
       t = f.client.request([], { horizonTicks: 0 });
     await f.b.settle(t.result);
     f.b.config.mapReply = (m) => {
@@ -501,23 +519,23 @@ describe('bounded reactive worker authority', () => {
     };
     await expect(f.b.settle(f.client.commit(t))).rejects.toThrow(/preview/);
     expect(f.client.state.uncertain).toBe(true);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-25', f.client.snapshot())).toEqual(before);
   });
   test('restore acknowledgement differing from the requested save is uncertain', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot();
+      before = traceSession('snapshot-26', f.client.snapshot());
     f.b.config.mapReply = (m) => {
       if (m.kind === 'restore') (m.payload as { game: Game }).game.ap++;
       return m;
     };
     await expect(f.b.settle(f.client.restore(before))).rejects.toThrow(/restore/);
     expect(f.client.state.uncertain).toBe(true);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-27', f.client.snapshot())).toEqual(before);
   });
   test('dropped commit reply times out without retry or changing the cached save', async () => {
     vi.useFakeTimers();
     const f = await ready(fixture(policy, initial(), { timeoutMs: 20 })),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-28', f.client.snapshot()),
       t = f.client.request([], { horizonTicks: 0 });
     await f.b.settle(t.result);
     f.b.config.mapReply = (m) => (m.kind === 'commit' ? null : m);
@@ -528,7 +546,7 @@ describe('bounded reactive worker authority', () => {
     await rejected;
     expect(f.b.sent[0].filter((m) => m.kind === 'commit')).toHaveLength(1);
     expect(f.client.state.uncertain).toBe(true);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-29', f.client.snapshot())).toEqual(before);
   });
   test('preview timeout closes transport without an uncertain commit', async () => {
     vi.useFakeTimers();
@@ -541,19 +559,19 @@ describe('bounded reactive worker authority', () => {
   });
   test('send failure during mutation is conservatively uncertain', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot();
+      before = traceSession('snapshot-30', f.client.snapshot());
     f.b.config.sendFailure = 'restore';
     await expect(f.client.restore(before)).rejects.toThrow(/send failed/);
     expect(f.client.state.uncertain).toBe(true);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-31', f.client.snapshot())).toEqual(before);
   });
   test('worker error stops pending work and retains the last acknowledged save', async () => {
     const f = await ready(fixture()),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-32', f.client.snapshot()),
       t = f.client.request([command], options);
     f.b.errors[0](Error('device lost'));
     expect((await t.result).status).toBe('failed');
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-33', f.client.snapshot())).toEqual(before);
     expect(f.b.closed[0]).toBe(true);
   });
   test('an inline scheduler is rejected instead of starting an unbounded recursive loop', async () => {
@@ -571,7 +589,7 @@ describe('bounded reactive worker authority', () => {
     f.b.config.scheduleFailure = true;
     const t = f.client.request([command], options);
     expect((await f.b.settle(t.result)).status).toBe('failed');
-    expect(f.client.snapshot().revision).toBe(0);
+    expect(traceSession('snapshot-34', f.client.snapshot()).revision).toBe(0);
   });
   test('host rejects out-of-order messages and closes its owned session', async () => {
     const f = await ready(fixture());
@@ -644,24 +662,24 @@ describe('bounded reactive worker authority', () => {
   });
   test('explicit commit rejection is certain and permits another preview', async () => {
     const f = await ready(fixture({ ...policy, validateGame: (s) => s.revision === 0 })),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-35', f.client.snapshot()),
       t = f.client.request([], { horizonTicks: 0 });
     await f.b.settle(t.result);
     await expect(f.b.settle(f.client.commit(t))).rejects.toThrow(/policy/);
     expect(f.client.state.uncertain).toBe(false);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-36', f.client.snapshot())).toEqual(before);
     const next = f.client.request([], { horizonTicks: 0 });
     expect((await f.b.settle(next.result)).status).toBe('ready');
     await done(f);
   });
   test('explicit restore rejection leaves the connection and acknowledged save usable', async () => {
     const f = await ready(fixture({ ...policy, validateGame: (s) => s.game.ap <= 4 })),
-      before = f.client.snapshot(),
+      before = traceSession('snapshot-37', f.client.snapshot()),
       invalid = structuredClone(before);
     invalid.game.ap = 9;
     await expect(f.b.settle(f.client.restore(invalid))).rejects.toThrow(/policy/);
     expect(f.client.state.uncertain).toBe(false);
-    expect(f.client.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-38', f.client.snapshot())).toEqual(before);
     const next = f.client.request([], { horizonTicks: 0 });
     expect((await f.b.settle(next.result)).status).toBe('ready');
     await done(f);
@@ -674,7 +692,7 @@ describe('bounded reactive worker authority', () => {
       closing = f.client.close();
     expect((await f.b.settle(commit)).snapshot.revision).toBe(1);
     await f.b.settle(closing);
-    expect(f.client.snapshot().revision).toBe(1);
+    expect(traceSession('snapshot-39', f.client.snapshot()).revision).toBe(1);
     expect(f.client.state.uncertain).toBe(false);
     expect(f.b.maximum()).toBe(1);
   });
@@ -684,7 +702,9 @@ describe('bounded reactive worker authority', () => {
     await f.b.settle(t.result);
     const commit = f.client.commit(t);
     expect(() => f.client.request([], { horizonTicks: 0 })).toThrow(/mutation/);
-    expect(() => f.client.restore(f.client.snapshot())).toThrow(/idle/);
+    expect(() => f.client.restore(traceSession('snapshot-40', f.client.snapshot()))).toThrow(
+      /idle/,
+    );
     await f.b.settle(commit);
     await done(f);
   });
@@ -710,7 +730,7 @@ describe('bounded reactive worker authority', () => {
       discard = messages.findIndex((m) => m.kind === 'discard'),
       starts = messages.map((m, i) => (m.kind === 'start' ? i : -1)).filter((i) => i >= 0);
     expect(discard).toBeLessThan(starts[1]);
-    expect(f.client.snapshot().game.memory.cycle).toBe(0);
+    expect(traceSession('snapshot-41', f.client.snapshot()).game.memory.cycle).toBe(0);
     expect(f.b.maximum()).toBe(1);
     await done(f);
   });
@@ -829,7 +849,7 @@ describe('worker state observations and completion', () => {
 
 test('held commit acknowledgements keep cached state private until explicitly delivered', async () => {
   const f = await ready(fixture()),
-    before = f.client.snapshot();
+    before = traceSession('snapshot-42', f.client.snapshot());
   const ticket = f.client.request(
     [{ kind: 'game', game: { ...f.init.game, label: 'acknowledged' } }],
     { horizonTicks: 0 },
@@ -838,12 +858,12 @@ test('held commit acknowledgements keep cached state private until explicitly de
   f.b.config.hold = (message, side) => side === 1 && message.kind === 'commit';
   const commit = f.client.commit(ticket);
   await f.b.until(() => f.b.held.length === 1);
-  expect(f.client.snapshot()).toEqual(before);
+  expect(traceSession('snapshot-43', f.client.snapshot())).toEqual(before);
   expect(f.client.state.status).toBe('working');
   expect(f.b.sent[0].filter((message) => message.kind === 'commit')).toHaveLength(1);
   f.b.releaseHeld();
   expect((await f.b.settle(commit)).snapshot.game.label).toBe('acknowledged');
-  expect(f.client.snapshot().revision).toBe(before.revision + 1);
+  expect(traceSession('snapshot-44', f.client.snapshot()).revision).toBe(before.revision + 1);
   expect(f.b.maximum()).toBe(1);
   await done(f);
 });
