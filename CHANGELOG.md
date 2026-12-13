@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Group Relic Line progression by axis and share tower tuning and the
+  display of earned bonuses (#184).
 - Share rollback assertions, reentry attempts and ordered cell selections in
   reactive transaction tests (#183).
 - Share tactical worker test setup and helpers for delayed, dropped and
