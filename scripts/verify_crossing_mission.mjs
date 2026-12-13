@@ -1,17 +1,12 @@
 /** Supervised hosted CPU acceptance for a two-turn mission on the v2 crossing. */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
 import {
   briefing,
   createCrossingMission,
   crossingMissionScene,
 } from '../examples/crossing-mission/mission.mjs';
-import { runCrossingCheckpoint } from './crossing_checkpoint.mjs';
+import { crossingBaseline, runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
 import { complete, logReplay } from './crossing_order_replay.mjs';
-import { hash } from './liquid_contact_engine.mjs';
 import { standingOn } from './commanded_crossing_turn.mjs';
 
 const copy = (x) => JSON.parse(JSON.stringify(x));
@@ -42,9 +37,7 @@ function checkState(state, id) {
 }
 
 function exercise(api, profiles, initial, digest, folder, summary) {
-  const original = JSON.parse(
-    readFileSync('engine/test-support/fixtures/multi-turn-crossing-v2.json', 'utf8'),
-  ).expected;
+  const original = crossingBaseline('multi-turn-crossing').expected;
   assert.equal(digest(initial), original.initialSHA256);
   const create = (save) => createCrossingMission(api, profiles, save);
   const live = create(),
@@ -112,8 +105,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         assert.equal(result.turn.arrival, null);
       }
       if (id === 'win') assert(standingOn(api, result.turn.snapshot, 'far-bank'));
-      const packet = gzipSync(serialize({ before, order, frames, result }));
-      writeFileSync(resolve(folder, id + '.ticks.v8.gz'), packet);
+      const packetSHA256 = savePacket(folder, id, { before, order, frames, result });
       summary.turns[id] = {
         order,
         from: before.world.tick,
@@ -125,7 +117,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         frameHashes,
         historySHA256,
         turnSHA256,
-        packetSHA256: hash(packet),
+        packetSHA256,
       };
       turns.set(id, { before, frames, result });
     }

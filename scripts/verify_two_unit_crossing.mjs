@@ -1,15 +1,10 @@
 /** Supervised CPU reference for a cooperative crossing choice from a single save. */
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
-import { runCrossingCheckpoint } from './crossing_checkpoint.mjs';
-import { hash } from './liquid_contact_engine.mjs';
+import { runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
 import { at } from './crossing_reference.mjs';
 import { twoUnitCrossingScene, ticks } from './moving_crossing_scene.mjs';
 import { createCrossingSession, standingOn } from './commanded_crossing_turn.mjs';
-import { complete, impulsesMatch, logReplay } from './crossing_order_replay.mjs';
+import { complete, impulsesMatch, logReplay, turnBoundaries } from './crossing_order_replay.mjs';
 
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const actions = ['reinforce-deck', 'wait'];
@@ -172,18 +167,14 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         continue;
       }
       const observed = qualify(api, initial, action, frames, final);
-      const boundaries = [
-        ...new Set([
-          0,
-          ticks / 2,
-          ...[1, final.fracture, final.arrival, final.braked]
-            .filter((v) => v !== null)
-            .flatMap((v) => [v - 1, v]),
-        ]),
-      ].sort((a, b) => a - b);
+      const boundaries = turnBoundaries(ticks, final);
       logReplay(api, profiles, initial, frames, boundaries);
-      const packet = gzipSync(serialize({ initial, orders: orders(action), frames, final }));
-      writeFileSync(resolve(folder, action + '.ticks.v8.gz'), packet);
+      const packetSHA256 = savePacket(folder, action, {
+        initial,
+        orders: orders(action),
+        frames,
+        final,
+      });
       const frameHashes = frames.map((f) => digest(f));
       summary.cases[action] = {
         ...observed,
@@ -191,7 +182,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         frameHashes,
         historySHA256: digest(frameHashes),
         finalSHA256: digest(final),
-        packetSHA256: hash(packet),
+        packetSHA256,
       };
       records.set(action, { frames, final });
     }
