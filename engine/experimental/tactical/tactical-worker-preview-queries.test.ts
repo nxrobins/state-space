@@ -1,14 +1,5 @@
-import {
-  direct,
-  oversizedSupport,
-  queryFixture,
-} from '../../test-support/tactical-query-fixture.js';
-import {
-  workerTests,
-  workerPair,
-  stoneWorld,
-  finishWorker as finish,
-} from '../../test-support/tactical-worker-tests.js';
+import * as queries3D from '../../test-support/tactical-query-fixture.js';
+import * as workers from '../../test-support/tactical-worker-tests.js';
 import { inertDriver } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -17,10 +8,7 @@ import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
 import { structuralCube } from '../../test-support/tactical-fixtures.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import {
   createTacticalPreviewQueue3D,
   type TacticalPreviewEditor3D,
@@ -29,15 +17,14 @@ import {
 import type { TacticalBranch3D, TacticalQueryOptions3D } from './tactical-session-view.js';
 import {
   TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
-  type TacticalWorkerQuery3D,
-  type TacticalWorkerPreviewQueryBatch3D,
+  type TacticalWorkerPreviewQueryBatch3D as PreviewBatch,
 } from './tactical-worker-queries.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
 type Game = { ap: number };
 type Command = { store?: boolean };
-const { fit, all, body, solid } = queryFixture(2048, 3072);
+const { fit, all, bothDomains, badSupport, flask, solid } = queries3D.queryFixture(2048, 3072);
 function stage(e: TacticalPreviewEditor3D<Game>, c: Command) {
   e.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
   e.addEnergy([{ x: 2, y: 1, z: 1, deltaQ: 100 }]);
@@ -47,7 +34,7 @@ function stage(e: TacticalPreviewEditor3D<Game>, c: Command) {
 function fixture(
   options: { tick?: number; timeout?: number; beforeStep?: () => Promise<void> } = {},
 ) {
-  const terrain = stoneWorld(160, 73).snapshot();
+  const terrain = workers.stoneWorld(160, 73).snapshot();
   terrain.tick = options.tick ?? 0;
   const reservoir = structuralCube(4).snapshot();
   reservoir.tick = terrain.tick;
@@ -55,34 +42,25 @@ function fixture(
     stepped = vi.fn(),
     cleaned = vi.fn(),
     views = vi.fn();
-  const factory: TacticalSimulationFactory3D = (initial) => {
-    made();
-    return inertDriver(initial, {
-      async step(s) {
-        await options.beforeStep?.();
-        stepped();
-        s.tick++;
-      },
-      close() {
-        cleaned();
-      },
-    });
-  };
   const session = createTacticalSessionCore3D(
-    {
-      worldId: 'preview-world',
-      gameRulesVersion: 'preview-game',
-      terrain,
-      reservoirs: [{ id: 'flask', terrain: reservoir }],
-      game: { ap: 2 },
+    workers.reportInput('preview', terrain, reservoir),
+    (initial) => {
+      made();
+      return inertDriver(initial, {
+        async step(s) {
+          await options.beforeStep?.();
+          stepped();
+          s.tick++;
+        },
+        close: cleaned,
+      });
     },
-    factory,
     {},
     async () => {},
   );
   let oversized = false,
     latest: TacticalBranch3D<Game>;
-  const pair = workerPair(
+  const pair = workers.workerPair(
     'preview',
     session,
     {
@@ -100,13 +78,11 @@ function fixture(
           queries(options?: TacticalQueryOptions3D) {
             views(options?.domain ?? null);
             const view = branch.queries(options);
-            return oversized ? oversizedSupport(view) : view;
+            return oversized ? queries3D.oversizedSupport(view) : view;
           },
         };
       },
-      commit() {
-        return session.commit(latest);
-      },
+      commit: () => session.commit(latest),
     },
     stage,
     options.timeout,
@@ -123,7 +99,8 @@ function fixture(
     },
   };
 }
-async function ready(f: ReturnType<typeof fixture>, horizon = 0, command: Command = {}) {
+type Fixture = ReturnType<typeof fixture>;
+async function ready(f: Fixture, horizon = 0, command: Command = {}) {
   await f.client.ready;
   const ticket = f.client.request(command, horizon);
   expect((await ticket.result).status).toBe('ready');
@@ -132,13 +109,10 @@ async function ready(f: ReturnType<typeof fixture>, horizon = 0, command: Comman
 async function flush() {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 }
-function rewrite(
-  f: ReturnType<typeof fixture>,
-  change: (r: TacticalWorkerPreviewQueryBatch3D) => void,
-) {
+function rewrite(f: Fixture, change: (r: PreviewBatch) => void) {
   f.changeReply('query-preview', change);
 }
-const test = workerTests('preview-queries', fixture, finish).extend<{
+const test = workers.workerTests('preview-queries', fixture, workers.finishWorker).extend<{
   ticket: TacticalPreviewTicket3D<Game>;
 }>({
   ticket: async ({ f }, use) => use(await ready(f)),
@@ -149,18 +123,14 @@ describe('queries against the exact ready preview', () => {
     const f = fixture({ tick: 3 }),
       ticket = await ready(f, 33),
       before = f.client.snapshot();
-    const requests = [...all, ...all.map((q) => ({ ...q, domain: 'flask' }))],
+    const requests = bothDomains(),
       r = await f.client.queryPreview(ticket, requests);
     recordComparison('driver-queries', r);
     expect(r).toEqual({
       rulesVersion: TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
       target: f.sent[0].find((m) => m.kind === 'preview')!.seq,
       preview: f.latest().inspect().preview,
-      results: requests.map((q) => ({
-        kind: q.kind,
-        domain: q.domain ?? null,
-        value: direct(f.latest().queries({ domain: q.domain }), q),
-      })),
+      results: queries3D.directResults(requests, (domain) => f.latest().queries({ domain })),
     });
     expect(r.preview).toMatchObject({ horizonTicks: 33, completedTicks: 33, operation: 5 });
     expect(r.results.every((r) => r.value.stamp.tick === 36)).toBe(true);
@@ -168,7 +138,7 @@ describe('queries against the exact ready preview', () => {
     expect(f.session.snapshot()).toEqual(before);
     expect(f.stepped).toHaveBeenCalledTimes(66);
     expect(f.cleaned).toHaveBeenCalledTimes(4);
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('new position preserves heat and damage while committed cells remain unchanged', async ({
     f,
@@ -198,20 +168,17 @@ describe('queries against the exact ready preview', () => {
       blocker: { material: MAT.STONE, structure: 73 },
     });
     expect(f.client.snapshot().reservoirs[0].terrain.structure[22]).toBe(0);
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('one geometry view per requested domain is reused without a speculative primary copy', async ({
     f,
     ticket,
   }) => {
     expect(f.views).not.toHaveBeenCalled();
-    await f.client.queryPreview(
-      ticket,
-      all.map((q) => ({ ...q, domain: 'flask' })),
-    );
+    await f.client.queryPreview(ticket, flask());
     expect(f.views.mock.calls).toEqual([['flask']]);
     f.views.mockClear();
-    await f.client.queryPreview(ticket, [...all, ...all.map((q) => ({ ...q, domain: 'flask' }))]);
+    await f.client.queryPreview(ticket, bothDomains());
     expect(f.views.mock.calls).toEqual([[null], ['flask']]);
   });
   test('caller mutation of ready snapshots requests and replies cannot change the private candidate', async ({
@@ -252,7 +219,7 @@ describe('queries against the exact ready preview', () => {
     expect(() => queue.queries(ticket)).toThrow(/latest ready/);
     expect(view.fit({ box: solid }).fits).toBe(false);
     await queue.close();
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('queue queries reject superseded committed restored and closed tickets', async () => {
     const f = fixture(),
@@ -272,7 +239,7 @@ describe('queries against the exact ready preview', () => {
     expect(() => queue.queries(c)).toThrow();
     await queue.close();
     expect(() => queue.queries(c)).toThrow();
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('foreign copied and pending worker tickets fail without dispatch', async () => {
     const f = fixture(),
@@ -285,8 +252,8 @@ describe('queries against the exact ready preview', () => {
     expect(() => f.client.queryPreview(pending, [fit])).toThrow(/idle/);
     await pending.result;
     expect(f.sent[0].filter((m) => m.kind === 'query-preview')).toHaveLength(0);
-    await finish(f);
-    await finish(other);
+    await workers.finishWorker(f);
+    await workers.finishWorker(other);
   });
   test('cancelled and superseded worker candidates cannot be read or committed', async () => {
     const f = fixture(),
@@ -298,7 +265,7 @@ describe('queries against the exact ready preview', () => {
     await flush();
     expect(() => f.client.queryPreview(b, [fit])).toThrow(/latest ready/);
     expect(() => f.client.commit(b)).toThrow();
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('commit and restore invalidate reads against the former ready ticket', async ({
     f,
@@ -327,18 +294,10 @@ describe('queries against the exact ready preview', () => {
     f,
     ticket,
   }) => {
-    const getter = vi.fn();
-    const invalid = [
-      [],
-      Array(33).fill(fit),
-      Array(1),
+    queries3D.expectInvalidBatches(fit, (batch) => f.client.queryPreview(ticket, batch), [
       [{ ...fit, domain: 'missing' }],
       [{ ...fit, extra: true }],
-      [Object.defineProperty({ kind: 'fit' }, 'request', { get: getter, enumerable: true })],
-    ];
-    for (const q of invalid)
-      expect(() => f.client.queryPreview(ticket, q as TacticalWorkerQuery3D[])).toThrow();
-    expect(getter).not.toHaveBeenCalled();
+    ]);
     expect(f.sent[0].filter((m) => m.kind === 'query-preview')).toHaveLength(0);
     expect((await f.client.queryPreview(ticket, Array(32).fill(fit))).results).toHaveLength(32);
   });
@@ -346,17 +305,8 @@ describe('queries against the exact ready preview', () => {
     f,
     ticket,
   }) => {
-    await expect(
-      f.client.queryPreview(ticket, [
-        fit,
-        { kind: 'support', request: { box: body, maxDropQ: -1 } },
-      ]),
-    ).rejects.toThrow(/distance/);
-    expect(f.client.state).toMatchObject({
-      status: 'ready',
-      readyId: ticket.id,
-      uncertain: false,
-    });
+    await expect(f.client.queryPreview(ticket, [fit, badSupport()])).rejects.toThrow(/distance/);
+    expect(f.client.state).toMatchObject({ status: 'ready', readyId: ticket.id, uncertain: false });
     await f.client.queryPreview(ticket, [fit]);
     await f.client.commit(ticket);
   });
@@ -403,7 +353,7 @@ describe('queries against the exact ready preview', () => {
         uncertain: false,
       });
       expect(f.latest().status).toBe('discarded');
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('close invalidates a pending preview read while waiting for its drain before disposal', async () => {
@@ -436,29 +386,20 @@ describe('queries against the exact ready preview', () => {
     expect(f.client.snapshot()).toEqual(before);
     expect(f.sent[0].filter((m) => m.kind === 'query-preview')).toHaveLength(1);
     expect(f.cleaned.mock.calls.length).toBe(f.made.mock.calls.length);
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('batch target base branch and operation must match the private ready identity', async () => {
-    for (const change of [
-      (r: TacticalWorkerPreviewQueryBatch3D) => {
-        r.target++;
-      },
-      (r: TacticalWorkerPreviewQueryBatch3D) => {
-        r.preview.base = { ...r.preview.base, revision: 99 };
-      },
-      (r: TacticalWorkerPreviewQueryBatch3D) => {
-        r.preview.branchId++;
-      },
-      (r: TacticalWorkerPreviewQueryBatch3D) => {
-        r.preview.operation++;
-      },
-    ]) {
+    for (const field of ['target', 'base', 'branchId', 'operation'] as const) {
       const f = fixture(),
         ticket = await ready(f);
-      rewrite(f, change);
+      rewrite(f, (r) => {
+        if (field === 'target') r.target++;
+        else if (field === 'base') r.preview.base = { ...r.preview.base, revision: 99 };
+        else r.preview[field]++;
+      });
       await expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(/identity|boundary/);
       expect(f.client.state.uncertain).toBe(false);
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('horizon completed ticks and absolute tick cannot change in a read reply', async () => {
@@ -470,7 +411,7 @@ describe('queries against the exact ready preview', () => {
         else r.results[0].value.stamp = { ...r.results[0].value.stamp, tick: 99 };
       });
       await expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(/boundary|stamp/);
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('every result retains preview identity and cannot impersonate a committed or different-domain result', async () => {
@@ -494,7 +435,7 @@ describe('queries against the exact ready preview', () => {
       });
       await expect(f.client.queryPreview(ticket, all)).rejects.toThrow();
       expect(f.client.state.status).toBe('failed');
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('cell corruption is checked against private preview data despite caller edits to ready output', async ({
@@ -526,7 +467,7 @@ describe('queries against the exact ready preview', () => {
       await expect(f.client.queryPreview(ticket, [fit])).rejects.toThrow(/Stale/);
       expect(f.views).not.toHaveBeenCalled();
       expect(f.client.state.readyId).toBe(ticket.id);
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('obsolete protocol replies cannot be accepted as current preview geometry', async ({
@@ -549,18 +490,15 @@ describe('queries against the exact ready preview', () => {
     expect(f.client.state).toMatchObject({ status: 'failed', readyId: null, uncertain: false });
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
-    await finish(f);
+    await workers.finishWorker(f);
     expect(f.latest().status).toBe('discarded');
   });
-  test('invalid preview identity is rejected before exposing a ready candidate', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('invalid preview identity is rejected before exposing a ready candidate', async ({ f }) => {
     f.changeReply<{ preview: { preview: { branchId: number } } }>('preview', (p) => {
       p.preview.preview.branchId = 0;
     });
-    const t: TacticalPreviewTicket3D<Game> = f.client.request({}, 0);
+    const t = f.client.request({}, 0);
     expect((await t.result).status).toBe('failed');
     expect(() => f.client.queryPreview(t, [fit])).toThrow();
-    await finish(f);
   });
 });

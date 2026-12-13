@@ -1,14 +1,5 @@
-import {
-  direct,
-  oversizedSupport,
-  queryFixture,
-} from '../../test-support/tactical-query-fixture.js';
-import {
-  workerTests,
-  workerPair,
-  stoneWorld,
-  finishWorker as finish,
-} from '../../test-support/tactical-worker-tests.js';
+import * as queries3D from '../../test-support/tactical-query-fixture.js';
+import * as workers from '../../test-support/tactical-worker-tests.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Worker geometry contract over structured-clone mocks; no real physics or Worker. */
 import { afterEach, describe, expect, vi } from 'vitest';
@@ -24,29 +15,23 @@ import type { GeometryCell3D } from '../gameplay/gameplay-geometry.js';
 
 holdPhysics(...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-const { fit, all, body } = queryFixture(1024, 2048);
+const { fit, all, bothDomains, badSupport } = queries3D.queryFixture(1024, 2048);
 function fixture(options: { timeoutMs?: number; oversized?: boolean } = {}) {
-  const world = stoneWorld(160, 73);
+  const world = workers.stoneWorld(160, 73);
   world.setCell(2, 2, 2, MAT.WATER, 40);
   const flask = structuralCube(4);
   flask.setCell(1, 1, 1, MAT.ICE, 5);
   const session = createTacticalSessionCore3D(
-    {
-      worldId: 'query-world',
-      gameRulesVersion: 'query-game',
-      terrain: world.snapshot(),
-      reservoirs: [{ id: 'flask', terrain: flask.snapshot() }],
-      game: { ap: 2 },
-    },
+    workers.reportInput('query', world.snapshot(), flask.snapshot()),
     () => {
       throw Error('No driver may be created by these queries.');
     },
   );
   const queries = vi.fn((opts?: Parameters<typeof session.queries>[0]) => {
     const view = session.queries(opts);
-    return options.oversized ? oversizedSupport(view) : view;
+    return options.oversized ? queries3D.oversizedSupport(view) : view;
   });
-  const pair = workerPair(
+  const pair = workers.workerPair(
     'query',
     session,
     { queries },
@@ -55,23 +40,21 @@ function fixture(options: { timeoutMs?: number; oversized?: boolean } = {}) {
   );
   return { ...pair, queries };
 }
-const test = workerTests('queries', fixture, finish);
+const test = workers.workerTests('queries', fixture, workers.finishWorker);
 
 describe('committed worker geometry batches without physical runtime', () => {
   test('all five query operations match direct fixed-point primary and reservoir reads', async ({
     f,
   }) => {
     const before = f.client.snapshot();
-    const requests = [...all, ...all.map((q) => ({ ...q, domain: 'flask' }))];
+    const requests = bothDomains();
     const result = await f.client.query(requests);
     expect(result).toEqual({
       rulesVersion: TACTICAL_QUERY_BATCH_RULES_3D,
       base: f.session.revision,
-      results: requests.map((q) => ({
-        kind: q.kind,
-        domain: q.domain ?? null,
-        value: direct(f.session.queries({ domain: q.domain ?? null }), q),
-      })),
+      results: queries3D.directResults(requests, (domain) =>
+        f.session.queries({ domain: domain ?? null }),
+      ),
     });
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
@@ -90,7 +73,7 @@ describe('committed worker geometry batches without physical runtime', () => {
   test('one batch reuses one isolated geometry view per domain and one wire request', async ({
     f,
   }) => {
-    await f.client.query([...all, ...all.map((q) => ({ ...q, domain: 'flask' }))]);
+    await f.client.query(bothDomains());
     expect(f.queries).toHaveBeenCalledTimes(2);
     expect(f.sent[0].filter((m) => m.kind === 'query')).toHaveLength(1);
   });
@@ -113,16 +96,7 @@ describe('committed worker geometry batches without physical runtime', () => {
   test('empty, oversized, sparse and getter-bearing batches reject without sending', async ({
     f,
   }) => {
-    const getter = vi.fn(),
-      cases: unknown[] = [
-        [],
-        Array(33).fill(fit),
-        Array(1),
-        [Object.defineProperty({ kind: 'fit' }, 'request', { get: getter, enumerable: true })],
-      ];
-    for (const value of cases)
-      expect(() => f.client.query(value as TacticalWorkerQuery3D[])).toThrow();
-    expect(getter).not.toHaveBeenCalled();
+    queries3D.expectInvalidBatches(fit, (batch) => f.client.query(batch));
     expect(f.sent[0].filter((m) => m.kind === 'query')).toHaveLength(0);
   });
   test('unknown domains, extra fields and unknown kinds reject before dispatch', async ({ f }) => {
@@ -140,15 +114,9 @@ describe('committed worker geometry batches without physical runtime', () => {
     const before = f.client.snapshot(),
       ticket = f.client.request({ ap: 1 }, 0);
     await ticket.result;
-    await expect(
-      f.client.query([fit, { kind: 'support', request: { box: body, maxDropQ: -1 } }]),
-    ).rejects.toThrow(/distance/);
+    await expect(f.client.query([fit, badSupport()])).rejects.toThrow(/distance/);
     expect(f.client.snapshot()).toEqual(before);
-    expect(f.client.state).toMatchObject({
-      status: 'ready',
-      readyId: ticket.id,
-      uncertain: false,
-    });
+    expect(f.client.state).toMatchObject({ status: 'ready', readyId: ticket.id, uncertain: false });
     expect((await f.client.commit(ticket)).snapshot.game.ap).toBe(1);
   });
   test('successful queries keep an existing ready candidate committable', async ({ f }) => {
@@ -214,35 +182,25 @@ describe('committed worker geometry batches without physical runtime', () => {
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
     expect(f.sent[0].filter((m) => m.kind === 'query')).toHaveLength(1);
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('reply count, kind, domain and revision corruption fail closed', async () => {
-    const changes: ((r: TacticalWorkerQueryBatch3D) => void)[] = [
-      (r) => {
-        r.results.pop();
-      },
-      (r) => {
-        r.base = { ...r.base, revision: 99 };
-      },
-      (r) => {
-        r.results[0].domain = 'flask';
-      },
-      (r) => {
-        r.results.reverse();
-      },
-      (r) => {
-        r.results[0].value.stamp = { ...r.results[0].value.stamp, tick: 9 };
-      },
-    ];
-    for (const change of changes) {
+    for (const fault of ['count', 'revision', 'domain', 'order', 'tick']) {
       const f = fixture();
       await f.client.ready;
       const before = f.client.snapshot();
-      f.changeReply('query', change);
+      f.changeReply<TacticalWorkerQueryBatch3D>('query', (r) => {
+        const first = r.results[0];
+        if (fault === 'count') r.results.pop();
+        else if (fault === 'revision') r.base = { ...r.base, revision: 99 };
+        else if (fault === 'domain') first.domain = 'flask';
+        else if (fault === 'order') r.results.reverse();
+        else if (fault === 'tick') first.value.stamp = { ...first.value.stamp, tick: 9 };
+      });
       await expect(f.client.query(all)).rejects.toThrow();
       expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
       expect(f.client.snapshot()).toEqual(before);
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('cell data in a reply must match the confirmed terrain coordinates', async ({ f }) => {
@@ -267,7 +225,7 @@ describe('committed worker geometry batches without physical runtime', () => {
       });
       await expect(f.client.query([all[4]])).rejects.toThrow();
       expect(f.client.state.uncertain).toBe(false);
-      await finish(f);
+      await workers.finishWorker(f);
     }
   });
   test('oversized portable responses reject without sending a partial query result', async () => {
@@ -278,7 +236,7 @@ describe('committed worker geometry batches without physical runtime', () => {
     expect(f.client.state.status).toBe('ready');
     expect(f.sent[1].filter((m) => m.kind === 'query')).toHaveLength(0);
     expect(f.client.snapshot()).toEqual(before);
-    await finish(f);
+    await workers.finishWorker(f);
   });
   test('the old worker protocol cannot be mistaken for a current reply', async ({ f }) => {
     f.replyWithProtocol('query', 'tactical-worker-1');

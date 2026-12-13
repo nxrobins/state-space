@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share geometry batches, malformed input checks and reactive preview setup in
+  worker contract tests (#186).
+
 - Group Relic Line progression by axis and share tower tuning and the
   display of earned bonuses (#184).
 - Share rollback assertions, reentry attempts and ordered cell selections in
