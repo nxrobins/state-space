@@ -1,4 +1,5 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
@@ -21,6 +22,7 @@ type V = [number, number, number];
 const xpass = (parity: number) =>
   volumeSchedule(0).findIndex((p) => p.kind === 'liquid' && p.axis === 0 && p.parity === parity) +
   1;
+let scene = 0;
 async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
   let context!: TerrainDisplacement3D,
     before!: GameplayGeometry3D,
@@ -43,6 +45,7 @@ async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
   const branch = s.branch({ horizonTicks: 1, capturePaths });
   await branch.advance(1);
   s.commit(branch);
+  recordComparison(`displacement-world-${++scene}`, [terrain, movement, s.snapshot()]);
   return {
     context,
     before,

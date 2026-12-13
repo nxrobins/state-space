@@ -1,4 +1,5 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { seed, index, factory, type Spec } from './terrain-motion.fixtures.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -22,6 +23,7 @@ import type { TickMovement3D } from '../gameplay/path-journal.js';
 
 // Synthetic executed permutations and static/edit queries only; no M5 solve/tick.
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
+let scene = 0;
 async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
   let context!: TerrainMotion3D,
     before!: GameplayGeometry3D,
@@ -44,6 +46,7 @@ async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
   const b = s.branch({ horizonTicks: 1, capturePaths });
   await b.advance(1);
   const commit = s.commit(b);
+  recordComparison(`terrain-motion-world-${++scene}`, [terrain, movement, s.snapshot()]);
   return {
     context,
     before,
