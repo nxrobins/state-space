@@ -393,28 +393,27 @@ export interface AppSnapshot {
 
 export type Listener = (snapshot: AppSnapshot) => void;
 
-interface PathSegment {
-  start: { x: number; y: number };
-  end: { x: number; y: number };
-  length: number;
-  startDistance: number;
+function buildPath(points: readonly GridPoint[]) {
+  const pixels = points.map(gridToWorld);
+  let distance = 0;
+  const segments = pixels.slice(0, -1).map((start, index) => {
+    const end = pixels[index + 1];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    const startDistance = distance;
+    distance += length;
+    return { start, dx, dy, length, startDistance, endDistance: distance, angle: Math.atan2(dy, dx) };
+  });
+  return { segments, length: distance };
 }
 
-const PATH_PIXELS = PATH.map((point) => gridToWorld(point));
+const { segments: PATH_SEGMENTS, length: PATH_LENGTH } = buildPath(PATH);
+type PathSegment = (typeof PATH_SEGMENTS)[number];
 const PHYSICS_CELLS_PER_TILE = 4;
 const PHYSICS_WIDTH = GRID_COLUMNS * PHYSICS_CELLS_PER_TILE;
 const PHYSICS_HEIGHT = GRID_ROWS * PHYSICS_CELLS_PER_TILE;
 const AXIS_MOMENTUM_MAX = 6;
-const PATH_SEGMENTS: PathSegment[] = PATH_PIXELS.slice(0, -1).map((start, index) => {
-  const end = PATH_PIXELS[index + 1];
-  const length = Math.hypot(end.x - start.x, end.y - start.y);
-  const startDistance = PATH_PIXELS.slice(0, index).reduce((total, current, segmentIndex) => {
-    const next = PATH_PIXELS[segmentIndex + 1];
-    return total + Math.hypot(next.x - current.x, next.y - current.y);
-  }, 0);
-  return { start, end, length, startDistance };
-});
-const PATH_LENGTH = PATH_SEGMENTS.reduce((total, segment) => total + segment.length, 0);
 const HERO_POWER_POOL: Record<HeroKind, Array<{ id: string; name: string; description: string }>> = {
   kiteRanger: [
     { id: 'splitArrow', name: 'Split Arrow', description: 'Kite Ranger hits one extra nearby target.' },
@@ -828,14 +827,12 @@ export function worldToGrid(x: number, y: number): GridPoint {
 
 export function pathPosition(distance: number): { x: number; y: number; angle: number } {
   const clamped = Math.max(0, Math.min(distance, PATH_LENGTH));
-  const segment = PATH_SEGMENTS.find((candidate) => clamped <= candidate.startDistance + candidate.length) ?? PATH_SEGMENTS[PATH_SEGMENTS.length - 1];
+  const segment = PATH_SEGMENTS.find((part) => clamped <= part.endDistance) ?? PATH_SEGMENTS[PATH_SEGMENTS.length - 1];
   const local = Math.max(0, Math.min(1, (clamped - segment.startDistance) / segment.length));
-  const x = segment.start.x + (segment.end.x - segment.start.x) * local;
-  const y = segment.start.y + (segment.end.y - segment.start.y) * local;
   return {
-    x,
-    y,
-    angle: Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x),
+    x: segment.start.x + segment.dx * local,
+    y: segment.start.y + segment.dy * local,
+    angle: segment.angle,
   };
 }
 
@@ -865,18 +862,20 @@ function distanceBetween(a: { x: number; y: number }, b: { x: number; y: number 
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function distanceToSegment(point: { x: number; y: number }, start: { x: number; y: number }, end: { x: number; y: number }): number {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
+function distanceToSegment(point: { x: number; y: number }, segment: PathSegment, ends: 'clamp' | 'reject'): number {
+  const { start, dx, dy } = segment;
   const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared === 0) return distanceBetween(point, start);
-  const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+  if (lengthSquared === 0) return ends === 'clamp' ? distanceBetween(point, start) : Infinity;
+  const projection = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+  // Terrain generation uses the closest endpoint. Tile artwork stops at the end of the segment.
+  if (ends === 'reject' && (projection < 0 || projection > 1)) return Infinity;
+  const t = Math.max(0, Math.min(1, projection));
   return distanceBetween(point, { x: start.x + dx * t, y: start.y + dy * t });
 }
 
 function distanceToPathTiles(point: GridPoint): number {
-  const cellCenter = gridToWorld(point);
-  return Math.min(...PATH_SEGMENTS.map((segment) => distanceToSegment(cellCenter, segment.start, segment.end))) / TILE_SIZE;
+  const center = gridToWorld(point);
+  return Math.min(...PATH_SEGMENTS.map((segment) => distanceToSegment(center, segment, 'clamp'))) / TILE_SIZE;
 }
 
 function createCoreAxisSnapshot(profile: Profile): Record<CoreAxisId, number> {
@@ -1723,7 +1722,7 @@ function affixesOf(unit: SpawnItem | EnemyState): EnemyAffixId[] {
 }
 
 function hasEnemyAffix(enemy: EnemyState, affix: EnemyAffixId): boolean {
-  return affixesOf(enemy).includes(affix);
+  return enemy.affixes?.includes(affix) ?? false;
 }
 
 function spawnHpMultiplier(spawn: SpawnItem): number {
@@ -3623,20 +3622,8 @@ export class GameModel {
 export function terrainFrameForCell(point: GridPoint): number {
   if (pointEquals(point, CORE_CELL)) return 5;
   if (BUILD_PADS.some((pad) => pointEquals(pad, point))) return 4;
-  const onPath = PATH_SEGMENTS.some((segment) => {
-    const cellCenter = gridToWorld(point);
-    const segmentVector = { x: segment.end.x - segment.start.x, y: segment.end.y - segment.start.y };
-    const cellVector = { x: cellCenter.x - segment.start.x, y: cellCenter.y - segment.start.y };
-    const segmentLengthSq = segmentVector.x * segmentVector.x + segmentVector.y * segmentVector.y;
-    const dot = (cellVector.x * segmentVector.x + cellVector.y * segmentVector.y) / segmentLengthSq;
-    if (dot < 0 || dot > 1) return false;
-    const closest = {
-      x: segment.start.x + segmentVector.x * dot,
-      y: segment.start.y + segmentVector.y * dot,
-    };
-    return distanceBetween(cellCenter, closest) < TILE_SIZE * 0.45;
-  });
-  if (onPath) return 1;
+  const center = gridToWorld(point);
+  if (PATH_SEGMENTS.some((segment) => distanceToSegment(center, segment, 'reject') < TILE_SIZE * 0.45)) return 1;
   if ((point.x + point.y) % 11 === 0) return 6;
   if (point.x === 0 || point.y === 0 || point.x === GRID_COLUMNS - 1 || point.y === GRID_ROWS - 1) return 2;
   if ((point.x * 3 + point.y * 7) % 17 === 0) return 3;
