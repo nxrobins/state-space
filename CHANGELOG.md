@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share seeded run setup, card, enemy, wave and choice fixtures across Relic Line
+  simulation tests and reuse the profile tests' in-memory store (#179).
+
 - Share setup and continuation checks in the reactive and tactical SDK clients.
   Run both clients in CI and check reactive continuation from the tarball (#178).
 
