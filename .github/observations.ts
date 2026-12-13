@@ -54,8 +54,8 @@ globalThis.__observer = (file,line,value) => {
   });
   return intercept(expect(value));
 };
-beforeEach(ctx=>{
-  title=ctx.task.name;
+beforeEach(({ task })=>{
+  title=task.name;
   events.push({test:title,kind:'case'});
 });
 afterAll(()=>{
