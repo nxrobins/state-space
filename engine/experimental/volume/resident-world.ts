@@ -39,9 +39,10 @@ export function bindWorld<T extends object>(
   mode: T,
 ) {
   const chunkSnapshot = (flat: VolumeSnapshot) => chunks.partition(flat, g, limits.version);
+  // Keep one spread before the getter to preserve key order across runtimes.
+  const properties = { ...g, ...mode };
   return Object.freeze({
-    ...g,
-    ...mode,
+    ...properties,
     get tick() {
       return field.tick;
     },
