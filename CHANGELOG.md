@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Re-export complete modules in the experimental tactical, reactive and
+  multiphysics SDKs and check their public types and runtime names (#167).
+
 - Share client setup, geometry inputs and malformed history checks across
   tactical worker tests while retaining per-case message traces (#166).
 
