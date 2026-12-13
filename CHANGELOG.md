@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share progress, cancellation and result publication across seven reactive
+  jobs while keeping their work budgets and simulation steps specific to each job (#172).
+
 - Share the browser replay and reporting code for Volume Lab, Crossing and
   Cavern while keeping each demo's reference format and acceptance checks (#171).
 
