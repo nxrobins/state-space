@@ -22,13 +22,19 @@ import { GEOMETRY_SCALE_3D as Q, type GameplayGeometry3D } from '../gameplay/gam
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion');
 const world = (size = 4) =>
   new CpuStructuralWorld3D({ width: size, height: size, depth: size, chunkSize: 4 });
+function initial<G>(w: CpuStructuralWorld3D, game: G, worldId = 'body-world') {
+  return { worldId, gameRulesVersion: 'body-game-1', terrain: w.snapshot(), game };
+}
 function session(w = world(), worldId = 'body-world') {
-  return createTacticalSession3D({
-    worldId,
-    gameRulesVersion: 'body-game-1',
-    terrain: w.snapshot(),
-    game: { ap: 2 },
-  });
+  return createTacticalSession3D(initial(w, { ap: 2 }, worldId));
+}
+function movingCube(
+  view: GameplayGeometry3D,
+  minQ: readonly number[],
+  velocityQ: readonly number[],
+  gravityQ = 0,
+) {
+  return createTerrainBody3D(view, { minQ, sizeQ: [Q, Q, Q], velocityQ, gravityQ });
 }
 function floor() {
   const w = world();
@@ -51,12 +57,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       const view = session(world(8)).queries(),
         velocity = [0, 0, 0];
       velocity[axis] = sign * Q;
-      const body = createTerrainBody3D(view, {
-        minQ: [3 * Q, 3 * Q, 3 * Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: velocity,
-        gravityQ: 0,
-      });
+      const body = movingCube(view, [3 * Q, 3 * Q, 3 * Q], velocity);
       const before = structuredClone(body),
         result = stepTerrainBody3D(view, body);
       expect(result.status).toBe('resolved');
@@ -72,12 +73,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const view = session(world(8)).queries(),
       velocity = [0, 0, 0];
     velocity[axis] = sign * 32 * Q;
-    const body = createTerrainBody3D(view, {
-      minQ: [2 * Q, 2 * Q, 2 * Q],
-      sizeQ: [Q, Q, Q],
-      velocityQ: velocity,
-      gravityQ: 0,
-    });
+    const body = movingCube(view, [2 * Q, 2 * Q, 2 * Q], velocity);
     const result = stepTerrainBody3D(view, body),
       normal = [0, 0, 0];
     normal[axis] = -sign;
@@ -114,12 +110,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('a falling body lands on a voxel before reaching its requested endpoint', () => {
     const view = session(floor()).queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [Q, 0, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [0, 8 * Q, 0],
-        gravityQ: 0,
-      });
+      body = movingCube(view, [Q, 0, Q], [0, 8 * Q, 0]);
     const r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, 2 * Q, 0]);
     expect(r.body.grounded).toBe(true);
@@ -135,12 +126,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const w = world();
     w.setCell(1, 0, 1, MAT.STONE);
     const view = session(w).queries();
-    const body = createTerrainBody3D(view, {
-        minQ: [Q, Q + 128, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [0, -Q, 0],
-        gravityQ: 0,
-      }),
+    const body = movingCube(view, [Q, Q + 128, Q], [0, -Q, 0]),
       r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, -128, 0]);
     expect(r.body.velocityQ[1]).toBe(0);
@@ -167,12 +153,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const w = world();
     w.setCell(2, 1, 1, MAT.STONE);
     const view = session(w).queries();
-    const body = createTerrainBody3D(view, {
-        minQ: [Q, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [Q, 0, Q],
-        gravityQ: 0,
-      }),
+    const body = movingCube(view, [Q, Q, Q], [Q, 0, Q]),
       r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, 0, Q]);
     expect(r.body.velocityQ).toEqual([0, 0, Q]);
@@ -181,12 +162,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('impulse, acceleration and saved gravity apply once without wall-clock input', () => {
     const view = session().queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [Q, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [2, 3, 4],
-        gravityQ: 10,
-      });
+      body = movingCube(view, [Q, Q, Q], [2, 3, 4], 10);
     const command = { impulseQ: [1, 2, 3], accelerationQ: [4, 5, 6] },
       r = stepTerrainBody3D(view, body, command);
     expect(r.movedQ).toEqual([7, 20, 13]);
@@ -219,12 +195,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('zero-distance negative-direction contact canonicalizes travel to positive zero', () => {
     const view = session().queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [0, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [-1, 0, 0],
-        gravityQ: 0,
-      });
+      body = movingCube(view, [0, Q, Q], [-1, 0, 0]);
     const r = stepTerrainBody3D(view, body);
     expect(Object.is(r.contacts[0].travelledQ, -0)).toBe(false);
     expect(r.contacts[0].travelledQ).toBe(0);
@@ -232,12 +203,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('body saves and output arrays are isolated and resume exactly on the same geometry', () => {
     const view = session(world(8)).queries();
-    let a = createTerrainBody3D(view, {
-      minQ: [Q, Q, Q],
-      sizeQ: [Q, Q, Q],
-      velocityQ: [3, 0, 4],
-      gravityQ: 1,
-    });
+    let a = movingCube(view, [Q, Q, Q], [3, 0, 4], 1);
     a = stepTerrainBody3D(view, a).body;
     let b = readTerrainBody3D(view, JSON.parse(JSON.stringify(a)));
     for (let i = 0; i < 4; i++) {
@@ -419,12 +385,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     const w = floor(),
       seed = session(w),
       actor = createTerrainBody3D(seed.queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] });
-    const s = createTacticalSession3D({
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      }),
+    const s = createTacticalSession3D(initial(w, { actor, ap: 2 })),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.edit([{ kind: 'material', x: 1, y: 3, z: 1, material: MAT.AIR }]);
@@ -440,15 +401,9 @@ describe('actor/terrain/application transactions with inert material ticks', () 
   test('a rejected application commit preserves terrain, body state and AP', () => {
     const w = floor(),
       actor = createTerrainBody3D(session(w).queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] });
-    const s = createTacticalSession3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      },
-      { validateGame: ({ game }) => game.ap >= 0 },
-    );
+    const s = createTacticalSession3D(initial(w, { actor, ap: 2 }), {
+      validateGame: ({ game }) => game.ap >= 0,
+    });
     const before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.edit([{ kind: 'material', x: 1, y: 3, z: 1, material: MAT.AIR }]);
@@ -462,12 +417,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
       actor = createTerrainBody3D(session(w).queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] }),
       stamps: number[] = [];
     const s = createTacticalSessionCore3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      },
+      initial(w, { actor, ap: 2 }),
       inertFactory(),
       {
         reduceTick: ({ game, queries, tick }) => {
@@ -496,12 +446,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
       w = world();
     w.setCell(1, 1, 1, MAT.WATER);
     const s = createTacticalSessionCore3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { ap: 2 },
-      },
+      initial(w, { ap: 2 }),
       inertFactory(),
       {
         reduceTick: ({ game, queries, terrain }) => {
