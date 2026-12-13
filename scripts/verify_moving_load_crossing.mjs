@@ -1,12 +1,9 @@
 /** Hosted CPU fixture for a free unit travelling between two fixed banks. */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
+import { crossingBaseline, runCrossing, savePacket } from './crossing_checkpoint.mjs';
 import { build } from 'esbuild';
 import { at, direct, replay } from './crossing_reference.mjs';
 import { BUNDLE, ENTRY, hash, loadCatalogue } from './liquid_contact_engine.mjs';
@@ -22,7 +19,6 @@ import {
   cases,
   movingCrossingScene,
 } from './moving_crossing_scene.mjs';
-import { guardNode } from './verification_guard.mjs';
 
 // The public boundary impulse combines BOTH banks, the deck and floor. Observe the
 // existing deck-side impulse at the graph cut in a separate, compile-only diagnostic
@@ -228,27 +224,7 @@ function qualify(cs) {
     finalMinOutward: paired.at(-1),
   };
 }
-await guardNode('cpu', 600);
-const folder = resolve('dist/verification/moving-load-crossing', randomUUID());
-mkdirSync(folder, { recursive: true });
-const summary = {
-  schema: 'moving-load-crossing-1',
-  status: 'started',
-  revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  node: process.version,
-  v8: process.versions.v8,
-  dt,
-  ticks,
-  cases: {},
-};
-const save = () =>
-  writeFileSync(resolve(folder, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-try {
-  assert.equal(
-    summary.v8,
-    JSON.parse(readFileSync('engine/experimental/multiphysics/liquid-contact-freeze.json')).runtime
-      .v8,
-  );
+async function measure({ folder, summary, save }) {
   const reference = resolve(folder, 'public.mjs'),
     diag = resolve(folder, 'diagnostic.mjs');
   await build({ ...BUNDLE, entryPoints: [ENTRY], outfile: reference });
@@ -290,16 +266,12 @@ try {
     c.restoredAt = replay(api, profiles, initial, results, checkpoints);
     c.trajectorySHA256 = digest(c.rows.map((r) => r.digest));
     c.observationsSHA256 = digest(c.rows);
-    const packet = gzipSync(serialize({ initial, results }));
-    writeFileSync(resolve(folder, spec.id + '.ticks.v8.gz'), packet);
-    c.packetSHA256 = hash(packet);
+    c.packetSHA256 = savePacket(folder, spec.id, { initial, results });
     console.log('Replayed', spec.id, ticks, c.trajectorySHA256);
     save();
   }
   summary.comparison = qualify(summary.cases);
-  const baseline = JSON.parse(
-    readFileSync('engine/test-support/fixtures/moving-load-crossing-v2.json', 'utf8'),
-  );
+  const baseline = crossingBaseline('moving-load-crossing');
   assert.equal(baseline.v8, summary.v8);
   const measured = Object.fromEntries(
     Object.values(summary.cases).map((c) => [
@@ -312,11 +284,19 @@ try {
     ]),
   );
   assert.deepEqual(measured, baseline.cases, 'moving-load state, report or measurements changed');
-  summary.status = 'complete';
-} catch (e) {
-  summary.status = 'failed';
-  summary.error = String(e);
-  throw e;
-} finally {
-  save();
 }
+
+await runCrossing(
+  'moving-load-crossing',
+  ({ schema, revision, runtime: { node, v8 } }) => ({
+    schema,
+    status: 'started',
+    revision,
+    node,
+    v8,
+    dt,
+    ticks,
+    cases: {},
+  }),
+  measure,
+);

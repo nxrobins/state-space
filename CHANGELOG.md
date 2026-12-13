@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share supervised report setup and history recording across six crossing
+  checks, keeping the scene rules and comparison criteria in each driver (#161).
+
 - Share preview boundary checks for reactive movement reports and the actor carry
   calculation for terrain translations and reactive commands. Reuse the same
   reentry guard for reactive world, domain and session changes (#160).
