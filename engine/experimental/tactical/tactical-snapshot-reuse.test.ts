@@ -1,3 +1,4 @@
+import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Exact storage-strategy comparisons. Physical steps/support solves remain held. */
 import { describe, expect, test, vi } from 'vitest';
@@ -118,20 +119,7 @@ function fixture(
 }
 const pair = (options: Parameters<typeof fixture>[1] = {}) =>
   [fixture('shared', options), fixture('copy', options)] as const;
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
-async function until(check: () => boolean) {
-  for (let i = 0; i < 400; i++) {
-    if (check()) return;
-    await Promise.resolve();
-  }
-  throw Error('Inert driver did not reach the expected boundary.');
-}
+const until = waitForBoundary('Inert driver did not reach the expected boundary.');
 const box = { minQ: [0, 0, 0] as const, maxQ: [1024, 1024, 1024] as const };
 function state(branch: TacticalBranch3D<Game>) {
   return {

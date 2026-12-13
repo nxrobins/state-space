@@ -48,6 +48,7 @@ import {
   type ReactiveWorkerTransport3D,
   type ReactiveWorkerPreviewOptions3D,
 } from './reactive-worker-wire.js';
+import { WorkerLifecycle } from '../worker-lifecycle.js';
 import { browserTransport } from '../browser-transport.js';
 export type ReactiveWorkerOutcome3D<T extends ReactiveGameValue3D> =
   | { id: number; status: 'ready'; preview: ReactiveSessionPreview3D<T> }
@@ -138,6 +139,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
   registry: ReactiveMaterialRegistry3D,
   options: ReactiveWorkerClientOptions3D,
 ): ReactiveWorkerClient3D<T> {
+  const lifecycle = new WorkerLifecycle();
   fields(options, ['channel', 'worldId', 'gameRulesVersion'], ['timeoutMs', 'schedule']);
   const channel = workerName(options.channel),
     worldId = workerName(options.worldId),
@@ -158,10 +160,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     waiting: Request<T> | null = null;
   let sequence = 0,
     serial = 0,
-    failed: string | null = null,
-    uncertain = false,
-    closing = false,
-    closed = false;
+    uncertain = false;
   let unsubscribe = () => {},
     cancelTask: (() => void) | null = null,
     taskGeneration = 0;
@@ -176,15 +175,6 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
   } | null = null;
   let inspection: Inspection | null = null,
     inspectionSerial = 0;
-  let resolveReady!: () => void, rejectReady!: (error: Error) => void;
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
-  void ready.catch(() => {});
-  let closePromise: Promise<void> | null = null,
-    resolveClose = () => {},
-    rejectClose = (_error: Error) => {};
   let flight: {
     seq: number;
     kind: string;
@@ -197,23 +187,16 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
   let notificationQueued = false;
   function readState(): ReactiveWorkerState3D {
     return Object.freeze({
-      status: failed
-        ? 'failed'
-        : closed
-          ? 'closed'
-          : closing
-            ? 'closing'
-            : !confirmed
-              ? 'connecting'
-              : flight || inspection || waiting || (active && !active.candidate)
-                ? 'working'
-                : 'ready',
+      status: lifecycle.status(
+        !!confirmed,
+        !!(flight || inspection || waiting || (active && !active.candidate)),
+      ),
       activeId: active?.id ?? null,
       waitingId: waiting?.id ?? null,
       progress: active?.progress ? { ...active.progress } : null,
       inspection: structuredClone(inspection?.progress ?? null),
       uncertain,
-      error: failed,
+      error: lifecycle.error,
     });
   }
   function deliver(
@@ -242,7 +225,8 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     return confirmed;
   };
   const usable = () => {
-    if (failed || closed || closing) throw Error(failed ?? 'Reactive worker is closed.');
+    if (lifecycle.stopped || lifecycle.closing)
+      throw Error(lifecycle.error ?? 'Reactive worker is closed.');
     current();
   };
   function finish(r: Request<T>, status: Reason | 'failed', error: string | null = null) {
@@ -267,9 +251,9 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     }
   }
   function fail(error: unknown) {
-    if (failed || closed) return;
-    failed = workerError(error);
-    const e = Error(failed),
+    if (lifecycle.stopped) return;
+    lifecycle.error = workerError(error);
+    const e = Error(lifecycle.error),
       p = flight;
     flight = null;
     if (p) {
@@ -279,12 +263,11 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     }
     inspection?.reject(e);
     inspection = null;
-    if (active) finish(active, 'failed', failed);
-    if (waiting) finish(waiting, 'failed', failed);
+    if (active) finish(active, 'failed', lifecycle.error);
+    if (waiting) finish(waiting, 'failed', lifecycle.error);
     active = null;
     waiting = null;
-    rejectReady(e);
-    rejectClose(e);
+    lifecycle.reject(e);
     try {
       dispose();
     } catch {
@@ -300,7 +283,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     reject: (error: Error) => void,
     mutation = false,
   ) {
-    if (flight || failed || closed) throw Error('Reactive worker request already in flight.');
+    if (flight || lifecycle.stopped) throw Error('Reactive worker request already in flight.');
     const seq = integer(sequence + 1, 1, Number.MAX_SAFE_INTEGER);
     sequence = seq;
     const timer = setTimeout(() => fail(Error('Reactive worker request timed out.')), timeout);
@@ -312,8 +295,16 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
       fail(error);
     }
   }
+  function resume() {
+    try {
+      unschedule();
+      pump();
+    } catch (error) {
+      fail(error);
+    }
+  }
   function later() {
-    if (cancelTask || failed || closed) return;
+    if (cancelTask || lifecycle.stopped) return;
     let armed = false;
     const generation = ++taskGeneration;
     const cancel = schedule(() => {
@@ -321,13 +312,13 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
         fail(Error('Reactive scheduler must yield a task.'));
         return;
       }
-      if (generation !== taskGeneration || failed || closed) return;
+      if (generation !== taskGeneration || lifecycle.stopped) return;
       cancelTask = null;
       pump();
     });
     armed = true;
     if (typeof cancel !== 'function') throw Error('Reactive scheduler must return cancellation.');
-    if (failed || closed) cancel();
+    if (lifecycle.stopped) cancel();
     else cancelTask = cancel;
   }
   function rejectPreview(r: Request<T>, error: Error) {
@@ -498,7 +489,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
   }
   function pump() {
     changed();
-    if (flight || cancelTask || failed || closed || !confirmed) return;
+    if (flight || cancelTask || lifecycle.stopped || !confirmed) return;
     try {
       if (inspection) {
         const r = inspection;
@@ -549,15 +540,15 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
         );
         return;
       }
-      if (closing) {
+      if (lifecycle.closing) {
         send(
           'close',
           null,
           (raw) => {
             if (raw !== null) throw Error('Reactive close acknowledgement differs.');
             dispose();
-            closed = true;
-            resolveClose();
+            lifecycle.closed = true;
+            lifecycle.finishClose();
           },
           (error) => fail(error),
         );
@@ -589,7 +580,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     }
   }
   function receive(raw: unknown) {
-    if (failed || closed) return;
+    if (lifecycle.stopped) return;
     try {
       const m = workerEnvelope(raw, channel),
         p = flight;
@@ -622,7 +613,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
     }
   }
   const client = Object.freeze<ReactiveWorkerClient3D<T>>({
-    ready,
+    ready: lifecycle.ready,
     get state() {
       return readState();
     },
@@ -684,14 +675,9 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
       return changes(current(), r.candidate!.state, domain, options, r);
     },
     cancelInspection() {
-      if (!inspection || inspection.reason || failed || closed) return false;
+      if (!inspection || inspection.reason || lifecycle.stopped) return false;
       inspection.reason = 'Reactive inspection cancelled.';
-      try {
-        unschedule();
-        pump();
-      } catch (error) {
-        fail(error);
-      }
+      resume();
       return true;
     },
     request(commands, requestOptions) {
@@ -710,7 +696,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
         id,
         result,
         cancel() {
-          if (failed || closed || record.reason || (active !== record && waiting !== record))
+          if (lifecycle.stopped || record.reason || (active !== record && waiting !== record))
             return;
           record.reason = 'cancelled';
           if (waiting === record) {
@@ -718,12 +704,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
             finish(record, 'cancelled');
           }
           if (inspection) inspection.reason = 'Reactive preview inspection cancelled.';
-          try {
-            unschedule();
-            pump();
-          } catch (error) {
-            fail(error);
-          }
+          resume();
         },
       });
       if (waiting) finish(waiting, 'superseded');
@@ -732,12 +713,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
       serial = id;
       tickets.set(ticket, record);
       waiting = record;
-      try {
-        unschedule();
-        pump();
-      } catch (error) {
-        fail(error);
-      }
+      resume();
       return ticket;
     },
     commit(ticket) {
@@ -823,33 +799,18 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
       );
     },
     close() {
-      if (closePromise) return closePromise;
-      closePromise = new Promise<void>((resolve, reject) => {
-        resolveClose = resolve;
-        rejectClose = reject;
+      return lifecycle.close(() => {
+        if (waiting) finish(waiting, 'closed');
+        waiting = null;
+        if (active) active.reason = 'closed';
+        if (inspection) inspection.reason = 'Reactive worker is closing.';
+        resume();
       });
-      void closePromise.catch(() => {});
-      if (failed) {
-        rejectClose(Error(failed));
-        return closePromise;
-      }
-      closing = true;
-      if (waiting) finish(waiting, 'closed');
-      waiting = null;
-      if (active) active.reason = 'closed';
-      if (inspection) inspection.reason = 'Reactive worker is closing.';
-      try {
-        unschedule();
-        pump();
-      } catch (error) {
-        fail(error);
-      }
-      return closePromise;
     },
   });
   try {
     unsubscribe = transport.subscribe(receive, (error) => fail(error));
-    if (failed) unsubscribe();
+    if (lifecycle.error) unsubscribe();
     else
       send(
         'hello',
@@ -859,7 +820,7 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
           if (s.worldId !== worldId || s.gameRulesVersion !== gameRulesVersion)
             throw Error('Reactive worker handshake identity differs.');
           confirmed = s;
-          resolveReady();
+          lifecycle.connected();
         },
         (error) => fail(error),
       );

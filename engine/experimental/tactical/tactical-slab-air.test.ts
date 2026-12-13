@@ -1,3 +1,4 @@
+import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Air application rules on inert material ticks; actual actor geometry resolution. */
 import { describe, expect, test, vi } from 'vitest';
@@ -73,20 +74,7 @@ async function ready(f: ReturnType<typeof fixture>, command: unknown = air, hori
     throw Error('Expected ready air preview: ' + result.status + ' ' + result.error);
   return { ticket, preview: result.preview };
 }
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
-async function until(check: () => boolean) {
-  for (let i = 0; i < 400; i++) {
-    if (check()) return;
-    await Promise.resolve();
-  }
-  throw Error('Expected inert boundary.');
-}
+const until = waitForBoundary('Expected inert boundary.');
 function obstacle(x: number, y: number, z: number) {
   const initial = createSlabInitial(),
     w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });

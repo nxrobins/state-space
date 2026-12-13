@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
@@ -43,15 +44,6 @@ function initial() {
 function stage(editor: TacticalPreviewEditor3D<Game>, command: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
   editor.setGame({ ...editor.inspect().game, ap: 1, label: command.label });
-}
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
 }
 function fixture(
   overrides: {
@@ -519,6 +511,22 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.client.snapshot()).toEqual(f.session.snapshot());
     await finish(f);
   });
+  test('a malformed restore acknowledgement keeps the last save and marks uncertainty', async () => {
+    const f = fixture();
+    await f.client.ready;
+    const before = f.client.snapshot();
+    f.messages.setRewrite((message, side) => {
+      if (side === 1 && message.kind === 'restore')
+        (message.payload as TacticalSessionSnapshot3D<Game>).game.label = 'unexpected';
+      return message;
+    });
+    await expect(f.client.restore(before)).rejects.toThrow(/restore differs/);
+    expect(f.client.snapshot()).toEqual(before);
+    expect(f.session.snapshot()).toEqual({ ...before, revision: before.revision + 1 });
+    expect(f.client.state).toMatchObject({ status: 'failed', uncertain: true });
+    expect(f.messages.sent[0].map((m) => m.kind)).toEqual(['hello', 'restore']);
+    await finish(f);
+  });
   test('invalid restore fails locally without sending or changing state', async () => {
     const f = fixture();
     await f.client.ready;
@@ -597,10 +605,14 @@ describe('worker framing with mock transport and inert simulation', () => {
     const t = f.client.request({ label: 'running' }, 2);
     await entered.promise;
     const end = f.client.close();
+    expect(f.client.close()).toBe(end);
+    expect(f.client.state.status).toBe('closing');
     expect(f.messages.closed[0]).toBe(false);
     gate.resolve();
     expect((await t.result).status).toBe('closed');
     await end;
+    expect(f.client.close()).toBe(end);
+    expect(f.messages.sent[0].filter((m) => m.kind === 'close')).toHaveLength(1);
     expect(f.client.state.status).toBe('closed');
     expect(f.cleaned).toHaveBeenCalledTimes(1);
     await finish(f);
@@ -638,6 +650,10 @@ describe('worker framing with mock transport and inert simulation', () => {
       host = createTacticalWorkerHost3D(messages.ports[1], session, stage, options.channel);
     const client = createTacticalWorkerClient3D<Game, Command>(messages.ports[0], options);
     await expect(client.ready).rejects.toThrow(/identity/);
+    const end = client.close();
+    await expect(end).rejects.toThrow(/identity/);
+    expect(client.close()).toBe(end);
+    expect(messages.sent[0].map((m) => m.kind)).toEqual(['hello']);
     expect(() => client.snapshot()).toThrow(/handshake/);
     await host.close();
   });

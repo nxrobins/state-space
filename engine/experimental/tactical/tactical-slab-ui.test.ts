@@ -1,3 +1,4 @@
+import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** UI/transport scheduling with inert drivers and mock DOM/GPU ports only. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -34,20 +35,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
-async function until(test: () => boolean) {
-  for (let i = 0; i < 400; i++) {
-    if (test()) return;
-    await Promise.resolve();
-  }
-  throw Error('Expected asynchronous boundary did not arrive.');
-}
+const until = waitForBoundary('Expected asynchronous boundary did not arrive.');
 async function fixture() {
   let steps = 0;
   const driver: TacticalSimulationFactory3D = (input) => {

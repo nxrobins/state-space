@@ -35,6 +35,20 @@ export type Wire = {
   kind: string;
   payload: unknown;
 };
+/** Read-only operations can reject a request without losing the connection. */
+const inspections = [
+  'query',
+  'query-preview',
+  'journal',
+  'journal-preview',
+  'changes',
+  'motion',
+  'paths',
+] as const;
+export type TacticalInspection = (typeof inspections)[number];
+export function isTacticalInspection(kind: string): kind is TacticalInspection {
+  return inspections.some((operation) => operation === kind);
+}
 export function fields(
   value: unknown,
   required: readonly string[],
