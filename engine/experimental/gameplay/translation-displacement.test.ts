@@ -28,13 +28,13 @@ function seed(cells: Cell[] = [[3, 3, 3, MAT.STONE]]) {
   return w.snapshot();
 }
 const req: TranslationRequest3D = { cells: [[3, 3, 3]], path: [[1, 0, 0]], externalBonds: 'cut' };
+const platformWith = (extra: Cell) => seed([[3, 3, 3, MAT.STONE], extra]);
+function actorState<G>(terrain: ReturnType<typeof seed>, game: G) {
+  return { worldId: 'translation-actors', gameRulesVersion: 'actors-1', terrain, game };
+}
+let scene = 0;
 function fixture(terrain = seed(), request = req, maxEntries?: number) {
-  const initial = {
-      worldId: 'translation-actors',
-      gameRulesVersion: 'actors-1',
-      terrain,
-      game: { ap: 2 },
-    },
+  const initial = actorState(terrain, { ap: 2 }),
     s = createTacticalSession3D(initial);
   const b = s.branch({ horizonTicks: 0 }),
     action = b.translateWithMotion(request, { maxEntries }),
@@ -44,6 +44,7 @@ function fixture(terrain = seed(), request = req, maxEntries?: number) {
     action.queries(),
     movement,
   );
+  recordComparison(`translation-scene-${++scene}`, [initial, request, movement, b.inspect()]);
   return {
     initial,
     s,
@@ -55,6 +56,7 @@ function fixture(terrain = seed(), request = req, maxEntries?: number) {
       createTerrainBody3D(action.beforeQueries(), { minQ, sizeQ }),
   };
 }
+const along = (path: TranslationRequest3D['path']) => fixture(seed(), { ...req, path });
 const rider = (f: ReturnType<typeof fixture>) => f.body([Q * 3.25, Q * 2.5, Q * 3.25]);
 type Game = { body: TerrainBodyState3D; ap: number };
 const policy: TacticalSessionPolicy3D<Game> = {
@@ -67,24 +69,14 @@ const policy: TacticalSessionPolicy3D<Game> = {
   },
 };
 function gameSession(terrain = seed()) {
-  const binding = createTacticalSession3D({
-    worldId: 'translation-actors',
-    gameRulesVersion: 'actors-1',
-    terrain,
-    game: {},
+  const binding = createTacticalSession3D(actorState(terrain, {}));
+  const initial = actorState(terrain, {
+    body: createTerrainBody3D(binding.queries(), {
+      minQ: [Q * 3.25, Q * 2.5, Q * 3.25],
+      sizeQ: [Q / 2, Q / 2, Q / 2],
+    }),
+    ap: 2,
   });
-  const initial = {
-    worldId: 'translation-actors',
-    gameRulesVersion: 'actors-1',
-    terrain,
-    game: {
-      body: createTerrainBody3D(binding.queries(), {
-        minQ: [Q * 3.25, Q * 2.5, Q * 3.25],
-        sizeQ: [Q / 2, Q / 2, Q / 2],
-      }),
-      ap: 2,
-    },
-  };
   return { initial, s: createTacticalSession3D(initial, policy) };
 }
 
@@ -94,7 +86,7 @@ describe('exact actors during conservative translations', () => {
       for (const sign of [-1, 1]) {
         const delta: V = [0, 0, 0];
         delta[axis] = sign;
-        const f = fixture(seed(), { ...req, path: [delta] }),
+        const f = along([delta]),
           input = rider(f),
           r = f.context.resolve(input);
         expect(r.status).toBe('resolved');
@@ -115,7 +107,7 @@ describe('exact actors during conservative translations', () => {
           minQ: V = [3.25 * Q, 3.25 * Q, 3.25 * Q];
         delta[axis] = sign;
         minQ[axis] += sign * Q;
-        const f = fixture(seed(), { ...req, path: [delta] }),
+        const f = along([delta]),
           r = f.context.resolve(f.body(minQ));
         expect(r.status).toBe('resolved');
         expect(r.movedQ[axis]).toBe(sign * Q * 0.75);
@@ -131,10 +123,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.body.minQ).toEqual([5 * Q, 3 * Q + 11, 3 * Q + 7]);
   });
   test('multi-axis paths carry from intermediate support while retaining original identity', () => {
-    const f = fixture(seed(), {
-        ...req,
-        path: liftAndTurn(),
-      }),
+    const f = along(liftAndTurn()),
       r = f.context.resolve(rider(f));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([Q, -Q, Q]);
@@ -148,10 +137,7 @@ describe('exact actors during conservative translations', () => {
     ]);
   });
   test('an out-and-back platform retains carry history despite equal final positions', () => {
-    const f = fixture(seed(), {
-        ...req,
-        path: outAndBack(),
-      }),
+    const f = along(outAndBack()),
       input = rider(f),
       r = f.context.resolve(input);
     expect(r.status).toBe('resolved');
@@ -161,10 +147,7 @@ describe('exact actors during conservative translations', () => {
     expect(f.action.receipt.editedCells).toHaveLength(0);
   });
   test('a transient terrain push survives a return to the original material state', () => {
-    const f = fixture(seed(), {
-        ...req,
-        path: outAndBack(),
-      }),
+    const f = along(outAndBack()),
       r = f.context.resolve(f.body([4.25 * Q, 3.25 * Q, 3.25 * Q]));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([0.75 * Q, 0, 0]);
@@ -172,32 +155,20 @@ describe('exact actors during conservative translations', () => {
     expect(r.contacts[0].pass).toBe(0);
   });
   test('all touching controlled supports can jointly authorize a carry', () => {
-    const f = fixture(
-      seed([
-        [3, 3, 3, MAT.STONE],
-        [4, 3, 3, MAT.STONE],
-      ]),
-      {
-        cells: [
-          [4, 3, 3],
-          [3, 3, 3],
-        ],
-        path: [[0, 0, 1]],
-      },
-    );
+    const f = fixture(platformWith([4, 3, 3, MAT.STONE]), {
+      cells: [
+        [4, 3, 3],
+        [3, 3, 3],
+      ],
+      path: [[0, 0, 1]],
+    });
     const r = f.context.resolve(f.body([3.5 * Q, 2.5 * Q, 3.25 * Q], [Q, Q / 2, Q / 2]));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([0, 0, Q]);
     expect(r.carries[0].origins).toEqual([index([3, 3, 3]), index([4, 3, 3])]);
   });
   test('mixed fixed and controlled support does not authorize horizontal carry', () => {
-    const f = fixture(
-      seed([
-        [3, 3, 3, MAT.STONE],
-        [4, 3, 3, MAT.STONE],
-      ]),
-      { ...req, path: [[-1, 0, 0]] },
-    );
+    const f = fixture(platformWith([4, 3, 3, MAT.STONE]), { ...req, path: [[-1, 0, 0]] });
     const r = f.context.resolve(f.body([3.5 * Q, 2.5 * Q, 3.25 * Q], [Q, Q / 2, Q / 2]));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([0, 0, 0]);
@@ -223,10 +194,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.body.grounded).toBe(false);
   });
   test('a platform arriving under an actor can carry it on the next completed pass', () => {
-    const f = fixture(seed(), {
-        ...req,
-        path: twoStepsX(),
-      }),
+    const f = along(twoStepsX()),
       body = f.body([4.25 * Q, 2.5 * Q, 3.25 * Q]),
       r = f.context.resolve(body);
     expect(body.grounded).toBe(false);
@@ -236,12 +204,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.landed).toBe(true);
   });
   test('contact with a fixed side wall constrains carry and can leave the actor unsupported', () => {
-    const f = fixture(
-        seed([
-          [3, 3, 3, MAT.STONE],
-          [4, 2, 3, MAT.STONE],
-        ]),
-      ),
+    const f = fixture(platformWith([4, 2, 3, MAT.STONE])),
       r = f.context.resolve(rider(f));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([Q / 4, 0, 0]);
@@ -251,13 +214,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.lostFooting).toBe(true);
   });
   test('a lifting platform and fixed ceiling produce an explicit opposing-constraint crush', () => {
-    const f = fixture(
-        seed([
-          [3, 3, 3, MAT.STONE],
-          [3, 1, 3, MAT.STONE],
-        ]),
-        { ...req, path: [[0, -1, 0]] },
-      ),
+    const f = fixture(platformWith([3, 1, 3, MAT.STONE]), { ...req, path: [[0, -1, 0]] }),
       input = rider(f),
       r = f.context.resolve(input);
     expect(r.status).toBe('crushed');
@@ -317,12 +274,7 @@ describe('exact actors during conservative translations', () => {
     }
   });
   test('final exposure follows the resolved actor rather than its original coordinates', () => {
-    const f = fixture(
-        seed([
-          [3, 3, 3, MAT.STONE],
-          [4, 2, 3, MAT.WATER],
-        ]),
-      ),
+    const f = fixture(platformWith([4, 2, 3, MAT.WATER])),
       r = f.context.resolve(rider(f));
     expect(r.status).toBe('resolved');
     expect(
@@ -368,10 +320,7 @@ describe('exact actors during conservative translations', () => {
     });
   });
   test('late carry-detail overflow clears the entire partial result and preserves input', () => {
-    const f = fixture(seed(), {
-        ...req,
-        path: turnFromXToZ(),
-      }),
+    const f = along(turnFromXToZ()),
       input = rider(f),
       r = f.context.resolve(input, { maxCarryEntries: 3 });
     recordComparison('translation-carry-budget', r);
@@ -500,19 +449,16 @@ describe('exact actors during conservative translations', () => {
     expect(r.game.ap).toBe(1);
     expect(r.terrain.tick).toBe(0);
     expect(r.accounting).toEqual(before.accounting);
+    recordComparison('translation-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('crush rejection preserves complete live actor terrain AP holds accounting and revision', () => {
-    const { s } = gameSession(
-        seed([
-          [3, 3, 3, MAT.STONE],
-          [3, 1, 3, MAT.STONE],
-        ]),
-      ),
+    const { s } = gameSession(platformWith([3, 1, 3, MAT.STONE])),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     expect(() => b.translate({ ...req, path: [[0, -1, 0]] })).toThrow(/crushed/);
     expect(s.snapshot()).toEqual(before);
     expect(b.status).toBe('failed');
+    recordComparison('translation-crush', [s.snapshot(), s.revision, b.status]);
   });
   test('saved edit-only actor state continues identically without a physical replay claim', () => {
     const { s: a, initial } = gameSession(),
@@ -539,12 +485,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.body.step).toBe(13);
   });
   test('contact overflow after proposed carry removes all partial diagnostic detail', () => {
-    const f = fixture(
-        seed([
-          [3, 3, 3, MAT.STONE],
-          [4, 2, 3, MAT.STONE],
-        ]),
-      ),
+    const f = fixture(platformWith([4, 2, 3, MAT.STONE])),
       input = rider(f),
       r = f.context.resolve(input, { maxContacts: 0 });
     expect(r).toMatchObject({

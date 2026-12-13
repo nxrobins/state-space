@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share terrain transaction setup, fixed-point body inputs and translation
+  scenes across tests while keeping each game's policy explicit (#169).
+
 - Share controller lifetimes and browser mocks in the tactical slab tests,
   recording final state, driver counts and UI messages for comparison (#168).
 
