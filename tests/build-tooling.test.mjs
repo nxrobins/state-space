@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import ts from '@typescript/typescript6';
 import { sources as volumeSources } from '../scripts/volume_evidence.mjs';
 import { sources as volumeM2Sources } from '../scripts/volume_m2_evidence.mjs';
+import { sources as volumeM3Sources } from '../scripts/volume_m3_evidence.mjs';
 import {
   mkdtempSync,
   mkdirSync,
@@ -240,15 +241,15 @@ test('structural lint rejects syntax its compatibility parser cannot understand'
 
 // Source-hash reports are retained evidence: nested implementation inputs must remain bound.
 test('volume evidence hashes use portable paths and include moved modules', () => {
-  for (const capture of [volumeSources, volumeM2Sources]) {
+  for (const capture of [volumeSources, volumeM2Sources, volumeM3Sources]) {
     const report = capture();
     assert.ok(Object.keys(report).every((path) => !path.includes('\\')));
-    for (const path of [
-      'reactive/reactive-session.ts',
-      'tactical/tactical-session-core.ts',
-      'terrain/terrain-motion.ts',
+    for (const source of [
+      'engine/experimental/reactive/reactive-session.ts',
+      'engine/experimental/tactical/tactical-session-core.ts',
+      'engine/experimental/terrain/terrain-motion.ts',
+      'scripts/verify_volume_replay.py',
     ]) {
-      const source = 'engine/experimental/' + path;
       const expected = createHash('sha256')
         .update(readFileSync(new URL('../' + source, import.meta.url)))
         .digest('hex');

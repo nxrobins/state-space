@@ -14,7 +14,10 @@ from scripts import verify_volume_browser as lab, verify_volume_m2_browser as cr
 class VolumeReplayTests(unittest.TestCase):
     def test_reports_and_commands(self):
         for stage, module in enumerate((lab, crossing, cavern), 1):
-            for case in ('verify', 'frames', 'wrong', 'errors', 'timeout', 'changed', 'failure', 'drift'):
+            cases = ('verify', 'frames', 'wrong', 'errors', 'timeout', 'changed', 'failure', 'drift')
+            if stage > 1:
+                cases += ('fallback', 'legacy-change')
+            for case in cases:
                 with self.subTest(stage=stage, case=case), tempfile.TemporaryDirectory() as folder:
                     self.check_run(module, stage, case, Path(folder))
 
@@ -28,6 +31,9 @@ class VolumeReplayTests(unittest.TestCase):
             (root / path).parent.mkdir(exist_ok=True, parents=True)
             (root / path).write_bytes(path.encode())
         hashes = {p: hashlib.sha256(p.encode()).hexdigest() for p in sources}
+        driver = 'scripts/verify_volume_replay.py'
+        if case == 'legacy-change':
+            del hashes[driver]
         game = {'initial': 1, 'final': {'status': 'won'}, 'commands': [2, 3]}
         fixtures = {}
         for key, name in zip(game, ('game-initial', 'game-final', 'commands')):
@@ -50,7 +56,7 @@ class VolumeReplayTests(unittest.TestCase):
             calls.append([op, args, stdin])
             data = {}
             if op == 'eval' and args[0].endswith('.backendInfo'):
-                data['result'] = {'isFallbackAdapter': False}
+                data['result'] = {'isFallbackAdapter': case == 'fallback'}
             if op == 'eval' and args[0].startswith('({done:'):
                 data['result'] = {'done': case != 'timeout', 'status': 'checking'}
             if op == 'eval' and args[0].endswith('.result'):
@@ -59,6 +65,8 @@ class VolumeReplayTests(unittest.TestCase):
                 data['errors'] = ['fault'] if case == 'errors' else []
                 if case == 'changed':
                     (root / sources[0]).write_bytes(b'changed')
+                if case == 'legacy-change':
+                    (root / driver).write_bytes(b'changed')
             if op == 'wait' and case == 'failure':
                 return 1, '', 'failed to load'
             return 0, json.dumps({'success': True, 'data': data}), ''
@@ -72,7 +80,10 @@ class VolumeReplayTests(unittest.TestCase):
               patch('uuid.uuid4') as identifier):
             identifier.return_value.hex = '0123456789abcdef'
             server.return_value.server_address = ('127.0.0.1', 9000)
-            if case in ('failure', 'timeout'):
+            if case == 'fallback':
+                with self.assertRaisesRegex(ValueError, 'Hardware WebGPU adapter required'):
+                    module._verify(root, capture)
+            elif case in ('failure', 'timeout'):
                 with self.assertRaises(TimeoutError if case == 'timeout' else RuntimeError):
                     module._verify(root, capture)
             else:
@@ -84,6 +95,9 @@ class VolumeReplayTests(unittest.TestCase):
             self.assertIn('cancelBenchmark()', calls[-2][1][0])
         report = json.loads((root / 'report.json').read_text(encoding='utf-8'))
         self.assertEqual(report['passed'], case in ('verify', 'frames'))
+        if case == 'legacy-change':
+            self.assertIn(driver, report['sourceHashes'])
+            self.assertFalse(report['sourceUnchanged'])
         self.assertIsInstance(report.pop('host'), str)
         report.pop('recordedAt', None)
         progress = [json.loads(line) for line in (root / 'progress.jsonl').read_text(encoding='utf-8').splitlines()]
