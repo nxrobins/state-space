@@ -1,4 +1,4 @@
-name: Cumulative review of drafts 157 through 184
+name: M3 source binding and reciprocal CLI audit
 on:
   push:
     branches: ['codex/stack-184-audit']
@@ -6,11 +6,7 @@ permissions:
   contents: read
 jobs:
   comparison:
-    name: Compare ${{ matrix.target }} on one runner
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [engine, games, clients]
+    name: Probe M3 reference hashes and cross-check Node suites
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -39,13 +35,36 @@ jobs:
         with:
           version: '0.11.28'
           enable-cache: false
-      - name: Run both pinned revisions with common inputs
-        run: python probe/.github/stack-pair.py ${{ matrix.target }}
+      - name: Prepare pinned packages
+        run: |
+          mkdir traces
+          for checkout in prior revised; do
+            (cd "$checkout" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+      - name: Probe the M3 manifest with isolated source changes
+        working-directory: revised
+        run: |
+          cp ../probe/.github/stack_source_audit.py .
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- node --input-type=module -e '
+            import { sources } from "./scripts/volume_m3_evidence.mjs";
+            import { writeFileSync } from "node:fs";
+            writeFileSync("../traces/sourceHashes.json", JSON.stringify(sources(), null, 2));'
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m stack_source_audit | tee ../traces/manifest.log
+        shell: bash
+      - name: Exercise each set of collision tests on the other revision and the original tooling assertions on the draft
+        if: success() || failure()
+        shell: bash
+        run: |
+          cp prior/tests/collision_reference.test.mjs revised/tests/prior-collision.test.mjs
+          cp prior/tests/build-tooling.test.mjs revised/tests/prior-build.test.mjs
+          cp revised/tests/collision_reference.test.mjs prior/tests/revised-collision.test.mjs
+          (cd revised && uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --test --test-concurrency=1 tests/prior-build.test.mjs tests/prior-collision.test.mjs) | tee traces/revised-with-prior.log
+          (cd prior && uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --test --test-concurrency=1 tests/revised-collision.test.mjs) | tee traces/prior-with-revised.log
       - name: Keep comparison logs and supervisor receipts, including failures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stack-${{ matrix.target }}
+          name: stack-coverage
           path: |
             traces/
             prior/dist/verification/*/report.json
