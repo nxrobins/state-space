@@ -1,6 +1,7 @@
 import { expect, vi } from 'vitest';
 import type { Wire } from '../experimental/tactical/tactical-worker-wire.js';
 import { workerFixture } from './tactical-worker-fixture.js';
+import { recordComparison } from './comparison.js';
 
 /** Same handle, isolation and failure rules on each independently run report endpoint. */
 export function captureContract(kind: 'motion' | 'paths') {
@@ -14,6 +15,7 @@ export function captureContract(kind: 'motion' | 'paths') {
       await f.client.ready;
       const c = await commit(f, 1);
       const report = await f.client[kind](c);
+      recordComparison(`${kind}-domains`, [c.snapshot, report]);
       expect(report).toStrictEqual(f.latest()[kind]());
       expect(Object.isFrozen(report.from)).toBe(true);
       expect(Object.isFrozen(report.to)).toBe(kind === 'paths');
@@ -54,6 +56,7 @@ export function captureContract(kind: 'motion' | 'paths') {
       await t.result;
       f.failRead(true);
       await expect(f.client[kind](c)).rejects.toThrow(/unavailable/);
+      recordComparison(`${kind}-read-failure`, [f.client.state, f.client.snapshot()]);
       expect(f.client.state).toMatchObject({ status: 'ready', readyId: t.id, uncertain: false });
       expect(f.client.snapshot()).toEqual(before);
       f.failRead(false);

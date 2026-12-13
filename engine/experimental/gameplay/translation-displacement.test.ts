@@ -1,4 +1,5 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Real conservative edits only. Physical stepping and support solves stay trapped. */
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -382,6 +383,7 @@ describe('exact actors during conservative translations', () => {
       }),
       input = rider(f),
       r = f.context.resolve(input, { maxCarryEntries: 3 });
+    recordComparison('translation-carry-budget', r);
     expect(r).toMatchObject({
       status: 'incomplete',
       reason: 'budget',
@@ -407,6 +409,12 @@ describe('exact actors during conservative translations', () => {
     const f = fixture(),
       input = rider(f),
       getter = vi.fn(() => 3);
+    expect(() => f.context.resolve(input, { maxCarryEntries: -1 })).toThrow(
+      new Error('Invalid translation carry budget.'),
+    );
+    expect(() => f.context.resolve(input, [] as never)).toThrow(
+      new Error('Invalid translation displacement options.'),
+    );
     for (const options of [
       null,
       [],
@@ -528,6 +536,7 @@ describe('exact actors during conservative translations', () => {
       s.commit(branch);
     }
     expect(a.snapshot()).toEqual(b.snapshot());
+    recordComparison('translation-restore', [saved, a.snapshot(), b.snapshot()]);
   });
   test('translation response preserves nonzero saved velocity gravity and actor step', () => {
     const f = fixture(),

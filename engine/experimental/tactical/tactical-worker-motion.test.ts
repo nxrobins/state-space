@@ -1,4 +1,5 @@
 import { deferred } from '../../test-support/async-fixture.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Clone-isolated worker transport with bounded synthetic execution history. */
@@ -113,6 +114,7 @@ describe('worker captured motion reports', () => {
     await f.client.ready;
     const c = await commit(f, 257),
       r = await f.client.motion(c);
+    recordComparison('motion-overflow', r);
     expect(r).toEqual(f.latest().motion());
     expect(r).toMatchObject({
       status: 'overflow',
@@ -249,7 +251,9 @@ describe('worker captured motion reports', () => {
     expect((await old.result).status).toBe('superseded');
     expect((await next.result).status).toBe('ready');
     const c = await f.client.commit(next);
-    expect(await f.client.motion(c)).toEqual(f.latest().motion());
+    const report = await f.client.motion(c);
+    recordComparison('motion-supersession', [c.snapshot, report]);
+    expect(report).toEqual(f.latest().motion());
     expect(f.cleaned).toHaveBeenCalledTimes(2);
     await finish(f);
   });
