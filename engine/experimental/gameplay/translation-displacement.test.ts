@@ -1,4 +1,10 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import {
+  liftAndTurn,
+  outAndBack,
+  turnFromXToZ,
+  twoStepsX,
+} from '../../test-support/translation-routes.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Real conservative edits only. Physical stepping and support solves stay trapped. */
 import { describe, expect, test, vi } from 'vitest';
@@ -127,15 +133,12 @@ describe('exact actors during conservative translations', () => {
   test('multi-axis paths carry from intermediate support while retaining original identity', () => {
     const f = fixture(seed(), {
         ...req,
-        path: [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
+        path: liftAndTurn(),
       }),
       r = f.context.resolve(rider(f));
     expect(r.status).toBe('resolved');
     expect(r.movedQ).toEqual([Q, -Q, Q]);
+    recordComparison('terrain-multiple-axes', r);
     expect(r.throughPass).toBe(2);
     expect(r.carries.map((c) => c.origins)).toEqual(Array(3).fill([index([3, 3, 3])]));
     expect(r.carries.map((c) => c.requestedQ)).toEqual([
@@ -147,10 +150,7 @@ describe('exact actors during conservative translations', () => {
   test('an out-and-back platform retains carry history despite equal final positions', () => {
     const f = fixture(seed(), {
         ...req,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       }),
       input = rider(f),
       r = f.context.resolve(input);
@@ -163,10 +163,7 @@ describe('exact actors during conservative translations', () => {
   test('a transient terrain push survives a return to the original material state', () => {
     const f = fixture(seed(), {
         ...req,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       }),
       r = f.context.resolve(f.body([4.25 * Q, 3.25 * Q, 3.25 * Q]));
     expect(r.status).toBe('resolved');
@@ -228,10 +225,7 @@ describe('exact actors during conservative translations', () => {
   test('a platform arriving under an actor can carry it on the next completed pass', () => {
     const f = fixture(seed(), {
         ...req,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
+        path: twoStepsX(),
       }),
       body = f.body([4.25 * Q, 2.5 * Q, 3.25 * Q]),
       r = f.context.resolve(body);
@@ -376,10 +370,7 @@ describe('exact actors during conservative translations', () => {
   test('late carry-detail overflow clears the entire partial result and preserves input', () => {
     const f = fixture(seed(), {
         ...req,
-        path: [
-          [1, 0, 0],
-          [0, 0, 1],
-        ],
+        path: turnFromXToZ(),
       }),
       input = rider(f),
       r = f.context.resolve(input, { maxCarryEntries: 3 });

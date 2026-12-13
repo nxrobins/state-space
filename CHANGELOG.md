@@ -109,6 +109,10 @@ date of the last change in the section.
 
 ### Changed
 
+- Share preview boundary checks for reactive movement reports and the actor carry
+  calculation for terrain translations and reactive commands. Reuse the same
+  reentry guard for reactive world, domain and session changes (#160).
+
 - Share record, dense array, body and carry checks across experimental 3D readers. Validate
   motion and path reports against the same tactical tick and domain order while
   keeping each report's entry budget and wire format (#159).

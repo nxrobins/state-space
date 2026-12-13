@@ -1,4 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { createReactiveTransportMovementAccess3D as expand } from './reactive-transport-motion.js';
 /** Tiny executed transport transactions. Old M5/native/GPU workloads remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -578,6 +580,7 @@ describe('atomic named transport commands', () => {
       b.enqueue(command());
       for (let i = 0; i < advances; i++) b.advance();
       expect(b.discard()).toBe(true);
+      recordComparison(`transport-cancel-${advances}`, f.s.snapshot());
       expect(f.s.snapshot()).toEqual(before);
       expect(() => b.inspect()).toThrow();
     }
@@ -686,6 +689,7 @@ describe('executed transport paths and actor consequences', () => {
       before = f.initial.domains.world.block,
       after = f.branch.inspect().state.domains.world.block;
     expect(paths).toMatchObject({ status: 'complete', entries: 16, stepsObserved: 4 });
+    recordComparison('transport-swaps', [f.movement, after]);
     const origins = before.packedCells.map((_, i) => i);
     for (const pass of paths.passes) {
       expect(pass.controlledSources).toEqual([62]);
@@ -724,6 +728,7 @@ describe('executed transport paths and actor consequences', () => {
       b.enqueue(command());
       finish(b);
       const out = b.lastTransport()!;
+      recordComparison(`transport-${out.movement.paths.status}`, out);
       expect(out.movement.paths.status).toBe(
         !transport ? 'disabled' : transport.maxEntries < 4 ? 'overflow' : 'complete',
       );
@@ -744,6 +749,20 @@ describe('executed transport paths and actor consequences', () => {
       passes: [],
       stepsObserved: 0,
     });
+  });
+  test('transport validates even unrecorded swap history', () => {
+    const f = observed(),
+      { receipt } = f.context.transport()!;
+    receipt.swaps[0][0]++;
+    for (const options of [null, { maxEntries: 0 }, { maxEntries: 4 }]) {
+      expect(() => expand(f.before, f.after, receipt, options)).toThrow(
+        new Error('Reactive transport parcel correspondence differs.'),
+      );
+    }
+    const stale = { ...receipt, toCycle: receipt.fromCycle };
+    expect(() => expand(f.before, f.after, stale, null)).toThrow(
+      new Error('Reactive transport boundaries differ.'),
+    );
   });
   test('public mutation and serialized lookalikes cannot forge executed transport', () => {
     const f = observed(),
@@ -941,5 +960,6 @@ describe('executed transport paths and actor consequences', () => {
     expect(a.energyBalance().driftQ).toBe(0n);
     expect(a.snapshot().game.controls.wind.cycle).toBe(2);
     expect(a.snapshot().game.controls.wind.identity.tick).toBe(5);
+    recordComparison('transport-restart', out);
   });
 });

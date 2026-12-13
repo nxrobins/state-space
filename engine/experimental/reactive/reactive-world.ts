@@ -7,6 +7,7 @@ import {
   type ReactiveMaterialBlock3D,
   type ReactiveMaterialEdit3D,
 } from './reactive-block.js';
+import { reactiveMutation3D } from './reactive-mutation.js';
 import {
   assertReactiveRealm3D,
   reactiveInteger3D,
@@ -102,24 +103,32 @@ export function createReactiveWorld3D(
     >();
   const translations = new WeakMap<ReactiveTranslationJob3D, number>();
   const nextRevision = () => reactiveInteger3D(revision + 1, 0, Number.MAX_SAFE_INTEGER);
-  let mutating = false,
-    poisoned = false;
-  const mutation = <T>(operation: (ensureValid: () => void) => T): T => {
-    if (mutating) {
-      poisoned = true;
-      throw Error('Reactive world mutations cannot reenter.');
-    }
-    mutating = true;
-    poisoned = false;
-    try {
-      return operation(() => {
-        if (poisoned) throw Error('Reactive world mutation was invalidated by reentry.');
-      });
-    } finally {
-      mutating = false;
-      poisoned = false;
-    }
-  };
+  const mutation = reactiveMutation3D('world');
+  function changeHolds(
+    update: (holds: readonly ReactiveHold3D[]) => ReactiveHold3D[],
+  ): ReactiveWorldHoldCommit3D {
+    return mutation((ensureValid) => {
+      const next = nextRevision(),
+        base = revision,
+        holds = update(reactiveSnapshotHolds3D(live));
+      const changed = createConstrainedReactiveWorldSnapshot3D(
+        registry,
+        live.block,
+        live.tick,
+        holds,
+      );
+      ensureValid();
+      live = changed;
+      revision = next;
+      return {
+        fromRevision: base,
+        toRevision: next,
+        tick: live.tick,
+        rulesVersion: REACTIVE_HOLD_RULES_3D,
+        holds: copyReactiveHolds3D(holds),
+      };
+    });
+  }
   return Object.freeze({
     width,
     height,
@@ -224,56 +233,12 @@ export function createReactiveWorld3D(
       return copyReactiveHolds3D(reactiveSnapshotHolds3D(live));
     },
     hold(request: ReactiveHoldRequest3D): ReactiveWorldHoldCommit3D {
-      return mutation((ensureValid) => {
-        const next = nextRevision(),
-          base = revision,
-          holds = addReactiveHold3D(
-            registry,
-            live.block,
-            live.tick,
-            reactiveSnapshotHolds3D(live),
-            request,
-          );
-        const changed = createConstrainedReactiveWorldSnapshot3D(
-          registry,
-          live.block,
-          live.tick,
-          holds,
-        );
-        ensureValid();
-        live = changed;
-        revision = next;
-        return {
-          fromRevision: base,
-          toRevision: next,
-          tick: live.tick,
-          rulesVersion: REACTIVE_HOLD_RULES_3D,
-          holds: copyReactiveHolds3D(holds),
-        };
-      });
+      return changeHolds((holds) =>
+        addReactiveHold3D(registry, live.block, live.tick, holds, request),
+      );
     },
     releaseHold(id: string): ReactiveWorldHoldCommit3D {
-      return mutation((ensureValid) => {
-        const next = nextRevision(),
-          base = revision,
-          holds = removeReactiveHold3D(reactiveSnapshotHolds3D(live), id);
-        const changed = createConstrainedReactiveWorldSnapshot3D(
-          registry,
-          live.block,
-          live.tick,
-          holds,
-        );
-        ensureValid();
-        live = changed;
-        revision = next;
-        return {
-          fromRevision: base,
-          toRevision: next,
-          tick: live.tick,
-          rulesVersion: REACTIVE_HOLD_RULES_3D,
-          holds: copyReactiveHolds3D(holds),
-        };
-      });
+      return changeHolds((holds) => removeReactiveHold3D(holds, id));
     },
     restore(snapshot: unknown) {
       return mutation((ensureValid) => {

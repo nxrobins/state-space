@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny executed-path checks. Old M5, native and GPU execution remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -638,6 +639,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
       b.advance(7);
     }
     const prior = b.lastMovement();
+    recordComparison('partial-tick', prior);
     b.advance(1);
     b.advance(1);
     expect(b.lastMovement()).toEqual(prior);
