@@ -6,9 +6,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import verify_volume_browser as lab, verify_volume_m2_browser as crossing, verify_volume_m3_browser as cavern
+
+CHUNKS = 'engine/experimental/volume/chunk-operations.ts'
+PRESENTATION = 'examples/cavern/verify.js'
 
 
 class VolumeReplayTests(unittest.TestCase):
@@ -17,23 +20,60 @@ class VolumeReplayTests(unittest.TestCase):
             cases = ('verify', 'frames', 'wrong', 'errors', 'timeout', 'changed', 'failure', 'drift')
             if stage > 1:
                 cases += ('fallback', 'legacy-change')
+            if stage == 3:
+                cases += ('presentation', 'chunk-during')
             for case in cases:
                 with self.subTest(stage=stage, case=case), tempfile.TemporaryDirectory() as folder:
                     self.check_run(module, stage, case, Path(folder))
 
-    def check_run(self, module, stage, case, root):
+    def test_cavern_rejects_stale_cpu_reference_before_startup(self):
+        for case, path in [
+            ('missing-hash', CHUNKS),
+            ('missing-file', CHUNKS),
+            ('stale', CHUNKS),
+            ('stale', 'engine/experimental/volume/world-core.ts'),
+            ('stale', 'dist/sdk/state-space-world.js'),
+        ]:
+            with self.subTest(case=case, path=path), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                _, hashes = self.seed_sources(root, 3, missing=path if case == 'missing-file' else None)
+                if case == 'missing-hash':
+                    del hashes[path]
+                elif case == 'stale':
+                    (root / path).write_bytes(b'changed')
+                node = root / 'node.json'
+                node.write_text(json.dumps(dict(passed=True, sourceUnchanged=True, sourceHashes=hashes)))
+                argv = ['verify', '--browser-cli', 'mock', '--output', folder, '--node-report', str(node)]
+                capture = Mock()
+                with patch.object(sys, 'argv', argv), patch('http.server.ThreadingHTTPServer') as server:
+                    with self.assertRaisesRegex(ValueError, '[Rr]egenerate the Node reference'):
+                        cavern._verify(root, capture)
+                    server.assert_not_called()
+                    capture.assert_not_called()
+
+    def seed_sources(self, root, stage, missing=None):
         sources = """dist/sdk/state-space-3d.js engine/experimental/3d.ts engine/experimental/3d-core.ts
             engine/thermal.ts engine/registry.ts engine/validation.ts engine/materials.json engine/generated/materials.ts
             scripts/verify_volume_m2.mjs examples/first-person/game.js examples/volume-lab/scenes.js examples/first-person/scene.js
             scripts/verify_volume_m3.mjs examples/cavern/game.js dist/sdk/state-space-world.js engine/experimental/world.ts
             engine/experimental/volume/world-core.ts examples/cavern/scene.js scripts/verify_volume_replay.py""".split()
+        if stage == 3:
+            sources.append(CHUNKS)
         for path in sources:
+            if path == missing:
+                continue
             (root / path).parent.mkdir(exist_ok=True, parents=True)
             (root / path).write_bytes(path.encode())
-        hashes = {p: hashlib.sha256(p.encode()).hexdigest() for p in sources}
+        return sources, {p: hashlib.sha256(p.encode()).hexdigest() for p in sources}
+
+    def check_run(self, module, stage, case, root):
+        sources, hashes = self.seed_sources(root, stage)
         driver = 'scripts/verify_volume_replay.py'
         if case == 'legacy-change':
             del hashes[driver]
+        if case == 'presentation':
+            hashes[PRESENTATION] = hashlib.sha256(b'original').hexdigest()
+            (root / PRESENTATION).write_bytes(b'changed')
         game = {'initial': 1, 'final': {'status': 'won'}, 'commands': [2, 3]}
         fixtures = {}
         for key, name in zip(game, ('game-initial', 'game-final', 'commands')):
@@ -67,6 +107,8 @@ class VolumeReplayTests(unittest.TestCase):
                     (root / sources[0]).write_bytes(b'changed')
                 if case == 'legacy-change':
                     (root / driver).write_bytes(b'changed')
+                if case == 'chunk-during':
+                    (root / CHUNKS).write_bytes(b'changed')
             if op == 'wait' and case == 'failure':
                 return 1, '', 'failed to load'
             return 0, json.dumps({'success': True, 'data': data}), ''
@@ -74,6 +116,7 @@ class VolumeReplayTests(unittest.TestCase):
         argv = ['verify', '--browser-cli', 'mock', '--output', str(root), '--node-report', str(node)]
         if case != 'verify':
             argv.append('--frames-only' if stage > 1 and case == 'drift' else '--frames')
+        passes = case in ('verify', 'frames', 'presentation')
         with (patch.object(sys, 'argv', argv), patch('platform.platform', return_value='host'),
               patch('http.server.ThreadingHTTPServer') as server,
               patch('threading.Thread'), patch('time.monotonic', side_effect=[0, 601] * 4),
@@ -87,14 +130,22 @@ class VolumeReplayTests(unittest.TestCase):
                 with self.assertRaises(TimeoutError if case == 'timeout' else RuntimeError):
                     module._verify(root, capture)
             else:
-                self.assertEqual(module._verify(root, capture), int(case not in ('verify', 'frames')))
+                self.assertEqual(module._verify(root, capture), int(not passes))
             server.return_value.shutdown.assert_called_once()
             server.return_value.server_close.assert_called_once()
         self.assertEqual(calls[-1][0], 'close')
         if case == 'timeout':
             self.assertIn('cancelBenchmark()', calls[-2][1][0])
         report = json.loads((root / 'report.json').read_text(encoding='utf-8'))
-        self.assertEqual(report['passed'], case in ('verify', 'frames'))
+        self.assertEqual(report['passed'], passes)
+        if stage == 3:
+            self.assertEqual(report['referenceInputHashes'][CHUNKS], hashes[CHUNKS])
+            self.assertEqual(report['sourceHashes'][CHUNKS], hashes[CHUNKS])
+        if case == 'chunk-during':
+            self.assertFalse(report['sourceUnchanged'])
+        if case == 'presentation':
+            self.assertNotIn(PRESENTATION, report['referenceInputHashes'])
+            self.assertEqual(report['sourceHashes'][PRESENTATION], hashlib.sha256(b'changed').hexdigest())
         if case == 'legacy-change':
             self.assertIn(driver, report['sourceHashes'])
             self.assertFalse(report['sourceUnchanged'])
