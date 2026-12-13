@@ -28,6 +28,7 @@ function seed(cells: Cell[] = [[3, 3, 3, MAT.STONE]]) {
   return w.snapshot();
 }
 const req: TranslationRequest3D = { cells: [[3, 3, 3]], path: [[1, 0, 0]], externalBonds: 'cut' };
+let scene = 0;
 function fixture(terrain = seed(), request = req, maxEntries?: number) {
   const initial = {
       worldId: 'translation-actors',
@@ -44,6 +45,7 @@ function fixture(terrain = seed(), request = req, maxEntries?: number) {
     action.queries(),
     movement,
   );
+  recordComparison(`translation-scene-${++scene}`, [initial, request, movement, b.inspect()]);
   return {
     initial,
     s,
@@ -500,6 +502,7 @@ describe('exact actors during conservative translations', () => {
     expect(r.game.ap).toBe(1);
     expect(r.terrain.tick).toBe(0);
     expect(r.accounting).toEqual(before.accounting);
+    recordComparison('translation-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('crush rejection preserves complete live actor terrain AP holds accounting and revision', () => {
     const { s } = gameSession(
@@ -513,6 +516,7 @@ describe('exact actors during conservative translations', () => {
     expect(() => b.translate({ ...req, path: [[0, -1, 0]] })).toThrow(/crushed/);
     expect(s.snapshot()).toEqual(before);
     expect(b.status).toBe('failed');
+    recordComparison('translation-crush', [s.snapshot(), s.revision, b.status]);
   });
   test('saved edit-only actor state continues identically without a physical replay claim', () => {
     const { s: a, initial } = gameSession(),

@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { terrainResponseFixture, swapPass } from '../../test-support/terrain-response.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -522,6 +523,7 @@ describe('bounded isolated displacement and application transactions', () => {
     expect(result.game.body.minQ[0]).toBe(3 * Q);
     expect(result.game.ap).toBe(1);
     expect(result.terrain.tick).toBe(1);
+    recordComparison('push-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('game rejection of crush preserves actor, terrain, AP and revision', async () => {
     const terrain = seed([
@@ -556,6 +558,7 @@ describe('bounded isolated displacement and application transactions', () => {
     await expect(b.advance(1)).rejects.toThrow(/crush rejected/);
     expect(s.snapshot()).toEqual(saved);
     expect(s.revision).toEqual(revision);
+    recordComparison('push-policy-rejection', [s.snapshot(), s.revision, b.status]);
   });
   test('cleanup failure cannot publish an otherwise successful displacement', async () => {
     const base = await fixture(pusher(), push),
@@ -582,5 +585,6 @@ describe('bounded isolated displacement and application transactions', () => {
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/cleanup failed/);
     expect(s.snapshot()).toEqual(saved);
+    recordComparison('push-cleanup-failure', [s.snapshot(), s.revision, b.status]);
   });
 });

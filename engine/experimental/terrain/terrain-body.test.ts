@@ -65,6 +65,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       expect(result.body.step).toBe(1);
       expect(body).toEqual(before);
       expect(result.contacts).toEqual([]);
+      recordComparison(`body-free-${axis}-${sign}`, result);
     },
   );
   test.each(axisCases)('closed boundary on axis %s sign %s catches long movement', (axis, sign) => {
@@ -84,6 +85,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     expect(result.body.velocityQ[axis]).toBe(0);
     expect(result.contacts).toHaveLength(1);
     expect(result.contacts[0].contact).toMatchObject({ boundary: true, normal });
+    recordComparison(`body-boundary-${axis}-${sign}`, result);
   });
   test('creation detects support and stationary gravity preserves the exact floor contact', () => {
     const view = session(floor()).queries(),
@@ -127,6 +129,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       cell: { coordinate: [1, 3, 1] },
       normal: [0, -1, 0],
     });
+    recordComparison('body-land', r);
   });
   test('ceiling collision clears upward velocity without inventing ground support', () => {
     const w = world();
@@ -143,6 +146,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     expect(r.body.velocityQ[1]).toBe(0);
     expect(r.body.grounded).toBe(false);
     expect(r.contacts[0].contact.normal).toEqual([0, 1, 0]);
+    recordComparison('body-ceiling', r);
   });
   test('fractional-size long movement cannot tunnel through a newly added wall', () => {
     const s = session(world(8)),
@@ -173,6 +177,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     expect(r.movedQ).toEqual([0, 0, Q]);
     expect(r.body.velocityQ).toEqual([0, 0, Q]);
     expect(r.contacts.map((c) => c.axis)).toEqual([0]);
+    recordComparison('body-clip', r);
   });
   test('impulse, acceleration and saved gravity apply once without wall-clock input', () => {
     const view = session().queries(),
@@ -188,6 +193,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     expect(r.body.velocityQ).toEqual([7, 20, 13]);
     expect(r.body.gravityQ).toBe(10);
     expect(stepTerrainBody3D(view, body, command)).toEqual(r);
+    recordComparison('body-gravity', r);
   });
   test('initial embedding reports exposure but leaves every saved body field unchanged', () => {
     const s = session(),
@@ -222,6 +228,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const r = stepTerrainBody3D(view, body);
     expect(Object.is(r.contacts[0].travelledQ, -0)).toBe(false);
     expect(r.contacts[0].travelledQ).toBe(0);
+    recordComparison('body-zero-contact', r);
   });
   test('body saves and output arrays are isolated and resume exactly on the same geometry', () => {
     const view = session(world(8)).queries();
@@ -428,6 +435,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     expect(committed.snapshot.game.actor.minQ[1]).toBe(Q + 64);
     expect(committed.snapshot.game.ap).toBe(1);
     expect(committed.snapshot.terrain.packedCells[29] & 255).toBe(MAT.AIR);
+    recordComparison('body-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('a rejected application commit preserves terrain, body state and AP', () => {
     const w = floor(),
@@ -447,6 +455,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     b.setGame({ actor: stepTerrainBody3D(b.queries(), actor).body, ap: -1 });
     expect(() => s.commit(b)).toThrow(/policy/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('body-rejected', [s.snapshot(), s.revision, b.status]);
   });
   test('reduceTick supplies the exact edited boundary for atomic per-tick body resolution', async () => {
     const w = floor(),
@@ -523,6 +532,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     });
     expect(retained[0]().exposure(request).materials[0].material).toBe(MAT.WATER);
     expect(retained[1]().exposure(request).materials[0].material).toBe(MAT.ICE);
+    recordComparison('body-retained', [s.snapshot(), s.revision, b.status]);
   });
   test('body state cannot cross into a reservoir domain without an explicit game operation', async () => {
     const w = world(),
@@ -548,5 +558,6 @@ describe('actor/terrain/application transactions with inert material ticks', () 
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/Incompatible/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('body-reservoir', [s.snapshot(), s.revision, b.status]);
   });
 });

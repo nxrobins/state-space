@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { terrainResponseFixture, swapPass } from '../../test-support/terrain-response.js';
 import { seed, index, factory } from './terrain-motion.fixtures.js';
@@ -422,6 +423,7 @@ describe('motion provenance, limits and application atomicity', () => {
     expect(committed.game.actor.minQ[1]).toBe(2 * Q);
     expect(committed.game.ap).toBe(1);
     expect(committed.terrain.tick).toBe(1);
+    recordComparison('carry-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('rejecting a debris contact preserves terrain, actor, AP and revision together', async () => {
     const a = index(1, 0, 1),
@@ -455,6 +457,7 @@ describe('motion provenance, limits and application atomicity', () => {
     await expect(b.advance(1)).rejects.toThrow(/debris policy/);
     expect(s.snapshot()).toEqual(before);
     expect(s.revision).toEqual(revision);
+    recordComparison('carry-policy-rejection', [s.snapshot(), s.revision, b.status]);
   });
   test('cleanup failure after successful carry cannot publish the staged actor', async () => {
     const base = await fixture(slab(), falling),
@@ -480,5 +483,6 @@ describe('motion provenance, limits and application atomicity', () => {
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/cleanup failed/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('carry-cleanup-failure', [s.snapshot(), s.revision, b.status]);
   });
 });
