@@ -45,6 +45,7 @@ const place = fixtures.placement([2, 2, 2], MAT.STONE, 70);
 const shape = cube(5),
   origin = 62;
 const request: ReactiveTranslationRequest3D = { cells: [[2, 2, 2]], path: [[1, 0, 0]] };
+const along = (path: ReactiveTranslationRequest3D['path']) => ({ ...request, path });
 function initial(
   edits: ReactiveMaterialEdit3D[] = [place()],
   dimensions = shape,
@@ -119,13 +120,20 @@ function gameSession(edits = [place()], custom = policy) {
   return session(r, input, custom);
 }
 
+function paidTranslation(s: ReturnType<typeof gameSession>, ap: number) {
+  const before = s.snapshot(),
+    b = s.branch({ horizonTicks: 0, translation: {} });
+  b.enqueue({ kind: 'game', game: { ...before.game, ap } });
+  return { before, b };
+}
+
 describe('reactive controlled material and actors', () => {
   test('all six cardinal directions carry grounded actors and preserve their cadence', () => {
     for (const axis of [0, 1, 2])
       for (const sign of [-1, 1]) {
         const delta: V = [0, 0, 0];
         delta[axis] = sign;
-        const f = fixture(undefined, { ...request, path: [delta] }),
+        const f = fixture(undefined, along([delta])),
           input = f.make(),
           out = f.context.resolve(input);
         expect(out.status).toBe('resolved');
@@ -146,7 +154,7 @@ describe('reactive controlled material and actors', () => {
           min = vec(2.25, 2.25, 2.25);
         delta[axis] = sign;
         min[axis] += sign * Q;
-        const f = fixture(undefined, { ...request, path: [delta] }),
+        const f = fixture(undefined, along([delta])),
           out = f.context.resolve(f.make(min));
         expect(out.status).toBe('resolved');
         expect(out.movedQ[axis]).toBe(sign * Q * 0.75);
@@ -155,10 +163,7 @@ describe('reactive controlled material and actors', () => {
       }
   });
   test('multi-axis carry tracks the original selected support across each real pass', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: liftAndTurn(),
-      }),
+    const f = fixture(undefined, along(liftAndTurn())),
       out = f.context.resolve(f.make());
     expect(out.status).toBe('resolved');
     expect(out.movedQ).toEqual([Q, -Q, Q]);
@@ -167,10 +172,7 @@ describe('reactive controlled material and actors', () => {
     expect(out.carries.map((c) => c.origins)).toEqual([[origin], [origin], [origin]]);
   });
   test('an out-and-back route retains transient carry and pushes despite equal terrain', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: outAndBack(),
-      }),
+    const f = fixture(undefined, along(outAndBack())),
       input = f.make(),
       out = f.context.resolve(input);
     expect(out.body).toEqual(input);
@@ -192,7 +194,7 @@ describe('reactive controlled material and actors', () => {
     expect(out.carries[0].origins).toEqual([62, 63]);
   });
   test('a stationary support vetoes carry while the surviving floor retains footing', () => {
-    const f = fixture([place(), place(3)], { ...request, path: [[-1, 0, 0]] }),
+    const f = fixture([place(), place(3)], along([[-1, 0, 0]])),
       out = f.context.resolve(f.make(vec(2.5, 1.5, 2.25), vec(1, 0.5, 0.5)));
     expect(out.movedQ).toEqual([0, 0, 0]);
     expect(out.carries).toEqual([]);
@@ -210,10 +212,7 @@ describe('reactive controlled material and actors', () => {
     }
   });
   test('support arriving underneath an actor can carry on the next complete pass', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: twoStepsX(),
-      }),
+    const f = fixture(undefined, along(twoStepsX())),
       input = f.make(vec(3.25, 1.5, 2.25)),
       out = f.context.resolve(input);
     expect(input.grounded).toBe(false);
@@ -231,7 +230,7 @@ describe('reactive controlled material and actors', () => {
     expect(out.lostFooting).toBe(true);
   });
   test('a lift beneath a fixed ceiling reports opposed constraints without changing the body', () => {
-    const f = fixture([place(), place(2, 0)], { ...request, path: [[0, -1, 0]] }),
+    const f = fixture([place(), place(2, 0)], along([[0, -1, 0]])),
       input = f.make(),
       out = f.context.resolve(input);
     expect(out.status).toBe('crushed');
@@ -335,10 +334,7 @@ describe('bounded isolated command observations', () => {
       contacts: [],
       movedQ: [0, 0, 0],
     });
-    const twice = fixture(undefined, {
-        ...request,
-        path: turnFromXToZ(),
-      }),
+    const twice = fixture(undefined, along(turnFromXToZ())),
       actor = twice.make();
     expect(twice.context.resolve(actor, { maxCarryEntries: 3 })).toMatchObject({
       status: 'incomplete',
@@ -569,10 +565,7 @@ describe('atomic command policy and continuation', () => {
     b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 }));
     b.enqueue({ kind: 'releaseHold', domain: null, id: 'lift' });
     b.enqueue(move({ cells: [[1, 1, 0]], path: [[1, 0, 0]] }));
-    b.enqueue({
-      kind: 'transfer',
-      request: { from: null, to: 'flask', cells: [[2, 1, 0]], offset: [0, 0, 0] },
-    });
+    b.enqueue(fixtures.storeInFlask([[2, 1, 0]]));
     finish(b);
     const out = s.commit(b);
     expect(seen).toEqual(['game', 'edit', 'hold', 'releaseHold', 'translate', 'transfer']);
@@ -605,7 +598,7 @@ describe('atomic command policy and continuation', () => {
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
     b.enqueue(fixtures.worldEnergy(2, 2, 2, before.domains.world.block.energyQ[62] + 256));
-    b.enqueue(move({ ...request, path: [[0, -1, 0]] }));
+    b.enqueue(move(along([[0, -1, 0]])));
     expect(() => finish(b)).toThrow(/crushed/);
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -666,15 +659,8 @@ describe('atomic command policy and continuation', () => {
   });
   test('cancelling a partially executed path retains every committed coordinate and ledger', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue(
-      move({
-        ...request,
-        path: outAndBack(),
-      }),
-    );
+      { before, b } = paidTranslation(s, 1);
+    b.enqueue(move(along(outAndBack())));
     b.advance(1);
     b.advance(1);
     b.advance(1);
@@ -686,9 +672,7 @@ describe('atomic command policy and continuation', () => {
   });
   test('held cells cannot translate or publish prior game costs', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
+      { before, b } = paidTranslation(s, 1);
     b.enqueue(fixtures.worldHold({ id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 }));
     b.enqueue(move());
     expect(() => finish(b)).toThrow(/release the reactive hold/);
@@ -696,9 +680,7 @@ describe('atomic command policy and continuation', () => {
   });
   test('final game validation and competing commits still govern publication', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      rejected = s.branch({ horizonTicks: 0, translation: {} });
-    rejected.enqueue({ kind: 'game', game: { ...before.game, ap: -1 } });
+      { before, b: rejected } = paidTranslation(s, -1);
     rejected.enqueue(move());
     expect(() => finish(rejected)).toThrow(/policy/);
     expect(s.snapshot()).toEqual(before);
@@ -734,9 +716,7 @@ describe('atomic command policy and continuation', () => {
         place(2, 2, 2, MAT.STONE, 100),
         { kind: 'integrity', x: 2, y: 2, z: 2, integrity: 73 },
       ]),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
+      { before, b } = paidTranslation(s, 1);
     b.enqueue(move());
     finish(b);
     expect(s.snapshot()).toEqual(before);

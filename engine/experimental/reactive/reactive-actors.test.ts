@@ -156,8 +156,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
   test('an absent floor loses footing and gravity advances the explicit actor cadence', () => {
     const s = session(r, initial([place(0, 2)])),
       a = body(s.queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1) }),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(fixtures.worldEdit(place(0, 2, 0, MAT.AIR)));
+      b = fixtures.stage(s, 0, fixtures.worldEdit(place(0, 2, 0, MAT.AIR)));
     finish(b);
     s.commit(b);
     const out = step(s.queries(), a);
@@ -541,20 +540,27 @@ describe('bounded provenance and atomic game integration', () => {
       movedQ: [0, 0, 0],
     });
   });
-  test('a paid ability publishes carried body and terrain together only at commit', () => {
-    const raw = initial([place(0, 2)]),
+  function supportedActor(tick = 0) {
+    const raw = initial([place(0, 2)], column, tick),
       a = body(session(r, raw).queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1), gravityQ: 0 });
-    const s = session(
-      r,
-      { ...raw, game: { ap: 2, body: a } },
-      {
-        reduceTick(c) {
-          const out = displace(c.beforeQueries(), c.queries(), c.movement()).resolve(c.game.body);
-          if (out.status !== 'resolved') throw Error('contact');
-          return { ...c.game, body: step(c.queries(), out.body).body };
-        },
+    return { ...raw, game: { ap: 2, body: a } };
+  }
+  function steppingPolicy(
+    error: string,
+  ): ReactiveSessionPolicy3D<ReturnType<typeof supportedActor>['game']> {
+    return {
+      reduceTick(c) {
+        const out = displace(c.beforeQueries(), c.queries(), c.movement()).resolve(c.game.body);
+        if (out.status !== 'resolved') throw Error(error);
+        return { ...c.game, body: step(c.queries(), out.body).body };
       },
-    );
+    };
+  }
+
+  test('a paid ability publishes carried body and terrain together only at commit', () => {
+    const start = supportedActor(),
+      a = start.game.body,
+      s = session(r, start, steppingPolicy('contact'));
     const saved = s.snapshot(),
       b = s.branch({ horizonTicks: 1, ...capture });
     b.enqueue({ kind: 'game', game: { ap: 1, body: a } });
@@ -590,16 +596,8 @@ describe('bounded provenance and atomic game integration', () => {
     expect(s.snapshot()).toEqual(saved);
   });
   test('body response and complete physics continue exactly after an odd-tick JSON restart', () => {
-    const raw = initial([place(0, 2)], column, 3),
-      a = body(session(r, raw).queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1), gravityQ: 0 }),
-      start = { ...raw, game: { ap: 2, body: a } };
-    const policy: ReactiveSessionPolicy3D<typeof start.game> = {
-      reduceTick(c) {
-        const out = displace(c.beforeQueries(), c.queries(), c.movement()).resolve(c.game.body);
-        if (out.status !== 'resolved') throw Error('response');
-        return { ...c.game, body: step(c.queries(), out.body).body };
-      },
-    };
+    const start = supportedActor(3),
+      policy = steppingPolicy('response');
     const left = session(r, start, policy);
     left.commit(finish(left.branch({ horizonTicks: 1, ...capture })));
     const right = session(r, start, policy);
@@ -610,9 +608,7 @@ describe('bounded provenance and atomic game integration', () => {
     expect(left.snapshot()).toEqual(right.snapshot());
   });
   test('body response leaves complete material states identical to an unobserved branch', () => {
-    const raw = initial([place(0, 2)]),
-      a = body(session(r, raw).queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1), gravityQ: 0 }),
-      start = { ...raw, game: { ap: 2, body: a } };
+    const start = supportedActor();
     const left = session(r, start, {
         reduceTick(c) {
           return {
