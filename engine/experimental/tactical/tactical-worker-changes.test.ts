@@ -1,12 +1,13 @@
+import {
+  workerTests,
+  workerPair,
+  finishWorker as finish,
+} from '../../test-support/tactical-worker-tests.js';
 import { emptySupport } from '../../test-support/tactical-observations.js';
 import { recordComparison } from '../../test-support/comparison.js';
-import {
-  compareWorkerMessages,
-  createMicrotaskTransport,
-} from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real endpoint comparison, inert support observations and clone-isolated transport. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
 import {
@@ -14,17 +15,12 @@ import {
   type StructuralSnapshot3D,
 } from '../structural/structural-world-core.js';
 import { createTacticalSessionCore3D } from './tactical-session-core.js';
-import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
-import {
-  createTacticalWorkerClient3D,
-  type TacticalWorkerCommit3D,
-} from './tactical-worker-client.js';
+import type { TacticalWorkerCommit3D } from './tactical-worker-client.js';
 import type { TacticalCommit3D } from './tactical-session-view.js';
 import type { GameplayChangeReport3D, SupportObserver3D } from '../gameplay/change-reports.js';
 import type { Wire } from './tactical-worker-wire.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-compareWorkerMessages('changes');
 function observed(s: StructuralSnapshot3D) {
   const result = emptySupport(s);
   // A deterministic test seam: local damage affects a distant unedited cell.
@@ -57,9 +53,8 @@ function fixture(observe: SupportObserver3D = observed, timeoutMs = 10000) {
     observer,
   );
   let latest: TacticalCommit3D<Game> | undefined;
-  const { ports, sent, closed, setRewrite: intercept, deliver } = createMicrotaskTransport<Wire>();
-  const host = createTacticalWorkerHost3D(
-    ports[1],
+  const pair = workerPair(
+    'report',
     {
       ...session,
       get revision() {
@@ -97,24 +92,13 @@ function fixture(observe: SupportObserver3D = observed, timeoutMs = 10000) {
       } else if (command.kind !== 'game') throw Error('Unknown command');
       editor.setGame({ ap: 1 });
     },
-    'report-channel',
-  );
-  const client = createTacticalWorkerClient3D<Game, Command>(ports[0], {
-    channel: 'report-channel',
-    worldId: 'report-world',
-    gameRulesVersion: 'report-game',
     timeoutMs,
-  });
+  );
   return {
-    client,
-    host,
+    ...pair,
     session,
     observer,
-    sent,
-    closed,
     latest: () => latest!,
-    intercept,
-    deliver,
   };
 }
 async function commit(f: ReturnType<typeof fixture>, kind = 'damage') {
@@ -122,15 +106,13 @@ async function commit(f: ReturnType<typeof fixture>, kind = 'damage') {
   expect((await ticket.result).status).toBe('ready');
   return f.client.commit(ticket);
 }
-async function finish(f: ReturnType<typeof fixture>) {
-  if (f.client.state.status !== 'failed') await f.client.close();
-  await f.host.close();
-}
+
+const test = workerTests('changes', fixture, finish);
 
 describe('worker endpoint change reports with inert support observations', () => {
-  test('local damage retains distant support reach and matches the direct committed report', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('local damage retains distant support reach and matches the direct committed report', async ({
+    f,
+  }) => {
     const c = await commit(f);
     expect(f.observer).not.toHaveBeenCalled();
     const report = await f.client.changes(c);
@@ -139,11 +121,10 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(report.domains[0].channels.structure.runs).toEqual([[21, 1]]);
     expect(report.domains[0].channels.support.runs).toEqual([[63, 1]]);
     expect(report.domains[0].channels.support.bounds).toEqual({ min: [3, 3, 3], max: [4, 4, 4] });
-    await finish(f);
   });
-  test('zero detail budget retains complete coarse counts and bounds without partial runs', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('zero detail budget retains complete coarse counts and bounds without partial runs', async ({
+    f,
+  }) => {
     const c = await commit(f),
       r = await f.client.changes(c, { maxRuns: 0 });
     expect(r).toEqual(f.latest().changes({ maxRuns: 0 }));
@@ -154,11 +135,8 @@ describe('worker endpoint change reports with inert support observations', () =>
       runs: [],
       requiresFullRead: true,
     });
-    await finish(f);
   });
-  test('one run budget is shared across channels and reservoir domains', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('one run budget is shared across channels and reservoir domains', async ({ f }) => {
     const c = await commit(f, 'transfer'),
       r = await f.client.changes(c, { maxRuns: 1 });
     expect(r).toEqual(f.latest().changes({ maxRuns: 1 }));
@@ -171,18 +149,16 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(
       r.domains.flatMap((d) => Object.values(d.channels)).reduce((n, c) => n + c.runs.length, 0),
     ).toBeLessThanOrEqual(1);
-    await finish(f);
   });
-  test('accounted heat reports energy and exact temperature independently from material', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('accounted heat reports energy and exact temperature independently from material', async ({
+    f,
+  }) => {
     const c = await commit(f, 'heat'),
       r = await f.client.changes(c);
     expect(r).toEqual(f.latest().changes());
     expect(r.accountingChanged).toBe(true);
     expect(r.domains[0].channels.energy.runs).toEqual([[21, 1]]);
     expect(r.domains[0].channels.material.count).toBe(0);
-    await finish(f);
   });
   test('temporary constraints and multi-row coalesced runs keep their exact report representation', async () => {
     for (const kind of ['hold', 'wide']) {
@@ -201,9 +177,9 @@ describe('worker endpoint change reports with inert support observations', () =>
       await finish(f);
     }
   });
-  test('game-only report invokes no support observation and leaves committed state unchanged', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('game-only report invokes no support observation and leaves committed state unchanged', async ({
+    f,
+  }) => {
     const c = await commit(f, 'game'),
       before = f.client.snapshot(),
       r = await f.client.changes(c);
@@ -212,11 +188,8 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(f.observer).not.toHaveBeenCalled();
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
-    await finish(f);
   });
-  test('endpoint reports do not invent matter correspondence for round trips', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('endpoint reports do not invent matter correspondence for round trips', async ({ f }) => {
     const c = await commit(f, 'roundtrip'),
       r = await f.client.changes(c);
     expect(r.motion).toEqual({
@@ -225,11 +198,10 @@ describe('worker endpoint change reports with inert support observations', () =>
       requiresExecutionTrace: true,
     });
     expect(Object.values(r.domains[0].channels).every((c) => c.count === 0)).toBe(true);
-    await finish(f);
   });
-  test('mutated returned commit fields and report data cannot change private provenance', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('mutated returned commit fields and report data cannot change private provenance', async ({
+    f,
+  }) => {
     const c = await commit(f),
       before = f.client.snapshot();
     c.receipt.revision = 999;
@@ -242,7 +214,6 @@ describe('worker endpoint change reports with inert support observations', () =>
     });
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
-    await finish(f);
   });
   test('foreign and copied commit handles reject before dispatch', async () => {
     const a = fixture(),
@@ -258,30 +229,26 @@ describe('worker endpoint change reports with inert support observations', () =>
     await finish(a);
     await finish(b);
   });
-  test('a newer commit expires the earlier handle instead of silently reporting another action', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('a newer commit expires the earlier handle instead of silently reporting another action', async ({
+    f,
+  }) => {
     const old = await commit(f),
       next = await commit(f, 'heat');
     expect(() => f.client.changes(old)).toThrow(/latest/);
     const r = await f.client.changes(next);
     expect(r.from.revision).toBe(1);
     expect(r.to).toEqual({ kind: 'committed', revision: f.session.revision });
-    await finish(f);
   });
-  test('successful restore invalidates the report handle', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('successful restore invalidates the report handle', async ({ f }) => {
     const saved = f.client.snapshot(),
       c = await commit(f);
     await f.client.restore(saved);
     expect(() => f.client.changes(c)).toThrow(/latest/);
     expect(f.sent[0].filter((m) => m.kind === 'changes')).toHaveLength(0);
-    await finish(f);
   });
-  test('invalid options reject locally and do not invalidate the report or ready preview', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('invalid options reject locally and do not invalidate the report or ready preview', async ({
+    f,
+  }) => {
     const c = await commit(f),
       t = f.client.request({ kind: 'game' }, 0);
     await t.result;
@@ -298,7 +265,6 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(f.client.state.readyId).toBe(t.id);
     await f.client.changes(c);
     await f.client.commit(t);
-    await finish(f);
   });
   test('support observer failure is a read error after a successful atomic commit', async () => {
     const f = fixture(() => {
@@ -316,19 +282,16 @@ describe('worker endpoint change reports with inert support observations', () =>
     await f.client.commit(t);
     await finish(f);
   });
-  test('out-of-band revision changes reject at the host before support observation', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('out-of-band revision changes reject at the host before support observation', async ({
+    f,
+  }) => {
     const c = await commit(f);
     f.session.restore(f.session.snapshot());
     await expect(f.client.changes(c)).rejects.toThrow(/Stale/);
     expect(f.observer).not.toHaveBeenCalled();
     expect(f.client.state.uncertain).toBe(false);
-    await finish(f);
   });
-  test('pending report excludes mutations, previews and other reads', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('pending report excludes mutations, previews and other reads', async ({ f }) => {
     const c = await commit(f);
     let held: Wire | undefined;
     f.intercept((m, side) => {
@@ -349,7 +312,6 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
     f.deliver(0, held!);
     await pending;
-    await finish(f);
   });
   test('report timeout retains the committed state without retry or uncertain mutation', async () => {
     vi.useFakeTimers();
@@ -419,9 +381,7 @@ describe('worker endpoint change reports with inert support observations', () =>
     expect(f.closed[0]).toBe(true);
     await f.host.close();
   });
-  test('version two peers cannot supply version three change reports', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('version two peers cannot supply version three change reports', async ({ f }) => {
     const c = await commit(f);
     f.intercept((m, side) =>
       side === 1 && m.kind === 'changes'
@@ -429,6 +389,5 @@ describe('worker endpoint change reports with inert support observations', () =>
         : m,
     );
     await expect(f.client.changes(c)).rejects.toThrow(/Incompatible/);
-    await finish(f);
   });
 });

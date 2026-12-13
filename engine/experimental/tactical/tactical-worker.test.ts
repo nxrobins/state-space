@@ -1,13 +1,11 @@
+import { workerTests } from '../../test-support/tactical-worker-tests.js';
 import { previewDrivers } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
-import {
-  compareWorkerMessages,
-  createMicrotaskTransport,
-} from '../../test-support/microtask-transport.js';
+import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import {
   CpuStructuralWorld3D,
   type StructuralSnapshot3D,
@@ -25,7 +23,6 @@ import type { TacticalSessionSnapshot3D } from './tactical-session-view.js';
 
 holdPhysics(...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-compareWorkerMessages('client');
 type Game = { ap: number; label: string; ticks: number };
 type Command = { label: string };
 const options = {
@@ -108,21 +105,20 @@ async function finish(f: ReturnType<typeof fixture>) {
   await f.host.close().catch(() => {});
 }
 
+const test = workerTests('client', fixture, finish);
+
 describe('worker framing with mock transport and inert simulation', () => {
-  test('handshake retains a complete isolated committed snapshot', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('handshake retains a complete isolated committed snapshot', async ({ f }) => {
     expect(f.client.snapshot()).toEqual(f.session.snapshot());
     const value = f.client.snapshot();
     value.game.ap = -1;
     value.terrain.energyQ.fill(0);
     expect(f.client.snapshot()).toEqual(f.session.snapshot());
     expect(f.client.state.status).toBe('ready');
-    await finish(f);
   });
-  test('worker preview leaves the cached and authoritative committed state unchanged', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('worker preview leaves the cached and authoritative committed state unchanged', async ({
+    f,
+  }) => {
     const before = f.client.snapshot(),
       ticket = f.client.request({ label: 'wall' }, 2);
     const outcome = await ticket.result;
@@ -130,11 +126,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.client.snapshot()).toEqual(before);
     expect(f.session.snapshot()).toEqual(before);
     expect(f.stepped).toHaveBeenCalledTimes(2);
-    await finish(f);
   });
-  test('acknowledged commit publishes terrain energy damage and game together', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('acknowledged commit publishes terrain energy damage and game together', async ({ f }) => {
     const before = f.client.snapshot(),
       ticket = f.client.request({ label: 'wall' }, 2);
     await ticket.result;
@@ -153,11 +146,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     });
     commit.snapshot.game.ap = 999;
     expect(f.client.snapshot().game.ap).toBe(1);
-    await finish(f);
   });
-  test('ready result edits and copied tickets cannot change commit authority', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('ready result edits and copied tickets cannot change commit authority', async ({ f }) => {
     const t = f.client.request({ label: 'actual' }, 0),
       result = await t.result;
     if (result.status !== 'ready') throw Error('Expected ready');
@@ -166,7 +156,6 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(() => f.client.commit({ ...t })).toThrow(/latest/);
     expect((await f.client.commit(t)).snapshot.game.label).toBe('actual');
     expect(() => f.client.commit(t)).toThrow(/latest/);
-    await finish(f);
   });
   test('rapid replacements coalesce locally and send one cancellation', async () => {
     const entered = deferred(),
@@ -265,9 +254,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect((await next.result).status).toBe('ready');
     await finish(f);
   });
-  test('invalid input does not evict the accepted preview', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('invalid input does not evict the accepted preview', async ({ f }) => {
     const ticket = f.client.request({ label: 'valid' }, 0),
       getter = vi.fn();
     expect(() =>
@@ -280,11 +267,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(getter).not.toHaveBeenCalled();
     expect((await ticket.result).status).toBe('ready');
     expect((await f.client.commit(ticket)).snapshot.game.label).toBe('valid');
-    await finish(f);
   });
-  test('cancelling a ready ticket frees it without starting more work', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('cancelling a ready ticket frees it without starting more work', async ({ f }) => {
     const ticket = f.client.request({ label: 'cancel' }, 0);
     await ticket.result;
     ticket.cancel();
@@ -292,16 +276,12 @@ describe('worker framing with mock transport and inert simulation', () => {
     await Promise.resolve();
     expect(() => f.client.commit(ticket)).toThrow();
     expect(f.made).not.toHaveBeenCalled();
-    await finish(f);
   });
-  test('worker rejects stale submissions without rebasing them', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('worker rejects stale submissions without rebasing them', async ({ f }) => {
     f.session.restore(f.session.snapshot());
     const result = await f.client.request({ label: 'old' }, 1).result;
     expect(result.status).toBe('stale');
     expect(f.made).not.toHaveBeenCalled();
-    await finish(f);
   });
   test('lost commit response is uncertain and never automatically retried', async () => {
     vi.useFakeTimers();
@@ -322,9 +302,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.messages.closed[0]).toBe(true);
     await finish(f);
   });
-  test('a send failure after worker publication is reported as uncertain', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('a send failure after worker publication is reported as uncertain', async ({ f }) => {
     const before = f.client.snapshot(),
       ticket = f.client.request({ label: 'written' }, 0);
     await ticket.result;
@@ -336,7 +314,6 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.session.snapshot().game.label).toBe('written');
     expect(f.client.snapshot()).toEqual(before);
     expect(f.client.state.uncertain).toBe(true);
-    await finish(f);
   });
   test('explicit atomic commit rejection is certain and leaves both worlds unchanged', async () => {
     const f = fixture({ rejectCommit: true });
@@ -353,9 +330,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     await f.client.commit(next);
     await finish(f);
   });
-  test('malformed commit data cannot replace the last confirmed snapshot', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('malformed commit data cannot replace the last confirmed snapshot', async ({ f }) => {
     const before = f.client.snapshot(),
       t = f.client.request({ label: 'wall' }, 0);
     await t.result;
@@ -367,7 +342,6 @@ describe('worker framing with mock transport and inert simulation', () => {
     await expect(f.client.commit(t)).rejects.toThrow(/receipt/);
     expect(f.client.snapshot()).toEqual(before);
     expect(f.client.state.uncertain).toBe(true);
-    await finish(f);
   });
   test('preview replies cannot change reservoir identities', async () => {
     const f = fixture({ reservoir: true });
@@ -405,18 +379,13 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.session.snapshot().reservoirs[0].id).toBe('flask');
     await finish(f);
   });
-  test('duplicate replies fail the connection without changing its cached state', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('duplicate replies fail the connection without changing its cached state', async ({ f }) => {
     const before = f.client.snapshot();
     f.messages.deliver(0, f.messages.sent[1][0]);
     expect(f.client.state.status).toBe('failed');
     expect(f.client.snapshot()).toEqual(before);
-    await finish(f);
   });
-  test('a duplicated commit request cannot apply its effects twice', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('a duplicated commit request cannot apply its effects twice', async ({ f }) => {
     const t = f.client.request({ label: 'once' }, 0);
     await t.result;
     await f.client.commit(t);
@@ -426,7 +395,6 @@ describe('worker framing with mock transport and inert simulation', () => {
     await Promise.resolve();
     expect(f.session.snapshot()).toEqual(committed);
     expect(f.client.snapshot()).toEqual(committed);
-    await finish(f);
   });
   test('malformed request envelopes stop before running an intervention', async () => {
     vi.useFakeTimers();
@@ -443,9 +411,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.made).not.toHaveBeenCalled();
     await finish(f);
   });
-  test('the worker rejects committing against an externally changed revision', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('the worker rejects committing against an externally changed revision', async ({ f }) => {
     const before = f.client.snapshot(),
       t = f.client.request({ label: 'old' }, 0);
     await t.result;
@@ -453,7 +419,6 @@ describe('worker framing with mock transport and inert simulation', () => {
     await expect(f.client.commit(t)).rejects.toThrow(/Stale/);
     expect(f.session.snapshot()).toEqual(changed);
     expect(f.client.snapshot()).toEqual(before);
-    await finish(f);
   });
   test('mismatched channel and operation responses are not accepted', async () => {
     for (const key of ['channel', 'kind'] as const) {
@@ -469,9 +434,7 @@ describe('worker framing with mock transport and inert simulation', () => {
       await finish(f);
     }
   });
-  test('incomplete preview metadata fails without making a ticket committable', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('incomplete preview metadata fails without making a ticket committable', async ({ f }) => {
     f.messages.setRewrite((m, side) => {
       if (side === 1 && m.kind === 'preview')
         (m.payload as { horizonTicks: number }).horizonTicks += 1;
@@ -480,11 +443,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     const t = f.client.request({ label: 'bad' }, 0);
     expect((await t.result).status).toBe('failed');
     expect(() => f.client.commit(t)).toThrow();
-    await finish(f);
   });
-  test('restore publishes the exact saved state with a new revision', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('restore publishes the exact saved state with a new revision', async ({ f }) => {
     const saved = f.client.snapshot(),
       t = f.client.request({ label: 'wall' }, 0);
     await t.result;
@@ -492,11 +452,10 @@ describe('worker framing with mock transport and inert simulation', () => {
     const restored = await f.client.restore(saved);
     expect(restored).toEqual({ ...saved, revision: 2 });
     expect(f.client.snapshot()).toEqual(f.session.snapshot());
-    await finish(f);
   });
-  test('a malformed restore acknowledgement keeps the last save and marks uncertainty', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('a malformed restore acknowledgement keeps the last save and marks uncertainty', async ({
+    f,
+  }) => {
     const before = f.client.snapshot();
     f.messages.setRewrite((message, side) => {
       if (side === 1 && message.kind === 'restore')
@@ -508,18 +467,14 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(f.session.snapshot()).toEqual({ ...before, revision: before.revision + 1 });
     expect(f.client.state).toMatchObject({ status: 'failed', uncertain: true });
     expect(f.messages.sent[0].map((m) => m.kind)).toEqual(['hello', 'restore']);
-    await finish(f);
   });
-  test('invalid restore fails locally without sending or changing state', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('invalid restore fails locally without sending or changing state', async ({ f }) => {
     const saved = f.client.snapshot(),
       broken = structuredClone(saved);
     broken.accounting.externalQ = '999';
     expect(() => f.client.restore(broken)).toThrow();
     expect(f.messages.sent[0].filter((m) => m.kind === 'restore')).toHaveLength(0);
     expect(f.session.snapshot()).toEqual(saved);
-    await finish(f);
   });
   test('restore with changed reservoir identity rejects locally without invalidating ready work', async () => {
     const f = fixture({ reservoir: true });

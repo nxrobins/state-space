@@ -1,10 +1,10 @@
-import { compareWorkerMessages } from '../../test-support/microtask-transport.js';
+import { workerTests } from '../../test-support/tactical-worker-tests.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Clone-isolated worker transport with bounded synthetic execution history. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
 import type { Wire } from './tactical-worker-wire.js';
@@ -16,18 +16,19 @@ import { seed, observe, index } from '../terrain/terrain-motion.fixtures.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-compareWorkerMessages('motion');
 const contract = captureContract('motion');
 const { fixture, commit, finish } = contract;
+
+const test = workerTests('motion', fixture, finish);
 
 describe('worker captured motion reports', () => {
   test(
     'motion report preserves its public frame fields and frozen revisions',
     contract.reportIdentity,
   );
-  test('default capture stays disabled and requested zero-tick capture is complete and empty', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('default capture stays disabled and requested zero-tick capture is complete and empty', async ({
+    f,
+  }) => {
     const disabled = await commit(f, 1, {});
     expect(f.read).not.toHaveBeenCalled();
     expect(await f.client.motion(disabled)).toMatchObject({
@@ -42,7 +43,6 @@ describe('worker captured motion reports', () => {
       recordsObserved: 0,
       frames: [],
     });
-    await finish(f);
   });
   test('all domain and operation records match the direct commit across an odd-start batch boundary', async () => {
     const terrain = seed();
@@ -154,9 +154,9 @@ describe('worker captured motion reports', () => {
     expect(f.made.mock.calls[0][0]).toMatchObject({ motion: true, paths: true });
     await finish(f);
   });
-  test('input capture options are detached and invalid replacements do not revoke a ready ticket', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('input capture options are detached and invalid replacements do not revoke a ready ticket', async ({
+    f,
+  }) => {
     const capture = { motion: { maxEntries: 7 }, paths: { maxEntries: 9 } };
     const t = f.client.request({ ap: 1 }, 1, capture);
     capture.motion.maxEntries = -1;
@@ -177,7 +177,6 @@ describe('worker captured motion reports', () => {
     const c = await f.client.commit(t);
     expect(await f.client.motion(c)).toEqual(f.latest().motion());
     expect(f.made.mock.calls[0][0]).toMatchObject({ motionLimit: 7, pathLimit: 9 });
-    await finish(f);
   });
   test('absolute tick overflow cannot replace accepted preview work', async () => {
     const terrain = seed();
@@ -260,43 +259,7 @@ describe('worker captured motion reports', () => {
     await finish(f);
   });
   test('wrong identities flags counts domain order operations and partial horizons fail closed', async () => {
-    const mutations: ((r: MotionJournal3D) => void)[] = [
-      (r) => {
-        r.from = { ...r.from, tick: 999 };
-      },
-      (r) => {
-        r.rulesVersion = 'wrong' as never;
-      },
-      (r) => {
-        r.to = { kind: 'committed', revision: { ...r.from, revision: 99 } };
-      },
-      (r) => {
-        r.includesInterventions = true as never;
-      },
-      (r) => {
-        r.includesSubpassPaths = true as never;
-      },
-      (r) => {
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.recordsObserved--;
-      },
-      (r) => {
-        r.entries++;
-      },
-      (r) => {
-        r.frames.pop();
-      },
-      (r) => {
-        r.frames[0].domain = 'flask';
-      },
-      (r) => {
-        r.frames[1].operation++;
-      },
-      (r) => {
-        r.frames[2].operation++;
-      },
+    await contract.malformedHistory([
       (r) => {
         r.frames[0].trace.toTick++;
       },
@@ -306,32 +269,7 @@ describe('worker captured motion reports', () => {
       (r) => {
         r.frames[0].trace.materialCatalogHash = 'wrong';
       },
-      (r) => {
-        r.status = 'overflow';
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.status = 'disabled';
-        r.requiresReexecution = true;
-        r.recordsObserved = 0;
-        r.frames = [];
-        r.entries = 0;
-      },
-    ];
-    for (const mutate of mutations) {
-      const f = fixture({ reservoir: true });
-      await f.client.ready;
-      const c = await commit(f, 2),
-        before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'motion') mutate(m.payload as MotionJournal3D);
-        return m;
-      });
-      await expect(f.client.motion(c)).rejects.toThrow();
-      expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-      expect(f.client.snapshot()).toEqual(before);
-      await finish(f);
-    }
+    ]);
   });
   test('malformed permutations and fragment detail cannot pass as a complete report', async () => {
     const a = index(1, 2, 1),
@@ -369,9 +307,9 @@ describe('worker captured motion reports', () => {
       await finish(f);
     }
   });
-  test('sparse accessor and oversized frame arrays reject before reading their payloads', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('sparse accessor and oversized frame arrays reject before reading their payloads', async ({
+    f,
+  }) => {
     await commit(f);
     const report = f.latest().motion(),
       getter = vi.fn();
@@ -391,7 +329,6 @@ describe('worker captured motion reports', () => {
         ),
       ).toThrow();
     expect(getter).not.toHaveBeenCalled();
-    await finish(f);
   });
   test('metadata-only validation enforces the exact shared allowance before copying detail', () => {
     const before = seed(),
@@ -401,20 +338,17 @@ describe('worker captured motion reports', () => {
     expect(readMotionTraceDomain3D(motion, domain, 0, 1, 4)).toEqual(motion);
     expect(() => readMotionTraceDomain3D(motion, domain, 0, 1, 3)).toThrow();
   });
-  test('batch operation ordering must advance at the 33rd tick rather than any earlier tick', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('batch operation ordering must advance at the 33rd tick rather than any earlier tick', async ({
+    f,
+  }) => {
     const c = await commit(f, 33);
     f.intercept((m, side) => {
       if (side === 1 && m.kind === 'motion') (m.payload as MotionJournal3D).frames[32].operation--;
       return m;
     });
     await expect(f.client.motion(c)).rejects.toThrow(/order/);
-    await finish(f);
   });
-  test('version three peers cannot supply version four motion reports', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('version three peers cannot supply version four motion reports', async ({ f }) => {
     const c = await commit(f, 0);
     f.intercept((m, side) =>
       side === 1 && m.kind === 'motion'
@@ -422,6 +356,5 @@ describe('worker captured motion reports', () => {
         : m,
     );
     await expect(f.client.motion(c)).rejects.toThrow(/Incompatible/);
-    await finish(f);
   });
 });

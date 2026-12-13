@@ -1,15 +1,17 @@
 import type { TacticalTransport3D } from '../experimental/tactical/tactical-worker-wire.js';
-import { afterEach } from 'vitest';
+import { beforeEach } from 'vitest';
 import { recordComparison } from './comparison.js';
 
 // These suites run serially. Compare the original sends before fault injection,
 // including their order across endpoints and repeated fixtures in one case.
 let trace: unknown[] | undefined;
 export function compareWorkerMessages(suite: string) {
-  trace = [];
-  afterEach(({ task }) => {
-    if (trace?.length) recordComparison(`wire-${suite}-${encodeURIComponent(task.name)}`, trace);
+  beforeEach(({ task, onTestFinished }) => {
     trace = [];
+    onTestFinished(() => {
+      if (trace?.length) recordComparison(`wire-${suite}-${encodeURIComponent(task.name)}`, trace);
+      trace = undefined;
+    });
   });
 }
 

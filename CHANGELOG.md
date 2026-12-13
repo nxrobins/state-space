@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share client setup, geometry inputs and malformed history checks across
+  tactical worker tests while retaining per-case message traces (#166).
+
 - Share canvas ownership and WebGPU frame submission across the reactive
   chamber and multiphysics builder while keeping their scene rules separate (#165).
 

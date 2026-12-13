@@ -1,10 +1,14 @@
+import type { MotionJournal3D } from '../experimental/motion-trace.js';
+import type { PathJournal3D } from '../experimental/gameplay/path-journal.js';
 import { expect, vi } from 'vitest';
 import type { Wire } from '../experimental/tactical/tactical-worker-wire.js';
 import { workerFixture } from './tactical-worker-fixture.js';
 import { recordComparison } from './comparison.js';
 
+type Reports = { motion: MotionJournal3D; paths: PathJournal3D };
+
 /** Same handle, isolation and failure rules on each independently run report endpoint. */
-export function captureContract(kind: 'motion' | 'paths') {
+export function captureContract<K extends keyof Reports>(kind: K) {
   const { fixture, commit, finish } = workerFixture(kind);
   return {
     fixture,
@@ -30,6 +34,74 @@ export function captureContract(kind: 'motion' | 'paths') {
         ),
       );
       await finish(f);
+    },
+    async malformedHistory(detail: ((report: Reports[K]) => void)[]) {
+      const motion = kind === 'motion';
+      const mutations: ((r: Reports[K]) => void)[] = [
+        (r) => {
+          r.from = { ...r.from, [motion ? 'tick' : 'revision']: 999 };
+        },
+        (r) => {
+          r.rulesVersion = 'wrong' as never;
+        },
+        (r) => {
+          r.to = { kind: 'committed', revision: { ...r.from, [motion ? 'revision' : 'tick']: 99 } };
+        },
+        (r) => {
+          r.includesInterventions = true as never;
+        },
+        (r) => {
+          r.includesSubpassPaths = motion;
+        },
+        (r) => {
+          r.requiresReexecution = true;
+        },
+        (r) => {
+          r.recordsObserved--;
+        },
+        (r) => {
+          if (motion) r.entries++;
+          else r.entries--;
+        },
+        (r) => {
+          r.frames.pop();
+        },
+        (r) => {
+          r.frames[0].domain = 'flask';
+        },
+        (r) => {
+          r.frames[1].operation++;
+        },
+        (r) => {
+          r.frames[2].operation++;
+        },
+        ...detail,
+        (r) => {
+          r.status = 'overflow';
+          r.requiresReexecution = true;
+        },
+        (r) => {
+          r.status = 'disabled';
+          r.requiresReexecution = true;
+          r.recordsObserved = 0;
+          r.frames = [];
+          r.entries = 0;
+        },
+      ];
+      for (const mutate of mutations) {
+        const f = fixture({ reservoir: true });
+        await f.client.ready;
+        const c = await commit(f, 2),
+          before = f.client.snapshot();
+        f.intercept((m, side) => {
+          if (side === 1 && m.kind === kind) mutate(m.payload as Reports[K]);
+          return m;
+        });
+        await expect(f.client[kind](c)).rejects.toThrow();
+        expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
+        expect(f.client.snapshot()).toEqual(before);
+        await finish(f);
+      }
     },
     async staleHandles() {
       const f = fixture(),
