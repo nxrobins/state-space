@@ -8,10 +8,8 @@ import { MAT, ENERGY_SCALE } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
 import * as interventions from '../interventions.js';
 import * as paths from './translation-paths.js';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalSessionCore3D,
@@ -26,25 +24,22 @@ import type {
 } from '../tactical/tactical-session-view.js';
 
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
-const world = () => new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
 const index = ([x, y, z]: CellCoordinate3D) => x + 8 * (y + 8 * z);
 const request: TranslationRequest3D = { cells: [[3, 3, 3]], path: [[1, 0, 0]] };
 const translate = paths.translateStructuralRegionWithPaths3D;
 const originalTranslate = interventions.translateStructuralRegion3D;
 type Game = { ap: number; position: number };
 function seed() {
-  const w = world();
+  const w = structuralCube(8);
   w.setCell(3, 3, 3, MAT.STONE, 150);
   w.setIntegrity(3, 3, 3, 73);
   return w.snapshot();
 }
 function initial(terrain = seed()) {
-  return {
-    worldId: 'translation-world',
-    gameRulesVersion: 'translation-game-1',
-    terrain,
-    game: { ap: 2, position: index([3, 3, 3]) },
-  };
+  return tacticalInput('translation-world', 'translation-game-1', terrain, {
+    ap: 2,
+    position: index([3, 3, 3]),
+  });
 }
 function fixture(policy: TacticalSessionPolicy3D<Game> = {}, terrain = seed()) {
   const factory = vi.fn<TacticalSimulationFactory3D>(() => {
@@ -81,7 +76,7 @@ describe('canonical translation receipt expansion', () => {
           delta: [number, number, number] = [0, 0, 0];
         b[axis]++;
         delta[axis] = sign;
-        const w = world();
+        const w = structuralCube(8);
         w.setCell(...a, MAT.STONE, 100);
         w.setCell(...b, MAT.GLASS, 120);
         w.setIntegrity(...a, 71);
@@ -108,7 +103,7 @@ describe('canonical translation receipt expansion', () => {
       }
   });
   test('run terminal occupants relocate to the head without invented transit through the slab', () => {
-    const w = world();
+    const w = structuralCube(8);
     for (const x of [2, 3, 4]) w.setCell(x, 3, 3, MAT.STONE);
     w.setEnergy(5, 3, 3, 75 * ENERGY_SCALE);
     const r = exact(w.snapshot(), {
@@ -130,7 +125,7 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.energyQ[index([2, 3, 3])]).toBe(75 * ENERGY_SCALE);
   });
   test('direction changes retain original identities and deterministic source order', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(2, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.GLASS);
     const req: TranslationRequest3D = {
@@ -167,7 +162,7 @@ describe('canonical translation receipt expansion', () => {
   });
   test('displaced sand water and steam preserve original energy across successive exchanges', () => {
     for (const material of [MAT.SAND, MAT.WATER, MAT.STEAM]) {
-      const w = world();
+      const w = structuralCube(8);
       w.setCell(3, 3, 3, MAT.STONE, 150);
       w.setCell(4, 3, 3, material, 90);
       w.setCell(5, 3, 3, material, 40);
@@ -188,7 +183,7 @@ describe('canonical translation receipt expansion', () => {
     }
   });
   test('explicit cuts and pin releases preserve damage and external anchors without welding', () => {
-    const w = world();
+    const w = structuralCube(8);
     for (const x of [2, 3, 4]) {
       w.setCell(x, 3, 3, MAT.STONE);
       w.setIntegrity(x, 3, 3, 61);
@@ -207,7 +202,7 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.structure[index([2, 3, 3])]).toBe(61 | mechanics.ANCHOR_3D);
   });
   test('late obstruction or boundary failure leaves every input coordinate untouched', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(5, 3, 3, MAT.STONE);
     for (const [before, req] of [
@@ -431,7 +426,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('a throwing reducer leaves all live domains holds game and accounting intact', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE, 150);
     w.setCell(1, 1, 1, MAT.STONE);
     const source = {
@@ -518,7 +513,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(b.status).toBe('failed');
   });
   test('invalid and obstructed requests never invoke game policy', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.STONE);
     const reducer = vi.fn(({ game }: { game: Game }) => game),
@@ -560,7 +555,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(c).snapshot.holds).toEqual([]);
   });
   test('other held cells remain canonical and path observations bind to their exact geometry', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(1, 1, 1, MAT.STONE);
     const { s } = fixture({}, w.snapshot()),

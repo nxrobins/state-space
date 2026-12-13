@@ -4,10 +4,8 @@ import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
@@ -27,7 +25,6 @@ import type { GameplayGeometry3D } from './gameplay-geometry.js';
 
 // Only real edits and inert domain drivers. No production material ticks/solves.
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
-const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 type Game = { ap: number; tick: number };
 function observation(
   s: StructuralSnapshot3D,
@@ -89,7 +86,7 @@ function frame(swapped = false): PathJournalFrame3D {
   return {
     domain: null,
     operation: 1,
-    ...observation({ ...world().snapshot(), tick: 1 }, swapped),
+    ...observation({ ...structuralCube(4).snapshot(), tick: 1 }, swapped),
   };
 }
 function fixture(
@@ -143,7 +140,7 @@ function fixture(
       },
     };
   };
-  const terrain = options.seed ?? world().snapshot();
+  const terrain = options.seed ?? structuralCube(4).snapshot();
   const s = createTacticalSessionCore3D(
     {
       worldId: 'path-world',
@@ -152,7 +149,7 @@ function fixture(
       game: { ap: 2, tick: 0 },
       reservoirs: Array.from({ length: options.reservoirs ?? 0 }, (_, i) => ({
         id: 'flask' + i,
-        terrain: world().snapshot(),
+        terrain: structuralCube(4).snapshot(),
       })),
     },
     factory,
@@ -229,12 +226,9 @@ describe('tactical capture with inert domain execution', () => {
     }
   });
   test('zero-horizon public branches expose a complete empty path journal without stepping', () => {
-    const s = createTacticalSession3D({
-      worldId: 'zero',
-      gameRulesVersion: 'zero-1',
-      terrain: world().snapshot(),
-      game: { ap: 2 },
-    });
+    const s = createTacticalSession3D(
+      tacticalInput('zero', 'zero-1', structuralCube(4).snapshot(), { ap: 2 }),
+    );
     const b = s.branch({ horizonTicks: 0, capturePaths: true }),
       r = s.commit(b);
     expect(r.paths()).toMatchObject({
@@ -415,7 +409,7 @@ describe('tactical capture with inert domain execution', () => {
       after: () => GameplayGeometry3D;
       motion: () => TickMovement3D;
     }[] = [];
-    const w = world();
+    const w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.WATER);
     const { s } = fixture({
       seed: w.snapshot(),

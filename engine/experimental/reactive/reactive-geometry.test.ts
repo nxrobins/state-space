@@ -5,7 +5,7 @@ import { recordComparison } from '../../test-support/comparison.js';
 /** Exact observations on tiny worlds; no old M5 simulation or native runtime. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
@@ -56,12 +56,12 @@ function initial(
   const a = fixtures.world(r, shape, edits, tick),
     b = fixtures.world(r, gridSize(2, 3, 1), stored, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'query-mission',
-    gameRulesVersion: 'query-game-1',
-    domains: domains(r, a, [{ id: 'flask', world: b }]),
-    game: { ap: 2, turn: 0 },
-  };
+  return fixtures.sessionInput(
+    'query-mission',
+    'query-game-1',
+    domains(r, a, [{ id: 'flask', world: b }]),
+    { ap: 2, turn: 0 },
+  );
 }
 type Game = ReturnType<typeof initial>['game'];
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
@@ -95,18 +95,13 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(Object.isFrozen(q.stamp.kind === 'committed' && q.stamp.revision)).toBe(true);
   });
   test('all five shared queries match the existing M5 adapter for the same complete builtin cells', () => {
-    const old = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+    const old = structuralCube(4);
     old.setCell(2, 1, 1, MAT.STONE, 70);
     old.setCell(1, 2, 1, MAT.WATER, 40);
     old.setCell(2, 2, 1, MAT.ICE, 10);
     old.setCell(0, 0, 0, MAT.GLASS, 50);
     const saved = old.snapshot(),
-      legacy = createTacticalSession3D({
-        worldId: 'parity',
-        gameRulesVersion: 'parity-1',
-        terrain: saved,
-        game: {},
-      }).queries();
+      legacy = createTacticalSession3D(tacticalInput('parity', 'parity-1', saved, {})).queries();
     const b = {
       ...block(r, cube(4)),
       packedCells: saved.packedCells,
@@ -327,7 +322,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     const s = session(),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place()] });
+    b.enqueue(fixtures.worldEdit(place()));
     expect(b.queries().stamp).toMatchObject({
       kind: 'preview',
       completedCommands: 0,
@@ -385,11 +380,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   test('a held slab reports constrained world identity without temporary structural anchor bits', () => {
     const s = session(initial([place()])),
       b = s.branch({ horizonTicks: 1 });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[0, 0, 0]], expiresAtTick: 2 },
-    });
+    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[0, 0, 0]], expiresAtTick: 2 }));
     finish(b);
     expect(b.queries().stamp.worldRulesVersion).toBe('reactive-world-2');
     expect(b.queries().fit({ box: cellBox }).blocker?.structure).toBe(255);
@@ -399,7 +390,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       saved = s.snapshot(),
       old = s.queries(),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place()] });
+    b.enqueue(fixtures.worldEdit(place()));
     finish(b);
     const preview = b.queries();
     s.commit(b);
@@ -535,13 +526,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
     b.enqueue({ kind: 'game', game: { ap: 0, turn: 0 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 0, y: 0, z: 0, energyQ: before.domains.world.block.energyQ[0] + 7 },
-      ],
-    });
+    b.enqueue(fixtures.worldEnergy(0, 0, 0, before.domains.world.block.energyQ[0] + 7));
     expect(() => finish(b)).toThrow(/Teammate trapped/);
     expect(s.snapshot()).toEqual(before);
     expect(b.progress().status).toBe('failed');
@@ -580,11 +565,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     const s = session(initial([place(0, 1, 0, MAT.WATER, 40)], 0, gridSize(1, 2, 1))),
       b = s.branch({ horizonTicks: 1 });
     expect(s.queries().support({ box: cellBox, maxDropQ: 0 }).distanceQ).toBeNull();
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: 0 }],
-    });
+    b.enqueue(fixtures.worldEnergy(0, 1, 0, 0));
     finish(b);
     expect(b.queries().support({ box: cellBox, maxDropQ: 0 }).surfaces[0].cell?.material).toBe(
       MAT.ICE,

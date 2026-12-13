@@ -69,12 +69,9 @@ function fixture(
 ) {
   expect(size.width * size.height * size.depth).toBeLessThanOrEqual(125);
   const w = fixtures.world(registry, size, edits, tick, holds);
-  const initial = {
-    worldId: 'transport-fixture',
-    gameRulesVersion: 'test-1',
-    domains: domains(registry, w),
-    game: { memory: null } as Game,
-  };
+  const initial = fixtures.sessionInput('transport-fixture', 'test-1', domains(registry, w), {
+    memory: null,
+  } as Game);
   const s = session(registry, initial, policy);
   return { s, initial, view: s.queries() };
 }
@@ -139,7 +136,7 @@ function observedTranslation(
     },
   });
   const b = f.s.branch({ horizonTicks: 0, ...(enabled ? { translation: { maxEntries } } : {}) });
-  b.enqueue({ kind: 'translate', domain: null, request });
+  b.enqueue(fixtures.worldTranslation(request));
   finish(b);
   return {
     ...f,

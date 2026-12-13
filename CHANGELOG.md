@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share session inputs, small structural worlds and main-world command
+  fixtures across tactical and reactive tests (#176).
+
 - Share chunked world setup, save types and GPU adapters while retaining
   separate CPU classes, size limits and save versions (#175).
 

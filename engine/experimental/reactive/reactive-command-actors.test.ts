@@ -50,19 +50,19 @@ function initial(
   dimensions = shape,
 ): ReactiveSessionInitial3D<Game> {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'command-actors',
-    gameRulesVersion: 'command-actors-game-1',
-    domains: domains(r, fixtures.world(r, dimensions, edits)),
-    game: { ap: 2, turn: 0, body: null },
-  };
+  return fixtures.sessionInput(
+    'command-actors',
+    'command-actors-game-1',
+    domains(r, fixtures.world(r, dimensions, edits)),
+    { ap: 2, turn: 0, body: null },
+  );
 }
 function finish(b: ReactiveBranch3D<Game>) {
   return fixtures.finishBranch(b, 7, 10000, 'Tiny command bound');
 }
 const move = (req = request): ReactiveSessionCommand3D<Game> => {
   expect(req.path.length).toBeLessThanOrEqual(8);
-  return { kind: 'translate', domain: null, request: req };
+  return fixtures.worldTranslation(req);
 };
 function fixture(
   edits = [place()],
@@ -444,7 +444,7 @@ describe('bounded isolated command observations', () => {
       expected = f.context.resolve(input);
     f.b.discard();
     const next = f.s.branch({ horizonTicks: 0 });
-    next.enqueue({ kind: 'edit', domain: null, edits: [place(3, 1)] });
+    next.enqueue(fixtures.worldEdit(place(3, 1)));
     finish(next);
     f.s.commit(next);
     expect(displace(f.c.beforeQueries(), f.c.queries(), f.c.translation()!).resolve(input)).toEqual(
@@ -565,18 +565,8 @@ describe('atomic command policy and continuation', () => {
       }),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 1, y: 1, z: 0, energyQ: input.domains.world.block.energyQ[5] + 256 },
-      ],
-    });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 },
-    });
+    b.enqueue(fixtures.worldEnergy(1, 1, 0, input.domains.world.block.energyQ[5] + 256));
+    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 }));
     b.enqueue({ kind: 'releaseHold', domain: null, id: 'lift' });
     b.enqueue(move({ cells: [[1, 1, 0]], path: [[1, 0, 0]] }));
     b.enqueue({
@@ -614,13 +604,7 @@ describe('atomic command policy and continuation', () => {
       balance = s.energyBalance(),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 2, y: 2, z: 2, energyQ: before.domains.world.block.energyQ[62] + 256 },
-      ],
-    });
+    b.enqueue(fixtures.worldEnergy(2, 2, 2, before.domains.world.block.energyQ[62] + 256));
     b.enqueue(move({ ...request, path: [[0, -1, 0]] }));
     expect(() => finish(b)).toThrow(/crushed/);
     expect(b.progress().status).toBe('failed');
@@ -705,11 +689,7 @@ describe('atomic command policy and continuation', () => {
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 },
-    });
+    b.enqueue(fixtures.worldHold({ id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 }));
     b.enqueue(move());
     expect(() => finish(b)).toThrow(/release the reactive hold/);
     expect(s.snapshot()).toEqual(before);
@@ -737,11 +717,7 @@ describe('atomic command policy and continuation', () => {
     let energyQ = s.snapshot().domains.world.block.energyQ[62];
     for (const amount of [256, 512, -128]) {
       energyQ += amount;
-      b.enqueue({
-        kind: 'edit',
-        domain: null,
-        edits: [{ kind: 'energy', x: 2, y: 2, z: 2, energyQ }],
-      });
+      b.enqueue(fixtures.worldEnergy(2, 2, 2, energyQ));
       b.enqueue({ kind: 'game', game: { ap: 1, turn: 0, body: null } });
     }
     b.enqueue(move());

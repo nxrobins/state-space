@@ -91,12 +91,10 @@ function initial(): ReactiveSessionInitial3D<Game> {
   const edits = [fixtures.place(0, 1, 0, MAT.SAND, 70)];
   const start = fixtures.world(registry, { width: 5, height: 2, depth: 1 }, edits, 3);
   const domains = createReactiveDomainsSnapshot3D(registry, start);
-  const stub = createReactiveSession3D(registry, {
-    worldId: 'worker-world',
-    gameRulesVersion: 'worker-game-1',
-    domains,
-    game: null,
-  });
+  const stub = createReactiveSession3D(
+    registry,
+    fixtures.sessionInput('worker-world', 'worker-game-1', domains, null),
+  );
   const view = stub.queries(),
     memory = captureReactiveMaterialTransportMemory3D(
       registry,
@@ -104,26 +102,21 @@ function initial(): ReactiveSessionInitial3D<Game> {
         { id: 'p', cell: [0, 1, 0], velocityQ: [1024, 0, 0] },
       ]),
     );
-  return {
-    worldId: 'worker-world',
-    gameRulesVersion: 'worker-game-1',
-    domains,
-    game: {
-      ap: 4,
-      label: 'original',
-      memory,
-      units: [
-        {
-          id: 'rider',
-          body: createReactiveBody3D(view, {
-            minQ: [256, 512, 256],
-            sizeQ: [512, 512, 512],
-            gravityQ: 0,
-          }),
-        },
-      ],
-    },
-  };
+  return fixtures.sessionInput('worker-world', 'worker-game-1', domains, {
+    ap: 4,
+    label: 'original',
+    memory,
+    units: [
+      {
+        id: 'rider',
+        body: createReactiveBody3D(view, {
+          minQ: [256, 512, 256],
+          sizeQ: [512, 512, 512],
+          gravityQ: 0,
+        }),
+      },
+    ],
+  });
 }
 const bus = () => createWorkerBus<ReactiveWorkerWire3D>();
 const resources: (() => void)[] = [];

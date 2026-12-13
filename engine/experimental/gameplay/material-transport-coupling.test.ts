@@ -5,10 +5,8 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 /** Real conservative edits plus inert material provenance; native physics is held. */
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 
 import { createMaterialTransport3D, applyMaterialTransport3D } from './material-transport.js';
 import {
@@ -34,23 +32,17 @@ holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type Game = { ap: number; rng: number; actor: number; wind: MaterialTransportMemory3D };
 type Command = { impulse: number };
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 function initial(material: number = MAT.SAND) {
-  const w = world();
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, material);
   if (material === MAT.STONE) w.setIntegrity(1, 1, 1, 0);
   const terrain = w.snapshot();
-  return {
-    worldId: 'wind-room',
-    gameRulesVersion: 'wind-game-1',
-    terrain,
-    game: {
-      ap: 3,
-      rng: 71,
-      actor: 0,
-      wind: capture(createMaterialTransport3D(terrain, [{ id: 'parcel', cell: [1, 1, 1] }])),
-    },
-  };
+  return tacticalInput('wind-room', 'wind-game-1', terrain, {
+    ap: 3,
+    rng: 71,
+    actor: 0,
+    wind: capture(createMaterialTransport3D(terrain, [{ id: 'parcel', cell: [1, 1, 1] }])),
+  });
 }
 function fixture(
   options: {
@@ -198,7 +190,7 @@ describe('material transport memory and complete-tick continuity', () => {
   });
   test('identical steam parcels follow original identities through a complete permutation', async () => {
     const s = initial(MAT.STEAM),
-      w = world();
+      w = structuralCube(4);
     w.restore(s.terrain);
     w.setCell(1, 2, 1, MAT.STEAM);
     s.terrain = w.snapshot();
@@ -222,7 +214,7 @@ describe('material transport memory and complete-tick continuity', () => {
   });
   test('solidification retires control while preserving the resulting material', async () => {
     const s = initial(MAT.WATER),
-      w = world();
+      w = structuralCube(4);
     w.restore(s.terrain);
     w.setEnergy(1, 1, 1, 0);
     s.terrain = w.snapshot();
@@ -249,7 +241,7 @@ describe('material transport memory and complete-tick continuity', () => {
   });
   test('condensation retains control velocity and refreshes material witnesses', async () => {
     const s = initial(MAT.STEAM),
-      w = world();
+      w = structuralCube(4);
     w.restore(s.terrain);
     w.setEnergy(1, 1, 1, 0);
     s.terrain = w.snapshot();
@@ -459,7 +451,7 @@ describe('atomic transport preparation in branches and workers', () => {
   });
   test('late actor rejection discards earlier parcel motion', () => {
     const s = initial(),
-      w = world();
+      w = structuralCube(4);
     w.restore(s.terrain);
     w.setCell(1, 1, 2, MAT.SAND);
     s.terrain = w.snapshot();
@@ -515,7 +507,7 @@ describe('atomic transport preparation in branches and workers', () => {
   });
   test('temporary structural holds still block controlled debris transport', () => {
     const s = initial(MAT.STONE),
-      w = world();
+      w = structuralCube(4);
     w.restore(s.terrain);
     w.setIntegrity(1, 1, 1, 0);
     s.terrain = w.snapshot();

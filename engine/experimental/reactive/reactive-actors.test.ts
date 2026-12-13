@@ -5,7 +5,7 @@ import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny physical contacts only. Old M5/native/GPU runtime stays trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 
 import { createTerrainBody3D, stepTerrainBody3D } from '../terrain/terrain-body.js';
 import { createTacticalSession3D } from '../tactical-session.js';
@@ -54,17 +54,17 @@ const column = gridSize(1, 5, 1),
   capture = { motion: { maxEntries: 8192 } };
 function initial(edits: ReactiveMaterialEdit3D[] = [], shape = column, tick = 0, registry = r) {
   expect(shape.width * shape.height * shape.depth + 1).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'actors',
-    gameRulesVersion: 'actors-game-1',
-    domains: domains(registry, fixtures.world(registry, shape, edits, tick), [
+  return fixtures.sessionInput(
+    'actors',
+    'actors-game-1',
+    domains(registry, fixtures.world(registry, shape, edits, tick), [
       {
         id: 'flask',
         world: world(registry, block(registry, cube(1)), tick),
       },
     ]),
-    game: { ap: 2 },
-  };
+    { ap: 2 },
+  );
 }
 function finish<T extends { ap: number }>(b: ReactiveBranch3D<T>) {
   return fixtures.finishBranch(b, 7, 10000, 'Tiny work bound');
@@ -140,15 +140,10 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
       }
   });
   test('X Z Y ordering and fractional travel exactly match the existing M5 adapter', () => {
-    const old = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+    const old = structuralCube(4);
     old.setCell(2, 1, 1, MAT.STONE, 70);
     const saved = old.snapshot(),
-      q = createTacticalSession3D({
-        worldId: 'old',
-        gameRulesVersion: 'g',
-        terrain: saved,
-        game: {},
-      }).queries();
+      q = createTacticalSession3D(tacticalInput('old', 'g', saved, {})).queries();
     const modern = session(r, initial([place(2, 1, 1)], cube(4))).queries(),
       input = { minQ: vec(1.25, 1.25, 1.25), sizeQ: vec(0.5, 0.5, 0.5), gravityQ: 0 };
     const a = stepTerrainBody3D(q, createTerrainBody3D(q, input), { impulseQ: vec(2, 2, 2) }),
@@ -162,7 +157,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
     const s = session(r, initial([place(0, 2)])),
       a = body(s.queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1) }),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place(0, 2, 0, MAT.AIR)] });
+    b.enqueue(fixtures.worldEdit(place(0, 2, 0, MAT.AIR)));
     finish(b);
     s.commit(b);
     const out = step(s.queries(), a);
@@ -213,11 +208,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
     const s = session(r, initial([place(0, 2)])),
       a = body(s.queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1) }),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 2 },
-    });
+    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 2 }));
     finish(b);
     s.commit(b);
     expect(s.queries().stamp.worldRulesVersion).toBe('reactive-world-2');
@@ -410,11 +401,7 @@ describe('causal response to actual reactive physics', () => {
         },
       );
     const b = s.branch({ horizonTicks: 2, ...capture });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 1 },
-    });
+    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 1 }));
     finish(b);
     s.commit(b);
     expect(moves).toEqual([
