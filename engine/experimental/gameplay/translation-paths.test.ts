@@ -1,4 +1,5 @@
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { liftAndTurn, outAndBack, twoStepsX } from '../../test-support/translation-routes.js';
 /** Edit-only regressions. All real material steps and support solves are trapped. */
 import { describe, expect, test, vi } from 'vitest';
 import { MAT, ENERGY_SCALE } from '../3d.js';
@@ -142,11 +143,7 @@ describe('canonical translation receipt expansion', () => {
           [4, 3, 3],
           [2, 3, 3],
         ],
-        path: [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
+        path: liftAndTurn(),
       },
       r = exact(w.snapshot(), req);
     expect(translate(w.snapshot(), { ...req, cells: [...req.cells].reverse() })).toEqual(r);
@@ -160,10 +157,7 @@ describe('canonical translation receipt expansion', () => {
     const before = seed(),
       r = exact(before, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       });
     expect(r.snapshot).toEqual(before);
     expect(r.receipt.editedCells).toHaveLength(0);
@@ -185,10 +179,7 @@ describe('canonical translation receipt expansion', () => {
       const before = w.snapshot(),
         r = exact(before, {
           ...request,
-          path: [
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
+          path: twoStepsX(),
           displacement: 'mobile',
         });
       expect(at(r.snapshot, index([3, 3, 3]))).toEqual(at(before, index([4, 3, 3])));
@@ -229,10 +220,7 @@ describe('canonical translation receipt expansion', () => {
         w.snapshot(),
         {
           ...request,
-          path: [
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
+          path: twoStepsX(),
         },
       ],
       [seed(), { ...request, path: Array(5).fill([0, -1, 0]) }],
@@ -259,10 +247,7 @@ describe('canonical translation receipt expansion', () => {
   test('late overflow clears the whole path prefix while retaining complete counts and state', () => {
     const req: TranslationRequest3D = {
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       },
       complete = translate(seed(), req, { maxEntries: 7 }),
       overflow = translate(seed(), req, { maxEntries: 6 });

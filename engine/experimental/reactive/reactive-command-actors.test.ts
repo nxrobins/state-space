@@ -1,4 +1,10 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import {
+  liftAndTurn,
+  outAndBack,
+  turnFromXToZ,
+  twoStepsX,
+} from '../../test-support/translation-routes.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { createReactiveTranslationMovementAccess3D as expand } from './reactive-translation-motion.js';
 /** Tiny executed-command contacts. Native and old M5 stepping remain trapped. */
@@ -165,11 +171,7 @@ describe('reactive controlled material and actors', () => {
   test('multi-axis carry tracks the original selected support across each real pass', () => {
     const f = fixture(undefined, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
+        path: liftAndTurn(),
       }),
       out = f.context.resolve(f.make());
     expect(out.status).toBe('resolved');
@@ -181,10 +183,7 @@ describe('reactive controlled material and actors', () => {
   test('an out-and-back route retains transient carry and pushes despite equal terrain', () => {
     const f = fixture(undefined, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       }),
       input = f.make(),
       out = f.context.resolve(input);
@@ -227,10 +226,7 @@ describe('reactive controlled material and actors', () => {
   test('support arriving underneath an actor can carry on the next complete pass', () => {
     const f = fixture(undefined, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
+        path: twoStepsX(),
       }),
       input = f.make(vec(3.25, 1.5, 2.25)),
       out = f.context.resolve(input);
@@ -355,10 +351,7 @@ describe('bounded isolated command observations', () => {
     });
     const twice = fixture(undefined, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [0, 0, 1],
-        ],
+        path: turnFromXToZ(),
       }),
       actor = twice.make();
     expect(twice.context.resolve(actor, { maxCarryEntries: 3 })).toMatchObject({
@@ -709,10 +702,7 @@ describe('atomic command policy and continuation', () => {
     b.enqueue(
       move({
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       }),
     );
     b.advance(1);
