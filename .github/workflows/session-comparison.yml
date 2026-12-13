@@ -1,0 +1,73 @@
+name: Session fixture comparison
+on:
+  push:
+    branches: [codex/session-inputs-paired]
+permissions:
+  contents: read
+jobs:
+  paired:
+    name: Session fixture timing on one runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 519309980fef05ebf388bb736d8a80a18163ffe6
+          path: prior
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 7a00490943bdba4d9c28f954093690a4a0f70f72
+          path: revised
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Prepare both revisions serially
+        run: |
+          for dir in prior revised; do
+            (
+              cd "$dir"
+              git rev-parse HEAD
+              uv sync --locked
+              npm ci
+              npm run build:sdk
+            )
+          done
+      - name: Pass 1 (prior)
+        working-directory: prior
+        run: |
+          echo "Session timing 1 $(git rev-parse HEAD)"
+          node scripts/verify_checks.mjs --suite unit
+      - name: Pass 2 (revised)
+        working-directory: revised
+        run: |
+          echo "Session timing 2 $(git rev-parse HEAD)"
+          node scripts/verify_checks.mjs --suite unit
+      - name: Pass 3 (revised)
+        working-directory: revised
+        run: |
+          echo "Session timing 3 $(git rev-parse HEAD)"
+          node scripts/verify_checks.mjs --suite unit
+      - name: Pass 4 (prior)
+        working-directory: prior
+        run: |
+          echo "Session timing 4 $(git rev-parse HEAD)"
+          node scripts/verify_checks.mjs --suite unit
+      - name: Save both sets of receipts even if a check stops
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: session-test-comparison
+          path: |
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
+          if-no-files-found: warn
