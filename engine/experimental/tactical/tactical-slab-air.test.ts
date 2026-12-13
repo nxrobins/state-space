@@ -1,11 +1,11 @@
+import { slabTests, slabController, editInitial } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Air application rules on inert material ticks; actual actor geometry resolution. */
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import {
   createSlabInitial,
-  createSlabPolicy,
   createSlabSession,
   prepareSlabCommand,
   readSlabCommand,
@@ -14,32 +14,18 @@ import {
   SLAB_AIR_IMPULSES,
   type SlabAirCommand,
 } from '../../../examples/tactical-slab/scenario.js';
-import { createSlabController } from '../../../examples/tactical-slab/controller.js';
-import { createTacticalSessionCore3D } from './tactical-session-core.js';
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
 
 import { delayedMotionDrivers } from '../../test-support/motion-driver.js';
 import { MAT } from '../3d.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
+const test = slabTests(fixture);
 const Q = 1024,
   air: SlabAirCommand = { kind: 'air', unit: 'scout', direction: 'up' };
 function fixture(
   initial = createSlabInitial(),
   options: { pause?: Promise<void>; failTick?: number } = {},
 ) {
-  const { factory, counts } = delayedMotionDrivers(options);
-  const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
-    controller = createSlabController(session);
-  return {
-    session,
-    controller,
-    counts,
-    async close() {
-      await controller.close();
-      const { closed, made } = counts();
-      expect(closed).toBe(made);
-    },
-  };
+  return slabController(initial, delayedMotionDrivers(options));
 }
 async function ready(f: ReturnType<typeof fixture>, command: unknown = air, horizon = 1) {
   const ticket = f.controller.request(command, horizon),
@@ -50,12 +36,7 @@ async function ready(f: ReturnType<typeof fixture>, command: unknown = air, hori
 }
 const until = waitForBoundary('Expected inert boundary.');
 function obstacle(x: number, y: number, z: number) {
-  const initial = createSlabInitial(),
-    w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
-  w.restore(initial.terrain);
-  w.setCell(x, y, z, MAT.STONE);
-  initial.terrain = w.snapshot();
-  return initial;
+  return editInitial((w) => w.setCell(x, y, z, MAT.STONE));
 }
 describe('worker-ready air assistance application', () => {
   test('game v4 retains five immutable fixed impulses and owned normalized commands', () => {
@@ -90,29 +71,30 @@ describe('worker-ready air assistance application', () => {
       expect(() => readSlabRequest(air, ticks)).toThrow();
     expect(readSlabRequest({ kind: 'wait' }, 0).horizonTicks).toBe(0);
   });
-  test('invalid local air input preserves a ready prior candidate and committed state', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('invalid local air input preserves a ready prior candidate and committed state', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       previous = await ready(f, { kind: 'lift' }, 0);
     expect(() => f.controller.request(air, 0)).toThrow(/at least one/);
     expect(f.controller.state.readyId).toBe(previous.ticket.id);
     expect(f.session.snapshot()).toEqual(before);
     f.controller.commit(previous.ticket);
-    await f.close();
   });
-  test('worker preparation independently rejects zero ticks before spending resources', async () => {
-    const f = fixture(),
-      b = f.session.branch({ horizonTicks: 0 }),
+  test('worker preparation independently rejects zero ticks before spending resources', async ({
+    f,
+  }) => {
+    const b = f.session.branch({ horizonTicks: 0 }),
       before = b.inspect();
     expect(() => prepareSlabCommand(b, air)).toThrow(/at least one/);
     expect(b.inspect()).toEqual(before);
     expect(f.counts().made).toBe(0);
     b.discard();
-    await f.close();
   });
-  test('preparation stages AP and one intent without moving or publishing actors', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('preparation stages AP and one intent without moving or publishing actors', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       b = f.session.branch({ horizonTicks: 2 });
     prepareSlabCommand(b, air);
     const staged = b.inspect();
@@ -124,11 +106,11 @@ describe('worker-ready air assistance application', () => {
     expect(f.session.snapshot()).toEqual(before);
     expect(() => f.session.commit(b)).toThrow(/horizon/);
     b.discard();
-    await f.close();
   });
-  test('the impulse applies once at the first complete tick then saved gravity continues', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('the impulse applies once at the first complete tick then saved gravity continues', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       b = f.session.branch({ horizonTicks: 3 });
     prepareSlabCommand(b, air);
     for (const [velocity, position] of [
@@ -148,7 +130,6 @@ describe('worker-ready air assistance application', () => {
     const saved = f.session.commit(b).snapshot;
     expect(saved.game.units.every((u) => u.body.step === 3)).toBe(true);
     expect(saved.accounting).toEqual(before.accounting);
-    await f.close();
   });
   test('both units and every direction use the same bounded command with one AP cost', async () => {
     for (const unit of ['rider', 'scout'] as const)
@@ -223,9 +204,10 @@ describe('worker-ready air assistance application', () => {
     expect(preview.game.ap).toBe(2);
     await g.close();
   });
-  test('pending intents cannot be saved committed or overwritten by another prepared action', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('pending intents cannot be saved committed or overwritten by another prepared action', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       b = f.session.branch({ horizonTicks: 0 });
     b.setGame({ ...before.game, pendingAir: air });
     expect(() => f.session.commit(b)).toThrow(/pending/);
@@ -239,11 +221,11 @@ describe('worker-ready air assistance application', () => {
     expect(() =>
       createSlabSession({ ...before, game: { ...before.game, pendingAir: air } }),
     ).toThrow(/pending/);
-    await f.close();
   });
-  test('v1 and malformed v2 saves reject atomically without replacing the ready candidate', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('v1 and malformed v2 saves reject atomically without replacing the ready candidate', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       { ticket } = await ready(f);
     const old = {
       ...before,
@@ -259,16 +241,15 @@ describe('worker-ready air assistance application', () => {
     expect(f.session.snapshot()).toEqual(before);
     expect(f.controller.state.readyId).toBe(ticket.id);
     f.controller.commit(ticket);
-    await f.close();
   });
-  test('a malformed staged intent cannot be laundered by clearing it during advancement', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('a malformed staged intent cannot be laundered by clearing it during advancement', async ({
+    f,
+  }) => {
+    const before = f.session.snapshot(),
       b = f.session.branch({ horizonTicks: 1 });
     b.setGame({ ...before.game, pendingAir: { ...air, unit: 'unknown' } as never });
     await expect(b.advance(1)).rejects.toThrow(/air/);
     expect(f.session.snapshot()).toEqual(before);
-    await f.close();
   });
   test('second-tick failure discards private actor motion and staged AP together', async () => {
     const f = fixture(createSlabInitial(), { failTick: 2 }),
@@ -292,15 +273,13 @@ describe('worker-ready air assistance application', () => {
     expect(f.session.snapshot()).toEqual(before);
     await f.close();
   });
-  test('a changed revision invalidates an otherwise complete air preview', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
+  test('a changed revision invalidates an otherwise complete air preview', async ({ f }) => {
+    const before = f.session.snapshot(),
       { ticket } = await ready(f);
     f.controller.restore(before);
     const latest = f.session.snapshot();
     expect(() => f.controller.commit(ticket)).toThrow(/revision/);
     expect(f.session.snapshot()).toEqual(latest);
-    await f.close();
   });
   test('complete midair saves preserve velocity and exact subsequent continuation', async () => {
     const a = fixture(),

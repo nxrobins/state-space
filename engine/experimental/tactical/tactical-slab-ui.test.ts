@@ -1,8 +1,9 @@
+import { slabTests, slabSession, traceSlab } from '../../test-support/slab-fixture.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** UI/transport scheduling with inert drivers and mock DOM/GPU ports only. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import {
   createSlabUIModel,
   parseSlabSave,
@@ -17,31 +18,26 @@ import * as hostPorts from '../../../examples/tactical-slab/ui-host.js';
 import { mountSlabUI } from '../../../examples/tactical-slab/ui-app.js';
 import {
   createSlabInitial,
-  createSlabPolicy,
   prepareSlabCommand,
   type SlabGame,
   type SlabCommand,
 } from '../../../examples/tactical-slab/scenario.js';
-import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerClient3D } from './tactical-worker-client.js';
 import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
 import { projectTacticalPoint3D, type TacticalRenderer3D } from '../tactical-renderer.js';
 
 import { motionDrivers } from '../../test-support/motion-driver.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
+const test = slabTests(fixture);
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 const until = waitForBoundary('Expected asynchronous boundary did not arrive.');
 async function fixture() {
-  const { factory: driver, counts } = motionDrivers();
-  const session = createTacticalSessionCore3D(
-    createSlabInitial(),
-    driver,
-    createSlabPolicy(),
-    async () => {},
-  );
+  const { session, counts, steps } = slabSession(createSlabInitial(), motionDrivers());
+  const events: unknown[] = [];
+  traceSlab(() => [session.snapshot(), counts(), events]);
   type Message = { kind: string; payload: unknown };
   let serverReceive = (_: unknown) => {},
     clientReceive = (_: unknown) => {},
@@ -52,6 +48,7 @@ async function fixture() {
   const server = createTacticalWorkerHost3D<SlabGame, SlabCommand>(
     {
       send(value) {
+        events.push(['reply', structuredClone(value)]);
         if ((value as Message).kind === hold) held.push(structuredClone(value));
         else queueMicrotask(() => clientReceive(structuredClone(value)));
       },
@@ -71,6 +68,7 @@ async function fixture() {
     {
       send(value) {
         sent.push(structuredClone(value) as Message);
+        events.push(['send', sent.at(-1)]);
         queueMicrotask(() => serverReceive(structuredClone(value)));
       },
       subscribe(fn, error) {
@@ -93,18 +91,22 @@ async function fixture() {
     guard,
     sent,
     held,
-    steps: () => counts().steps,
+    steps,
     hold(kind: string) {
+      events.push(['hold', kind]);
       hold = kind;
     },
     release() {
+      events.push('release');
       hold = null;
       for (const reply of held.splice(0)) queueMicrotask(() => clientReceive(reply));
     },
     fail() {
+      events.push('disconnect');
       failed(Error('connection failed'));
     },
     async close() {
+      events.push(['close', held.length]);
       hold = null;
       for (const reply of held.splice(0)) clientReceive(reply);
       try {
@@ -118,9 +120,10 @@ async function fixture() {
 }
 
 describe('worker-owned tactical UI state', () => {
-  test('wind preview and A/B expose saved controls only at the displayed boundary', async () => {
-    const f = await fixture(),
-      saved = f.model.save();
+  test('wind preview and A/B expose saved controls only at the displayed boundary', async ({
+    f,
+  }) => {
+    const saved = f.model.save();
     expect(await f.model.preview({ kind: 'wind', parcel: 'steam', direction: 'east' }, 0)).toBe(
       'ready',
     );
@@ -133,10 +136,8 @@ describe('worker-owned tactical UI state', () => {
     await f.model.commit();
     expect(JSON.parse(f.model.save()).game.wind.cycle).toBe(1);
     expect(f.steps()).toBe(0);
-    await f.close();
   });
-  test('worker-owned drift continues saved momentum after restore', async () => {
-    const f = await fixture();
+  test('worker-owned drift continues saved momentum after restore', async ({ f }) => {
     await f.model.preview({ kind: 'wind', parcel: 'steam', direction: 'east' }, 0);
     await f.model.commit();
     const saved = f.model.save();
@@ -149,10 +150,8 @@ describe('worker-owned tactical UI state', () => {
     expect(f.model.view().observation.wind).toEqual(preview);
     await f.model.commit();
     expect(f.model.view().committedAP).toBe(1);
-    await f.close();
   });
-  test('initializes from one five-query batch and no physical work', async () => {
-    const f = await fixture();
+  test('initializes from one five-query batch and no physical work', async ({ f }) => {
     expect(f.steps()).toBe(0);
     expect(f.sent.filter((m) => m.kind === 'query')).toHaveLength(1);
     expect(f.model.view()).toMatchObject({
@@ -162,11 +161,11 @@ describe('worker-owned tactical UI state', () => {
       committedRevision: 0,
     });
     expect(f.model.scene().actors).toBe(2);
-    await f.close();
   });
-  test('zero-tick lift previews changed cover and rider while preserving committed save', async () => {
-    const f = await fixture(),
-      save = f.model.save();
+  test('zero-tick lift previews changed cover and rider while preserving committed save', async ({
+    f,
+  }) => {
+    const save = f.model.save();
     expect(await f.model.preview({ kind: 'lift' }, 0)).toBe('ready');
     expect(f.model.save()).toBe(save);
     expect(f.model.view()).toMatchObject({
@@ -179,19 +178,19 @@ describe('worker-owned tactical UI state', () => {
     expect(f.model.view().observation.firingLine).toBe('open');
     f.model.show('preview');
     expect(f.model.view().observation.units[0].body.minQ[1]).toBe(2304);
-    await f.close();
   });
-  test('default horizon requests two exact ticks through the injected inert worker driver', async () => {
-    const f = await fixture();
+  test('default horizon requests two exact ticks through the injected inert worker driver', async ({
+    f,
+  }) => {
     expect(await f.model.preview({ kind: 'wait' })).toBe('ready');
     expect(f.steps()).toBe(2);
     expect(f.model.view()).toMatchObject({ horizon: 2, displayedTick: 2, baseTick: 0 });
     recordComparison('driver-ui', [f.steps(), f.model.view()]);
-    await f.close();
   });
-  test('air preview uses the worker reducer supports A/B and publishes only after commit acknowledgement', async () => {
-    const f = await fixture(),
-      save = f.model.save(),
+  test('air preview uses the worker reducer supports A/B and publishes only after commit acknowledgement', async ({
+    f,
+  }) => {
+    const save = f.model.save(),
       startY = f.model.view().observation.units[1].body.minQ[1];
     expect(await f.model.preview({ kind: 'air', unit: 'scout', direction: 'up' }, 2)).toBe('ready');
     expect(f.model.save()).toBe(save);
@@ -211,10 +210,10 @@ describe('worker-owned tactical UI state', () => {
     expect(saved.game.ap).toBe(2);
     expect(saved.game.pendingAir).toBeNull();
     expect(saved.game.units[1].body.velocityQ[1]).toBe(-384);
-    await f.close();
   });
-  test('zero-tick air and v1 imports retain a current candidate without worker mutations', async () => {
-    const f = await fixture();
+  test('zero-tick air and v1 imports retain a current candidate without worker mutations', async ({
+    f,
+  }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     const scene = f.model.scene(),
       save = f.model.save(),
@@ -229,11 +228,11 @@ describe('worker-owned tactical UI state', () => {
     expect(f.model.scene()).toBe(scene);
     expect(f.model.save()).toBe(save);
     expect(f.model.view().canCommit).toBe(true);
-    await f.close();
   });
-  test('discarding a delayed air result retains acknowledged actors AP and velocity', async () => {
-    const f = await fixture(),
-      save = f.model.save();
+  test('discarding a delayed air result retains acknowledged actors AP and velocity', async ({
+    f,
+  }) => {
+    const save = f.model.save();
     f.hold('preview');
     const pending = f.model.preview({ kind: 'air', unit: 'scout', direction: 'east' }, 2);
     await until(() => f.held.length === 1);
@@ -242,10 +241,8 @@ describe('worker-owned tactical UI state', () => {
     expect(await pending).toBe('cancelled');
     expect(f.model.save()).toBe(save);
     expect(f.model.view().mode).toBe('committed');
-    await f.close();
   });
-  test('invalid commands and horizons preserve the ready candidate and save', async () => {
-    const f = await fixture();
+  test('invalid commands and horizons preserve the ready candidate and save', async ({ f }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     const scene = f.model.scene(),
       save = f.model.save();
@@ -255,11 +252,11 @@ describe('worker-owned tactical UI state', () => {
     expect(f.model.scene()).toBe(scene);
     expect(f.model.save()).toBe(save);
     expect(f.model.view().canCommit).toBe(true);
-    await f.close();
   });
-  test('coalesces rapid guarded intents to the latest one without dispatching older commands', async () => {
-    const f = await fixture(),
-      gate = deferred<void>();
+  test('coalesces rapid guarded intents to the latest one without dispatching older commands', async ({
+    f,
+  }) => {
+    const gate = deferred<void>();
     f.guard.mockReturnValueOnce(gate.promise);
     const a = f.model.preview({ kind: 'heat', deltaQ: 1 }, 0),
       b = f.model.preview({ kind: 'wait' }, 0),
@@ -269,10 +266,10 @@ describe('worker-owned tactical UI state', () => {
     expect(await a).toBe('superseded');
     expect(await c).toBe('ready');
     expect(f.sent.filter((m) => m.kind === 'preview')).toHaveLength(1);
-    await f.close();
   });
-  test('waits for an old query to finish before dispatching its replacement and suppresses stale display', async () => {
-    const f = await fixture();
+  test('waits for an old query to finish before dispatching its replacement and suppresses stale display', async ({
+    f,
+  }) => {
     f.hold('query-preview');
     const a = f.model.preview({ kind: 'lift' }, 0);
     await until(() => f.held.length === 1);
@@ -283,11 +280,9 @@ describe('worker-owned tactical UI state', () => {
     expect(await a).toBe('superseded');
     expect(await b).toBe('ready');
     expect(f.model.view().observation.firingLine).toBe('open');
-    await f.close();
   });
-  test('discarding a delayed preview never publishes or spends its resources', async () => {
-    const f = await fixture(),
-      save = f.model.save();
+  test('discarding a delayed preview never publishes or spends its resources', async ({ f }) => {
+    const save = f.model.save();
     f.hold('preview');
     const pending = f.model.preview({ kind: 'lift' }, 0);
     await until(() => f.held.length === 1);
@@ -296,18 +291,14 @@ describe('worker-owned tactical UI state', () => {
     expect(await pending).toBe('cancelled');
     expect(f.model.save()).toBe(save);
     expect(f.model.view().mode).toBe('committed');
-    await f.close();
   });
-  test('discarding a ready preview rejects later commit', async () => {
-    const f = await fixture();
+  test('discarding a ready preview rejects later commit', async ({ f }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     f.model.discard();
     await expect(f.model.commit()).rejects.toThrow(/ready/);
-    await f.close();
   });
-  test('publishes commit state only after acknowledgement and rejects overlap', async () => {
-    const f = await fixture(),
-      save = f.model.save();
+  test('publishes commit state only after acknowledgement and rejects overlap', async ({ f }) => {
+    const save = f.model.save();
     await f.model.preview({ kind: 'lift' }, 0);
     f.hold('commit');
     const commit = f.model.commit();
@@ -324,11 +315,11 @@ describe('worker-owned tactical UI state', () => {
       mode: 'committed',
     });
     expect(JSON.parse(f.model.save()).game.units[0].body.minQ[1]).toBe(2304);
-    await f.close();
   });
-  test('lost commit reply reports uncertainty and keeps the last acknowledged save without retry', async () => {
-    const f = await fixture(),
-      save = f.model.save();
+  test('lost commit reply reports uncertainty and keeps the last acknowledged save without retry', async ({
+    f,
+  }) => {
+    const save = f.model.save();
     await f.model.preview({ kind: 'lift' }, 0);
     f.hold('commit');
     const pending = f.model.commit(),
@@ -343,10 +334,10 @@ describe('worker-owned tactical UI state', () => {
     });
     expect(f.model.save()).toBe(save);
     expect(f.sent.filter((m) => m.kind === 'commit')).toHaveLength(1);
-    await f.close();
   });
-  test('inspection failure after commit retains the acknowledged save and labels the older display', async () => {
-    const f = await fixture();
+  test('inspection failure after commit retains the acknowledged save and labels the older display', async ({
+    f,
+  }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     f.hold('query');
     const pending = f.model.commit(),
@@ -360,10 +351,8 @@ describe('worker-owned tactical UI state', () => {
       uncertain: false,
     });
     expect(JSON.parse(f.model.save()).game.ap).toBe(2);
-    await f.close();
   });
-  test('invalid saves are atomic and retain a candidate', async () => {
-    const f = await fixture();
+  test('invalid saves are atomic and retain a candidate', async ({ f }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     const scene = f.model.scene(),
       save = f.model.save();
@@ -377,11 +366,11 @@ describe('worker-owned tactical UI state', () => {
     expect(f.model.scene()).toBe(scene);
     expect(f.model.save()).toBe(save);
     expect(f.model.view().canCommit).toBe(true);
-    await f.close();
   });
-  test('restores a complete save through the worker and invalidates the candidate', async () => {
-    const f = await fixture(),
-      original = f.model.save();
+  test('restores a complete save through the worker and invalidates the candidate', async ({
+    f,
+  }) => {
+    const original = f.model.save();
     await f.model.preview({ kind: 'lift' }, 0);
     await f.model.commit();
     await f.model.preview({ kind: 'heat', deltaQ: 1 }, 0);
@@ -393,19 +382,17 @@ describe('worker-owned tactical UI state', () => {
       observation: { firingLine: 'open' },
     });
     expect(JSON.parse(f.model.save()).game).toEqual(JSON.parse(original).game);
-    await f.close();
   });
-  test('a reactivated runtime hold blocks commit before transmission and retains the ready candidate', async () => {
-    const f = await fixture();
+  test('a reactivated runtime hold blocks commit before transmission and retains the ready candidate', async ({
+    f,
+  }) => {
     await f.model.preview({ kind: 'lift' }, 0);
     f.guard.mockRejectedValueOnce(Error('held'));
     await expect(f.model.commit()).rejects.toThrow(/held/);
     expect(f.sent.some((m) => m.kind === 'commit')).toBe(false);
     expect(f.model.view().canCommit).toBe(true);
-    await f.close();
   });
-  test('close waits through an in-flight query and suppresses its result', async () => {
-    const f = await fixture();
+  test('close waits through an in-flight query and suppresses its result', async ({ f }) => {
     f.hold('query-preview');
     const pending = f.model.preview({ kind: 'lift' }, 0);
     await until(() => f.held.length === 1);
@@ -414,11 +401,9 @@ describe('worker-owned tactical UI state', () => {
     expect(await pending).toBe('closed');
     await closed;
     expect(f.model.view().status).toBe('closed');
-    await f.close();
   });
-  test('failed UI cancels active work and resolves the waiting intent', async () => {
-    const f = await fixture(),
-      gate = deferred<void>();
+  test('failed UI cancels active work and resolves the waiting intent', async ({ f }) => {
+    const gate = deferred<void>();
     f.guard.mockReturnValueOnce(gate.promise);
     const a = f.model.preview({ kind: 'lift' }, 0),
       b = f.model.preview({ kind: 'wait' }, 0);
@@ -427,11 +412,11 @@ describe('worker-owned tactical UI state', () => {
     expect(await a).toBe('failed');
     expect(await b).toBe('failed');
     expect(f.sent.some((m) => m.kind === 'preview')).toBe(false);
-    await f.close();
   });
-  test('view inspection and parsed save results cannot mutate stored or rendered state', async () => {
-    const f = await fixture(),
-      save = f.model.save(),
+  test('view inspection and parsed save results cannot mutate stored or rendered state', async ({
+    f,
+  }) => {
+    const save = f.model.save(),
       view = f.model.view();
     view.observation.units[0].body.minQ[0] = 0;
     const cell = f.model.inspectCell(2, 5, 2);
@@ -441,7 +426,6 @@ describe('worker-owned tactical UI state', () => {
     parseSlabSave(save).game.ap = 0;
     expect(f.model.save()).toBe(save);
     expect(f.model.view().observation.units[0].body.minQ[0]).toBe(2304);
-    await f.close();
   });
 });
 
@@ -762,78 +746,103 @@ describe('explicit startup and cleanup', () => {
 });
 
 describe('DOM adapter remains inert behind the hold', () => {
-  test('air and wind controls dispatch selections and horizon through the existing UI model', async () => {
-    const f = await fixture(),
-      context = { configure: vi.fn(), unconfigure: vi.fn() };
-    class Element extends EventTarget {
-      textContent = '';
-      disabled = false;
-      value = '';
-      dataset: { command?: string } = {};
+  class Control extends EventTarget {
+    textContent = '';
+    disabled = false;
+    value = '';
+    dataset: { command?: string } = {};
+  }
+  const controls = [
+    'scene',
+    'message',
+    'start',
+    'stop',
+    'commit',
+    'discard',
+    'compare',
+    'reset',
+    'save',
+    'import',
+    'inspect',
+  ];
+  function panelDocument<E extends Control>(elements: Map<string, E>, buttons: () => E[]) {
+    return Object.assign(new EventTarget(), {
+      baseURI: 'http://localhost/dist/tactical-slab/index.html',
+      getElementById: (id: string) => elements.get(id),
+      querySelectorAll: buttons,
+    });
+  }
+
+  function canvasPanel(extra: string[] = []) {
+    const context = { configure: vi.fn(), unconfigure: vi.fn() };
+    class Element extends Control {
       replaceChildren = vi.fn();
       getContext() {
         return context;
       }
     }
     const ids = [
-      'scene',
-      'message',
-      'start',
-      'stop',
-      'commit',
-      'discard',
-      'compare',
-      'reset',
-      'save',
-      'import',
-      'inspect',
+      ...controls,
       'boundary',
       'resources',
       'consequences',
       'parcels',
       'units',
       'status',
-      'air-unit',
-      'air-direction',
-      'wind-parcel',
-      'wind-direction',
-      'horizon',
+      ...extra,
     ];
-    const elements = new Map(ids.map((id) => [id, new Element()])),
-      button = new Element();
-    button.dataset.command = 'air';
-    elements.get('air-unit')!.value = 'scout';
-    elements.get('air-direction')!.value = 'east';
-    elements.get('horizon')!.value = '1';
-    const document = Object.assign(new EventTarget(), {
-      baseURI: 'http://localhost/dist/tactical-slab/index.html',
-      getElementById: (id: string) => elements.get(id),
-      querySelectorAll: () => [button],
-      createElement: () => new Element(),
-    });
+    const elements = new Map(ids.map((id) => [id, new Element()]));
+    const buttons: Element[] = [];
+    const document = Object.assign(
+      panelDocument(elements, () => [...buttons]),
+      {
+        createElement: () => new Element(),
+      },
+    );
     const window = Object.assign(new EventTarget(), {
       fetch: vi.fn(),
-      requestAnimationFrame: vi.fn(() => 1),
+      requestAnimationFrame: vi.fn(),
       cancelAnimationFrame: vi.fn(),
-      setInterval: vi.fn(() => 1),
+      setInterval: vi.fn(),
       clearInterval: vi.fn(),
       ResizeObserver: class {
         observe() {}
         disconnect() {}
       },
     });
-    const runtime = {
-      model: f.model,
-      client: f.client,
-      device: {},
-      renderer: {},
-      close: async () => f.model.close(),
-    };
-    const open = vi
+    return { context, elements, buttons, document, window };
+  }
+
+  function stubRuntime(
+    f: Awaited<ReturnType<typeof fixture>>,
+    close = async () => f.model.close(),
+  ) {
+    const runtime = { model: f.model, client: f.client, device: {}, renderer: {}, close };
+    return vi
       .spyOn(hostPorts, 'openSlabUIRuntime')
       .mockResolvedValue(
         runtime as unknown as Awaited<ReturnType<typeof hostPorts.openSlabUIRuntime>>,
       );
+  }
+
+  test('air and wind controls dispatch selections and horizon through the existing UI model', async () => {
+    const f = await fixture();
+    const { document, window, elements, buttons } = canvasPanel([
+      'air-unit',
+      'air-direction',
+      'wind-parcel',
+      'wind-direction',
+      'horizon',
+    ]);
+    window.requestAnimationFrame.mockReturnValue(1);
+    window.setInterval.mockReturnValue(1);
+    const button = document.createElement();
+    buttons.push(button);
+    button.dataset.command = 'air';
+    elements.get('air-unit')!.value = 'scout';
+    elements.get('air-direction')!.value = 'east';
+    elements.get('horizon')!.value = '1';
+    const open = stubRuntime(f);
     let dispose: (() => Promise<void>) | undefined;
     try {
       dispose = mountSlabUI(
@@ -849,7 +858,7 @@ describe('DOM adapter remains inert behind the hold', () => {
           elements
             .get('units')!
             .replaceChildren.mock.calls.at(-1)
-            ?.some((p: Element) => p.textContent.includes('velocity [512, 0, 0]')) ?? false,
+            ?.some((p: Control) => p.textContent.includes('velocity [512, 0, 0]')) ?? false,
       );
       expect(f.model.view().horizon).toBe(1);
       expect(f.model.view().observation.units[1].body.minQ[0]).toBe(5888);
@@ -877,69 +886,21 @@ describe('DOM adapter remains inert behind the hold', () => {
     }
   });
   test('a canvas observer startup failure disposes partially acquired resources and permits retry', async () => {
-    const f = await fixture(),
-      context = { configure: vi.fn(), unconfigure: vi.fn() },
-      disconnect = vi.fn();
-    class Element extends EventTarget {
-      textContent = '';
-      disabled = false;
-      value = '';
-      dataset = {};
-      replaceChildren = vi.fn();
-      getContext() {
-        return context;
+    const f = await fixture();
+    const { context, elements, document, window } = canvasPanel();
+    const disconnect = vi.fn();
+    window.ResizeObserver = class {
+      observe() {
+        throw Error('observer failed');
       }
-    }
-    const ids = [
-      'scene',
-      'message',
-      'start',
-      'stop',
-      'commit',
-      'discard',
-      'compare',
-      'reset',
-      'save',
-      'import',
-      'inspect',
-      'boundary',
-      'resources',
-      'consequences',
-      'parcels',
-      'units',
-      'status',
-    ];
-    const elements = new Map(ids.map((id) => [id, new Element()]));
-    const document = Object.assign(new EventTarget(), {
-      baseURI: 'http://localhost/dist/tactical-slab/index.html',
-      getElementById: (id: string) => elements.get(id),
-      querySelectorAll: () => [],
-      createElement: () => new Element(),
-    });
-    const window = Object.assign(new EventTarget(), {
-      fetch: vi.fn(),
-      requestAnimationFrame: vi.fn(),
-      cancelAnimationFrame: vi.fn(),
-      setInterval: vi.fn(),
-      clearInterval: vi.fn(),
-      ResizeObserver: class {
-        observe() {
-          throw Error('observer failed');
-        }
-        disconnect() {
-          disconnect();
-        }
-      },
-    });
+      disconnect() {
+        disconnect();
+      }
+    };
     const close = vi.fn(async () => {
-        await f.model.close();
-      }),
-      runtime = { model: f.model, client: f.client, device: {}, renderer: {}, close };
-    const open = vi
-      .spyOn(hostPorts, 'openSlabUIRuntime')
-      .mockResolvedValue(
-        runtime as unknown as Awaited<ReturnType<typeof hostPorts.openSlabUIRuntime>>,
-      );
+      await f.model.close();
+    });
+    const open = stubRuntime(f, close);
     let dispose: (() => Promise<void>) | undefined;
     try {
       dispose = mountSlabUI(
@@ -960,32 +921,8 @@ describe('DOM adapter remains inert behind the hold', () => {
     }
   });
   test('mount binds controls without acquisition; blocked Start and teardown leave apps untouched', async () => {
-    class Element extends EventTarget {
-      textContent = '';
-      disabled = false;
-      value = '';
-      dataset = {};
-    }
-    const elements = new Map(
-      [
-        'scene',
-        'message',
-        'start',
-        'stop',
-        'commit',
-        'discard',
-        'compare',
-        'reset',
-        'save',
-        'import',
-        'inspect',
-      ].map((id) => [id, new Element()]),
-    );
-    const document = Object.assign(new EventTarget(), {
-      baseURI: 'http://localhost/dist/tactical-slab/index.html',
-      getElementById: (id: string) => elements.get(id),
-      querySelectorAll: () => [],
-    });
+    const elements = new Map(controls.map((id) => [id, new Control()]));
+    const document = panelDocument(elements, () => []);
     const requestAdapter = vi.fn(),
       Worker = vi.fn(),
       fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ blockRecovery: true }) }));
