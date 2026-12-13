@@ -63,6 +63,18 @@ jobs:
         run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 30 -- .venv/bin/python -B -m unittest tests.test_evidence_archive -v
       - name: Installed CPU package client
         run: uv run python -m scripts.verify_packages
+      - name: Record SDK observations on hosted runner
+        run: |
+          python - <<'PY'
+          import re, pathlib
+          header="import {createHash as traceHash} from 'node:crypto';\nconst traceLabel = import.meta.url.split('/').pop();\nfunction signature(v) {\n  const seen = new Map();\n  function encode(x) {\n    if (x === null || typeof x !== 'object')\n      return [typeof x, Object.is(x,-0) ? '-0' : typeof x === 'function' ? 'fn' : String(x)];\n    if (seen.has(x)) return ['ref',seen.get(x)];\n    seen.set(x,seen.size);\n    if (x instanceof RegExp) return ['regex',String(x)];\n    if (x instanceof Map || x instanceof Set) return [x.constructor.name,encode([...x])];\n    return [Object.getPrototypeOf(x)?.constructor?.name,\n      Object.keys(x).map(k => {\n        const d=Object.getOwnPropertyDescriptor(x,k);\n        return [k, 'value' in d ? encode(d.value) : ['accessor']];\n      })];\n  }\n  return traceHash('sha256').update(JSON.stringify(encode(v))).digest('hex');\n}\nlet traceIndex=0;\nfunction observe(line, obj, name, fn=obj[name]) {\n  const category = obj===assert ? 'assert' : 'sdk';\n  return (...args)=>{\n    const input = signature(args);\n    let output, error;\n    if(category==='assert' && name==='throws') {\n      const original=args[0];\n      args[0]=()=>{try{return original()} catch(e){error=[e.name,e.message];throw e}};\n    }\n    try {return output=Reflect.apply(fn,obj,args)}\n    catch(e) {error=[e.name,e.message];throw e}\n    finally {console.error('SdkTrace',traceLabel,++traceIndex,line,category,name,input,signature([output,error]))}\n  };\n}\n"
+          for file in ['check_reactive_materials_sdk.mjs','check_tactical_session_sdk.mjs']:
+              p=pathlib.Path('scripts')/file
+              def transform(i,s):
+                  s=re.sub(r'(?<![\w.])([\w.]+)\.(equal|deepEqual|throws|ok|advance|progress|result|cancel|commit|commitTick|commitTranslation|commitTransfer|snapshot|restore|prepareTick|prepareTranslation|prepareTransfer|request|branch|enqueue|energyBalance|inspect|movement|translation|beforeQueries|queries|hold|edit|close|resolve)\(',lambda m:f'observe({i}, {m[1]}, "{m[2]}")(',s)
+                  return re.sub(r'(?<![\w.])([a-z]\w*3D)\(',lambda m:f'observe({i}, undefined, "{m[1]}", {m[1]})(',s)
+              p.write_text(header+''.join(transform(i,s) for i,s in enumerate(p.read_text().splitlines(True),1)))
+          PY
       - name: Reactive continuation from the installed tarball
         run: |
           client=$(mktemp -d)
