@@ -1,3 +1,5 @@
+import { deferred } from '../../test-support/async-fixture.js';
+import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Clone-isolated worker transport with bounded synthetic execution history. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -5,14 +7,15 @@ import { MAT } from '../3d.js';
 
 import type { Wire } from './tactical-worker-wire.js';
 import type { TacticalSessionPolicy3D } from './tactical-session-view.js';
-import { workerFixture, type Game } from '../../test-support/tactical-worker-fixture.js';
+import type { Game } from '../../test-support/tactical-worker-fixture.js';
 import { motionJournalData } from './tactical-worker-motion.js';
 import { readMotionTraceDomain3D, type MotionJournal3D } from '../motion-trace.js';
 import { seed, observe, index } from '../terrain/terrain-motion.fixtures.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-const { fixture, commit, finish } = workerFixture('motion');
+const contract = captureContract('motion');
+const { fixture, commit, finish } = contract;
 
 describe('worker captured motion reports', () => {
   test('default capture stays disabled and requested zero-tick capture is complete and empty', async () => {
@@ -197,113 +200,34 @@ describe('worker captured motion reports', () => {
     expect(f.session.snapshot()).toEqual(before);
     await finish(f);
   });
-  test('copied foreign superseded and restored commit handles cannot authorize reads', async () => {
-    const f = fixture(),
-      other = fixture();
-    await f.client.ready;
-    await other.client.ready;
-    const old = await commit(f, 0);
-    expect(() => other.client.motion(old)).toThrow(/latest/);
-    expect(() => f.client.motion({ ...old })).toThrow(/latest/);
-    const latest = await commit(f, 0);
-    expect(() => f.client.motion(old)).toThrow(/latest/);
-    await f.client.restore(latest.snapshot);
-    expect(() => f.client.motion(latest)).toThrow(/latest/);
-    await finish(f);
-    await finish(other);
-  });
-  test('ordinary observation failures keep the acknowledged commit and ready preview usable', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    const next = f.client.request({ ap: 0 }, 0);
-    await next.result;
-    f.failRead(true);
-    await expect(f.client.motion(c)).rejects.toThrow(/unavailable/);
-    expect(f.client.state).toMatchObject({ status: 'ready', uncertain: false, readyId: next.id });
-    expect(f.client.snapshot()).toEqual(before);
-    f.failRead(false);
-    expect(await f.client.motion(c)).toEqual(f.latest().motion());
-    expect((await f.client.commit(next)).snapshot.game.ap).toBe(0);
-    await finish(f);
-  });
-  test('external revision changes reject reads without pretending cached state advanced', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.session.restore(f.session.snapshot());
-    await expect(f.client.motion(c)).rejects.toThrow(/Stale/);
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.client.state.uncertain).toBe(false);
-    await finish(f);
-  });
-  test('one pending motion request excludes other reads previews commits and restores', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      t = f.client.request({ ap: 0 }, 0);
-    await t.result;
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'motion') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
-    const pending = f.client.motion(c);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(() => f.client.motion(c)).toThrow(/idle/);
-    expect(() => f.client.changes(c)).toThrow(/idle/);
-    expect(() => f.client.commit(t)).toThrow(/idle/);
-    expect(() => f.client.request({ ap: 0 }, 0)).toThrow(/in flight/);
-    expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
-    f.deliver(held!);
-    await pending;
-    expect(f.client.state.readyId).toBe(t.id);
-    await finish(f);
-  });
-  test('timeout does not retry or mark an already acknowledged mutation uncertain', async () => {
-    vi.useFakeTimers();
-    const f = fixture({ timeout: 30 });
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'motion' ? null : m));
-    const pending = expect(f.client.motion(c)).rejects.toThrow(/timed out/);
-    await vi.advanceTimersByTimeAsync(31);
-    await pending;
-    expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.sent[0].filter((m) => m.kind === 'motion')).toHaveLength(1);
-    await finish(f);
-  });
-  test('close waits for a pending motion read and then revokes the handle', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      pending = f.client.motion(c),
-      close = f.client.close();
-    expect(f.closed[0]).toBe(false);
-    await pending;
-    await close;
-    expect(f.closed[0]).toBe(true);
-    expect(() => f.client.motion(c)).toThrow(/closed/);
-    await f.host.close();
-  });
+  test(
+    'copied foreign superseded and restored commit handles cannot authorize reads',
+    contract.staleHandles,
+  );
+  test(
+    'ordinary observation failures keep the acknowledged commit and ready preview usable',
+    contract.readFailure,
+  );
+  test(
+    'external revision changes reject reads without pretending cached state advanced',
+    contract.externalRevision,
+  );
+  test(
+    'one pending motion request excludes other reads previews commits and restores',
+    contract.pendingRead,
+  );
+  test(
+    'timeout does not retry or mark an already acknowledged mutation uncertain',
+    contract.timeout,
+  );
+  test(
+    'close waits for a pending motion read and then revokes the handle',
+    contract.closeDuringRead,
+  );
   test('supersession waits for inert cancellation and retains only the accepted action motion', async () => {
-    let release!: () => void,
-      entered!: () => void,
-      first = true;
-    const start = new Promise<void>((r) => {
-        entered = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
+    let first = true;
+    const { promise: start, resolve: entered } = deferred(),
+      { promise: gate, resolve: release } = deferred();
     const f = fixture({
       beforeStep: async () => {
         if (first) {

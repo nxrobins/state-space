@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import {
@@ -92,15 +93,6 @@ function mock(
     steps,
     closed,
     made,
-  };
-}
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
   };
 }
 

@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import {
@@ -36,15 +37,6 @@ function initial() {
 function stage(editor: TacticalPreviewEditor3D<Game>, value: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
   editor.setGame({ ...editor.inspect().game, ap: 1, label: value.label, data: value.data });
-}
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
 }
 function fixture(
   overrides: {

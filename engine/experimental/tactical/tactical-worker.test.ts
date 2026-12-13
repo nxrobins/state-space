@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
@@ -43,15 +44,6 @@ function initial() {
 function stage(editor: TacticalPreviewEditor3D<Game>, command: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
   editor.setGame({ ...editor.inspect().game, ap: 1, label: command.label });
-}
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
 }
 function fixture(
   overrides: {

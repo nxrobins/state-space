@@ -1,3 +1,5 @@
+import { deferred } from '../../test-support/async-fixture.js';
+import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Serialized path history with inert permutations; no physical/native execution. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -5,7 +7,6 @@ import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
 
 import type { Wire } from './tactical-worker-wire.js';
-import { workerFixture } from '../../test-support/tactical-worker-fixture.js';
 import { pathJournalData } from './tactical-worker-paths.js';
 import { motionPathEntries3D, type PathJournal3D } from '../gameplay/path-journal.js';
 import { motionTraceEntries3D } from '../motion-trace.js';
@@ -14,7 +15,8 @@ import { seed, observe, index, type Spec } from '../terrain/terrain-motion.fixtu
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-const { fixture, commit, finish } = workerFixture('paths');
+const contract = captureContract('paths');
+const { fixture, commit, finish } = contract;
 
 function denseSpec(tick: number): Spec {
   const swaps = new Map<number, [number, number][]>();
@@ -199,114 +201,28 @@ describe('worker captured path journals', () => {
     expect(f.session.snapshot()).toEqual(before);
     await finish(f);
   });
-  test('copied foreign older restored and closed handles cannot authorize path reads', async () => {
-    const f = fixture(),
-      other = fixture();
-    await f.client.ready;
-    await other.client.ready;
-    const old = await commit(f, 0);
-    expect(() => other.client.paths(old)).toThrow(/latest/);
-    expect(() => f.client.paths({ ...old })).toThrow(/latest/);
-    const current = await commit(f, 0);
-    expect(() => f.client.paths(old)).toThrow(/latest/);
-    await f.client.restore(current.snapshot);
-    expect(() => f.client.paths(current)).toThrow(/latest/);
-    await finish(f);
-    expect(() => f.client.paths(current)).toThrow(/closed/);
-    await finish(other);
-  });
-  test('ordinary read failure preserves a ready preview and the acknowledged state', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    const t = f.client.request({ ap: 0 }, 0);
-    await t.result;
-    f.failRead(true);
-    await expect(f.client.paths(c)).rejects.toThrow(/unavailable/);
-    expect(f.client.state).toMatchObject({ status: 'ready', readyId: t.id, uncertain: false });
-    expect(f.client.snapshot()).toEqual(before);
-    f.failRead(false);
-    expect(await f.client.paths(c)).toEqual(f.latest().paths());
-    expect((await f.client.commit(t)).snapshot.game.ap).toBe(0);
-    await finish(f);
-  });
-  test('external revision change rejects a path read while preserving the last confirmed snapshot', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.session.restore(f.session.snapshot());
-    await expect(f.client.paths(c)).rejects.toThrow(/Stale/);
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.client.state.uncertain).toBe(false);
-    await finish(f);
-  });
-  test('pending paths exclude other reads previews commits and restores', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      t = f.client.request({ ap: 0 }, 0);
-    await t.result;
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'paths') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
-    const pending = f.client.paths(c);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(() => f.client.paths(c)).toThrow(/idle/);
-    expect(() => f.client.motion(c)).toThrow(/idle/);
-    expect(() => f.client.changes(c)).toThrow(/idle/);
-    expect(() => f.client.request({ ap: 0 }, 0)).toThrow(/in flight/);
-    expect(() => f.client.commit(t)).toThrow(/idle/);
-    expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
-    f.deliver(held!);
-    await pending;
-    expect(f.client.state.readyId).toBe(t.id);
-    await finish(f);
-  });
-  test('read timeout fails closed without retry or an uncertain mutation', async () => {
-    vi.useFakeTimers();
-    const f = fixture({ timeout: 30 });
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'paths' ? null : m));
-    const pending = expect(f.client.paths(c)).rejects.toThrow(/timed out/);
-    await vi.advanceTimersByTimeAsync(31);
-    await pending;
-    expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.sent[0].filter((m) => m.kind === 'paths')).toHaveLength(1);
-    await finish(f);
-  });
-  test('close waits for a pending path read before disposing the endpoint', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      pending = f.client.paths(c),
-      close = f.client.close();
-    expect(f.closed[0]).toBe(false);
-    await pending;
-    await close;
-    expect(f.closed[0]).toBe(true);
-    await f.host.close();
-  });
+  test(
+    'copied foreign older restored and closed handles cannot authorize path reads',
+    contract.staleHandles,
+  );
+  test(
+    'ordinary read failure preserves a ready preview and the acknowledged state',
+    contract.readFailure,
+  );
+  test(
+    'external revision change rejects a path read while preserving the last confirmed snapshot',
+    contract.externalRevision,
+  );
+  test('pending paths exclude other reads previews commits and restores', contract.pendingRead);
+  test('read timeout fails closed without retry or an uncertain mutation', contract.timeout);
+  test(
+    'close waits for a pending path read before disposing the endpoint',
+    contract.closeDuringRead,
+  );
   test('cancelled previews cannot publish path prefixes before a replacement commits', async () => {
-    let first = true,
-      enter!: () => void,
-      release!: () => void;
-    const start = new Promise<void>((r) => {
-        enter = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
+    let first = true;
+    const { promise: start, resolve: enter } = deferred(),
+      { promise: gate, resolve: release } = deferred();
     const f = fixture({
       beforeStep: async () => {
         if (first) {

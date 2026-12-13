@@ -1,3 +1,4 @@
+import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real conservative edits plus inert material provenance; native physics is held. */
@@ -130,20 +131,7 @@ function stage(e: TacticalPreviewEditor3D<Game>, c: Command) {
     },
   );
 }
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
-async function until(testValue: () => boolean) {
-  for (let i = 0; i < 400; i++) {
-    if (testValue()) return;
-    await Promise.resolve();
-  }
-  throw Error('Expected inert progress.');
-}
+const until = waitForBoundary('Expected inert progress.');
 
 describe('material transport memory and complete-tick continuity', () => {
   test('compact memory owns only metadata parcel control and cell witnesses', () => {

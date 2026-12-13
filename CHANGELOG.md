@@ -111,7 +111,8 @@ date of the last change in the section.
 
 - Share startup and shutdown handling between tactical and reactive Worker clients.
   Validate tactical replies with their requests and share the list of read-only operations
-  between the client and host (#158).
+  between the client and host. Run the motion and path report contracts with shared
+  asynchronous test fixtures (#158).
 
 - Share the collision diagnostic runners and reports across fixed recipes. Use the same
   chunk ordering, region reads and edit validation for finite and active worlds. Share

@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Queue observations use synthetic permutations, never production physics. */
 import { describe, expect, test, vi } from 'vitest';
@@ -28,15 +29,6 @@ const inertSupport: SupportObserver3D = (s) => ({
   capacities: new Uint32Array(s.packedCells.length),
   reactions: new Uint32Array(s.packedCells.length),
 });
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
-}
 function fixture(
   options: {
     reservoir?: boolean;

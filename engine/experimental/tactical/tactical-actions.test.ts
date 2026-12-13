@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT, buildColdTable, PHASE_SHIFT } from '../../generated/materials.js';
@@ -364,13 +365,8 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('discard during a held mock tick retains the live hold lifetime and ledger', async () => {
-    let entered!: () => void, release!: () => void;
-    const waiting = new Promise<void>((r) => {
-        entered = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
+    const { promise: waiting, resolve: entered } = deferred(),
+      { promise: gate, resolve: release } = deferred();
     const { session, closed } = mock(initial(), {}, async (s) => {
       entered();
       await gate;
