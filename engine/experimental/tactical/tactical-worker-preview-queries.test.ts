@@ -1,3 +1,5 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Preview geometry via cloned mock messages; real physics and native workers held. */
@@ -66,21 +68,16 @@ function fixture(
     views = vi.fn();
   const factory: TacticalSimulationFactory3D = (initial) => {
     made();
-    let s = structuredClone(initial);
-    return {
-      load(value) {
-        s = structuredClone(value);
-      },
-      async step() {
+    return inertDriver(initial, {
+      async step(s) {
         await options.beforeStep?.();
         stepped();
         s.tick++;
       },
-      snapshot: () => s,
       close() {
         cleaned();
       },
-    };
+    });
   };
   const session = createTacticalSessionCore3D(
     {
@@ -208,6 +205,7 @@ describe('queries against the exact ready preview', () => {
       before = f.client.snapshot();
     const requests = [...all, ...all.map((q) => ({ ...q, domain: 'flask' }))],
       r = await f.client.queryPreview(ticket, requests);
+    recordComparison('driver-queries', r);
     expect(r).toEqual({
       rulesVersion: TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
       target: f.sent[0].find((m) => m.kind === 'preview')!.seq,

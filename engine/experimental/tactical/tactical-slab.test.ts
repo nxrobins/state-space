@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** SDK reference integration: real edits, inert tick fixtures, no native worker. */
 import { describe, expect, test, vi } from 'vitest';
@@ -20,12 +21,9 @@ import {
   CpuStructuralWorld3D,
   type StructuralSnapshot3D,
 } from '../structural/structural-world-core.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerClient3D } from './tactical-worker-client.js';
-import { observe } from '../terrain/terrain-motion.fixtures.js';
+import { motionDrivers } from '../../test-support/motion-driver.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 const index = (x: number, y: number, z: number) => x + 8 * (y + 8 * z);
@@ -33,35 +31,17 @@ function fixture(
   initial = createSlabInitial(),
   tick?: (s: StructuralSnapshot3D) => StructuralSnapshot3D,
 ) {
-  let steps = 0,
-    made = 0,
-    closed = 0;
-  const factory: TacticalSimulationFactory3D = (input) => {
-    let s = structuredClone(input),
-      result: ReturnType<typeof observe>;
-    made++;
-    return {
-      load(next) {
-        s = structuredClone(next);
-      },
-      step() {
-        steps++;
-        result = observe(s, { after: tick ? tick(s) : s });
-        s = structuredClone(result.after);
-      },
-      snapshot: () => s,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {
-        closed++;
-      },
-    };
-  };
+  const { factory, counts } = motionDrivers((driver) => {
+    const s = driver.snapshot();
+    driver.advance({ after: tick ? tick(s) : s });
+    // Keep the next step isolated from the observation's retained terrain.
+    driver.load(driver.snapshot());
+  });
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {});
   return {
     session,
     controller: createSlabController(session),
-    counts: () => ({ steps, made, closed }),
+    counts,
   };
 }
 async function candidate(
@@ -254,6 +234,7 @@ describe('public-SDK hot slab reference', () => {
     const f = fixture(),
       ticket = f.controller.request({ kind: 'wait' }),
       r = await ticket.result;
+    recordComparison('driver-slab', [r, f.counts()]);
     expect(r).toMatchObject({
       status: 'ready',
       horizonTicks: SLAB_LIMITS.horizon,

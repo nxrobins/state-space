@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Chamber wind interventions on real edit geometry with inert material steps. */
 import { describe, expect, test, vi } from 'vitest';
@@ -11,54 +12,31 @@ import {
   SLAB_RULES,
 } from '../../../examples/tactical-slab/scenario.js';
 import { createSlabController } from '../../../examples/tactical-slab/controller.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import {
   captureMaterialTransportMemory3D as capture,
   restoreMaterialTransportMemory3D as restore,
 } from '../gameplay/material-transport-coupling.js';
 import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
 
-import { observe } from '../terrain/terrain-motion.fixtures.js';
+import { motionDrivers } from '../../test-support/motion-driver.js';
 import { MAT } from '../3d.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 const wind = { kind: 'wind', parcel: 'steam', direction: 'east' } as const;
 function fixture(initial = createSlabInitial(), fail = false) {
-  let steps = 0,
-    closed = 0,
-    made = 0;
-  const factory: TacticalSimulationFactory3D = (input) => {
-    made++;
-    let s = structuredClone(input),
-      result: ReturnType<typeof observe>;
-    return {
-      load(next) {
-        s = structuredClone(next);
-      },
-      step() {
-        steps++;
-        if (fail) throw Error('inert failure');
-        result = observe(s, { after: s });
-        s = result.after;
-      },
-      snapshot: () => s,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {
-        closed++;
-      },
-    };
-  };
+  const { factory, counts } = motionDrivers((tick) => {
+    if (fail) throw Error('inert failure');
+    tick.advance();
+  });
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
     controller = createSlabController(session);
   return {
     session,
     controller,
-    steps: () => steps,
+    steps: () => counts().steps,
     async close() {
       await controller.close();
+      const { closed, made } = counts();
       expect(closed).toBe(made);
     },
   };
@@ -184,6 +162,7 @@ describe('existing-matter chamber wind', () => {
     expect(a.controller.commit((await ready(a, { kind: 'drift' }, 1)).ticket).snapshot).toEqual(
       b.controller.commit((await ready(b, { kind: 'drift' }, 1)).ticket).snapshot,
     );
+    recordComparison('driver-restore', [saved, b.session.snapshot()]);
     await a.close();
     await b.close();
   });

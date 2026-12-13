@@ -1,17 +1,17 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { emptySupport as empty } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
 } from '../tactical/tactical-session-core.js';
 import type { TacticalSessionInitial3D } from '../tactical/tactical-session-view.js';
-import type { SupportObservation3D, SupportObserver3D } from './change-reports.js';
+import type { SupportObserver3D } from './change-reports.js';
 
 // Selected suite: real edits, inert support observations, no physical solve/tick.
 holdPhysics('solveStructure3D', 'step');
@@ -28,30 +28,9 @@ function initial(): TacticalSessionInitial3D<{ ap: number }> {
     game: { ap: 2 },
   };
 }
-function empty(s: StructuralSnapshot3D): SupportObservation3D {
-  const n = s.packedCells.length;
-  return {
-    distances: new Int32Array(n).fill(-1),
-    loads: new Uint32Array(n),
-    capacities: new Uint32Array(n),
-    reactions: new Uint32Array(n),
-  };
-}
 function session(source = initial(), observe: SupportObserver3D = empty) {
   const observed = vi.fn(observe);
-  const factory: TacticalSimulationFactory3D = (snapshot) => {
-    let state = structuredClone(snapshot);
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      close() {},
-    };
-  };
+  const factory: TacticalSimulationFactory3D = (input) => inertDriver(input);
   return {
     s: createTacticalSessionCore3D(source, factory, {}, async () => {}, observed),
     observed,
@@ -287,6 +266,7 @@ describe('complete endpoint reports with inert support observations', () => {
       branch = s.branch({ horizonTicks: 1 });
     await branch.advance(1);
     const report = s.commit(branch).changes();
+    recordComparison('driver-tick-report', report);
     expect(report.domains[0]).toMatchObject({ fromTick: 0, toTick: 1 });
     expect(report.motion.status).toBe('not-observed');
     expect(observed).not.toHaveBeenCalled();

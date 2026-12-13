@@ -1,3 +1,6 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { emptySupport, emptyTrace } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -16,7 +19,6 @@ import {
   createTacticalWorkerClient3D,
   type TacticalWorkerCommit3D,
 } from './tactical-worker-client.js';
-import { MOTION_TRACE_RULES_3D, type MaterialMotionTrace3D } from '../motion-trace.js';
 import { actionJournalData } from './tactical-worker-journal.js';
 import { actionReceiptData } from './tactical-worker-action.js';
 import type { ActionJournal3D } from '../gameplay/action-journal.js';
@@ -29,27 +31,6 @@ holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
 type Game = { ap: number };
 type Command = { kind: string };
-function emptyMotion(s: StructuralSnapshot3D): MaterialMotionTrace3D {
-  return {
-    rulesVersion: MOTION_TRACE_RULES_3D,
-    physicsRulesVersion: s.rulesVersion,
-    materialCatalogHash: s.materialCatalogHash,
-    width: s.width,
-    height: s.height,
-    depth: s.depth,
-    fromTick: s.tick - 1,
-    toTick: s.tick,
-    status: 'complete',
-    requiresReexecution: false,
-    movedCells: 0,
-    touchedCells: 0,
-    fragmentCount: 0,
-    fragmentCells: 0,
-    moves: [],
-    touched: [],
-    fragments: [],
-  };
-}
 function fixture(timeoutMs = 10000) {
   const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
   world.setCell(1, 1, 1, MAT.STONE, 120);
@@ -63,31 +44,22 @@ function fixture(timeoutMs = 10000) {
     drivers = 0,
     disposed = 0;
   const factory: TacticalSimulationFactory3D = (initial) => {
-    let s = structuredClone(initial);
+    const driver = inertDriver(initial);
     drivers++;
     return {
-      load(value) {
-        s = structuredClone(value);
-      },
+      ...driver,
       step() {
-        s.tick++;
+        driver.step();
         steps++;
       },
-      snapshot: () => s,
-      motion: () => emptyMotion(s),
+      motion: () => emptyTrace(driver.snapshot()),
       close() {
         disposed++;
       },
     };
   };
   const observer = vi.fn((s: StructuralSnapshot3D) => {
-    const n = s.packedCells.length;
-    const result = {
-      distances: new Int32Array(n).fill(-1),
-      loads: new Uint32Array(n),
-      capacities: new Uint32Array(n),
-      reactions: new Uint32Array(n),
-    };
+    const result = emptySupport(s);
     result.capacities[63] = s.structure[21] & 255;
     return result;
   });
@@ -202,6 +174,7 @@ describe('worker action history with mock transport and inert physics', () => {
     ]);
     const c = await f.client.commit(t),
       committed = await f.client.journal(c);
+    recordComparison('driver-journal', committed);
     expect(committed).toEqual(f.latest().journal());
     expect(committed.events).toEqual(preview.events);
     expect(committed.to).toMatchObject({ kind: 'committed', revision: { revision: 1, tick: 3 } });
@@ -303,6 +276,7 @@ describe('worker action history with mock transport and inert physics', () => {
       domainTicksObserved: 258,
       requiresReexecution: true,
     });
+    recordComparison('driver-overflow', [r, f.counts()]);
     await finish(f);
   });
   test('caller mutations cannot replace private preview or commit provenance', async () => {

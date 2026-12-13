@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Air application rules on inert material ticks; actual actor geometry resolution. */
@@ -14,13 +15,10 @@ import {
   type SlabAirCommand,
 } from '../../../examples/tactical-slab/scenario.js';
 import { createSlabController } from '../../../examples/tactical-slab/controller.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
 
-import { observe } from '../terrain/terrain-motion.fixtures.js';
+import { delayedMotionDrivers } from '../../test-support/motion-driver.js';
 import { MAT } from '../3d.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 const Q = 1024,
@@ -29,40 +27,16 @@ function fixture(
   initial = createSlabInitial(),
   options: { pause?: Promise<void>; failTick?: number } = {},
 ) {
-  let steps = 0,
-    made = 0,
-    closed = 0;
-  const factory: TacticalSimulationFactory3D = (input) => {
-    made++;
-    let s = structuredClone(input),
-      result: ReturnType<typeof observe>;
-    return {
-      load(next) {
-        s = structuredClone(next);
-      },
-      async step() {
-        steps++;
-        await options.pause;
-        if (steps === options.failTick) throw Error('inert tick failed');
-        result = observe(s, { after: s });
-        s = result.after;
-      },
-      snapshot: () => s,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {
-        closed++;
-      },
-    };
-  };
+  const { factory, counts } = delayedMotionDrivers(options);
   const session = createTacticalSessionCore3D(initial, factory, createSlabPolicy(), async () => {}),
     controller = createSlabController(session);
   return {
     session,
     controller,
-    counts: () => ({ steps, made, closed }),
+    counts,
     async close() {
       await controller.close();
+      const { closed, made } = counts();
       expect(closed).toBe(made);
     },
   };
@@ -164,6 +138,7 @@ describe('worker-ready air assistance application', () => {
     ]) {
       await b.advance(1);
       const game = b.inspect().game;
+      recordComparison(`driver-air-${position}`, game);
       expect(game.pendingAir).toBeNull();
       expect(game.units[1].body.velocityQ[1]).toBe(velocity);
       expect(game.units[1].body.minQ[1]).toBe(position);

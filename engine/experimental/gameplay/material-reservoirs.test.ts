@@ -1,3 +1,5 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -70,22 +72,17 @@ function mock(
   const factory: TacticalSimulationFactory3D = (snapshot, domain) => {
     callbacks.create?.(domain);
     created.push(domain);
-    let state = structuredClone(snapshot);
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      async step() {
+    return inertDriver(snapshot, {
+      async step(state) {
         steps.push({ domain, tick: state.tick });
         if (callbacks.step) await callbacks.step(state, domain);
         else state.tick++;
       },
-      snapshot: () => state,
       close() {
         closed.push(domain);
         callbacks.close?.(domain);
       },
-    };
+    });
   };
   return {
     session: createTacticalSessionCore3D(source, factory, policy, async () => {}),
@@ -489,6 +486,7 @@ describe('reservoir tick protocol: inert drivers only', () => {
     ]);
     expect(closed).toEqual(['z-last', 'flask', null]);
     const result = session.commit(b);
+    recordComparison('driver-reservoirs', [result.snapshot, steps, closed]);
     expect(result.snapshot.game.turn).toBe(2);
     expect(totals(result.snapshot)).toEqual(totals(before));
   });
@@ -515,6 +513,7 @@ describe('reservoir tick protocol: inert drivers only', () => {
     expect(closed).toEqual(['flask', null]);
     expect(session.snapshot()).toEqual(before);
     expect(b.status).toBe('failed');
+    recordComparison('driver-failed-reservoir', [b.status, steps, closed, session.snapshot()]);
   });
 
   test('partial driver creation failure closes previously created domains', async () => {

@@ -1,3 +1,5 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -122,21 +124,15 @@ function fixture(
     pathLimit,
   ) => {
     requested.push({ domain, motion, motionLimit, paths, pathLimit });
-    let state = structuredClone(input);
+    const driver = inertDriver(input);
     return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      motion: () => observation(state, options.swapped).motion,
+      ...driver,
+      motion: () => observation(driver.snapshot(), options.swapped).motion,
       ...(!options.missing
         ? {
             paths() {
               pathReads.push(domain);
-              const value = observation(state, options.swapped).paths;
+              const value = observation(driver.snapshot(), options.swapped).paths;
               return options.paths ? options.paths(value, domain) : value;
             },
           }
@@ -259,6 +255,7 @@ describe('tactical capture with inert domain execution', () => {
     const preview = b.paths(),
       r = s.commit(b),
       committed = r.paths();
+    recordComparison('driver-paths', [requested, preview, committed]);
     expect(
       committed.frames.map((f) => [f.domain, f.operation, f.paths.fromTick, f.paths.toTick]),
     ).toEqual([

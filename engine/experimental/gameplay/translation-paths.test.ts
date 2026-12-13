@@ -1,3 +1,5 @@
+import { emptySupport } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { liftAndTurn, outAndBack, twoStepsX } from '../../test-support/translation-routes.js';
 /** Edit-only regressions. All real material steps and support solves are trapped. */
@@ -22,7 +24,6 @@ import type {
   TacticalSessionPolicy3D,
   TacticalBranch3D,
 } from '../tactical/tactical-session-view.js';
-import type { SupportObserver3D } from './change-reports.js';
 
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
 const world = () => new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
@@ -45,12 +46,6 @@ function initial(terrain = seed()) {
     game: { ap: 2, position: index([3, 3, 3]) },
   };
 }
-const emptySupport: SupportObserver3D = (s) => ({
-  distances: new Int32Array(s.packedCells.length).fill(-1),
-  loads: new Uint32Array(s.packedCells.length),
-  capacities: new Uint32Array(s.packedCells.length),
-  reactions: new Uint32Array(s.packedCells.length),
-});
 function fixture(policy: TacticalSessionPolicy3D<Game> = {}, terrain = seed()) {
   const factory = vi.fn<TacticalSimulationFactory3D>(() => {
     throw Error('Zero-horizon fixture must not create a simulation driver.');
@@ -465,6 +460,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(b.status).toBe('failed');
     expect(s.snapshot()).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
+    recordComparison('driver-failed-translation', [b.status, s.snapshot()]);
   });
   test('asynchronous reducers fail without publishing and their rejected promise is observed', async () => {
     const { s } = fixture({

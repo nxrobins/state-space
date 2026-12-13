@@ -1,3 +1,4 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -404,19 +405,7 @@ describe('exact material and temperature exposure', () => {
 });
 
 function inertFactory(): TacticalSimulationFactory3D {
-  return (input) => {
-    let state = structuredClone(input);
-    return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      close() {},
-    };
-  };
+  return (input) => inertDriver(input);
 }
 describe('actor/terrain/application transactions with inert material ticks', () => {
   test('terrain edits, resolved body and AP publish together after a zero-horizon action', () => {
@@ -488,6 +477,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     await b.advance(2);
     expect(s.snapshot()).toEqual(before);
     const result = s.commit(b);
+    recordComparison('driver-actor', [stamps, result.snapshot]);
     expect(stamps).toEqual([1, 2]);
     expect(result.snapshot.game.actor.minQ[1]).toBe(Q + 192);
     expect(result.snapshot.game.actor.step).toBe(2);

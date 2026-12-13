@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** UI/transport scheduling with inert drivers and mock DOM/GPU ports only. */
@@ -21,15 +22,12 @@ import {
   type SlabGame,
   type SlabCommand,
 } from '../../../examples/tactical-slab/scenario.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerClient3D } from './tactical-worker-client.js';
 import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
 import { projectTacticalPoint3D, type TacticalRenderer3D } from '../tactical-renderer.js';
 
-import { observe } from '../terrain/terrain-motion.fixtures.js';
+import { motionDrivers } from '../../test-support/motion-driver.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => {
   vi.useRealTimers();
@@ -37,25 +35,7 @@ afterEach(() => {
 });
 const until = waitForBoundary('Expected asynchronous boundary did not arrive.');
 async function fixture() {
-  let steps = 0;
-  const driver: TacticalSimulationFactory3D = (input) => {
-    let s = structuredClone(input),
-      result: ReturnType<typeof observe>;
-    return {
-      load(next) {
-        s = structuredClone(next);
-      },
-      step() {
-        steps++;
-        result = observe(s, { after: s });
-        s = result.after;
-      },
-      snapshot: () => s,
-      motion: () => result.motion,
-      paths: () => result.paths,
-      close() {},
-    };
-  };
+  const { factory: driver, counts } = motionDrivers();
   const session = createTacticalSessionCore3D(
     createSlabInitial(),
     driver,
@@ -113,7 +93,7 @@ async function fixture() {
     guard,
     sent,
     held,
-    steps: () => steps,
+    steps: () => counts().steps,
     hold(kind: string) {
       hold = kind;
     },
@@ -206,6 +186,7 @@ describe('worker-owned tactical UI state', () => {
     expect(await f.model.preview({ kind: 'wait' })).toBe('ready');
     expect(f.steps()).toBe(2);
     expect(f.model.view()).toMatchObject({ horizon: 2, displayedTick: 2, baseTick: 0 });
+    recordComparison('driver-ui', [f.steps(), f.model.view()]);
     await f.close();
   });
   test('air preview uses the worker reducer supports A/B and publishes only after commit acknowledgement', async () => {
