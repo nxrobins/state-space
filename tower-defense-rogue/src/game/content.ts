@@ -11,46 +11,8 @@ export type TowerKind = 'emberCoil' | 'frostLoom' | 'bloomMortar' | 'voltSpire' 
 export type EnemyKind = 'siltling' | 'thornback' | 'glassWisp' | 'ironMite' | 'oilSlug' | 'frostDrone' | 'ashHusk' | 'relicEater';
 export type HeroKind = 'kiteRanger' | 'bulwark' | 'fieldMechanic' | 'cinderChemist';
 export type HeroRole = 'attack' | 'defend' | 'support';
-export type RelicId =
-  | 'emberLens'
-  | 'clockSeed'
-  | 'livingLedger'
-  | 'wardenBell'
-  | 'echoCore'
-  | 'seedVault'
-  | 'pressureCrown'
-  | 'glassHeart'
-  | 'sparkScrip'
-  | 'biomeAtlas';
-export type CardId =
-  | 'build_ember'
-  | 'build_frost'
-  | 'build_bloom'
-  | 'build_volt'
-  | 'build_sun'
-  | 'upgrade_damage'
-  | 'upgrade_range'
-  | 'upgrade_tempo'
-  | 'overclock'
-  | 'field_spanner'
-  | 'seed_barrier'
-  | 'recruit_ranger'
-  | 'recruit_bulwark'
-  | 'recruit_mechanic'
-  | 'recruit_chemist'
-  | 'spill_water'
-  | 'oil_slick'
-  | 'ignite_patch'
-  | 'cryo_seed'
-  | 'sand_berm'
-  | 'conductor_rail'
-  | 'vent_smoke'
-  | 'command_attack'
-  | 'command_guard'
-  | 'command_service'
-  | 'salvage_cache'
-  | 'aether_mill'
-  | 'relic_probe';
+export type RelicId = keyof typeof relics;
+export type CardId = keyof typeof cards;
 
 export type RewardId = CardId | RelicId | `heroPower:${HeroKind}:${string}`;
 export type CardArchetype = 'burn' | 'frost' | 'earth' | 'machine' | 'hero' | 'economy' | 'control';
@@ -390,19 +352,21 @@ export const HERO_DEFS = mapCatalog<HeroKind, Omit<HeroDef, 'id' | 'spriteKey'>,
   (id, { name, role, ...stats }) => ({ id, name, role, spriteKey: `hero:${id}`, ...stats }),
 );
 
+const relics = {
+  emberLens: ['Ember Lens', 'Towers deal 15% more damage.'],
+  clockSeed: ['Clock Seed', 'Gain +1 energy at the start of each planning phase.'],
+  livingLedger: ['Living Ledger', 'The first card played each wave refunds 1 scrap.'],
+  wardenBell: ['Warden Bell', 'Heroes attack 20% faster and pin harder.'],
+  echoCore: ['Echo Core', 'When a wave starts, copy the cheapest card in your discard into hand.'],
+  seedVault: ['Seed Vault', 'Start each run with +4 scrap and a Bloom Mortar card.'],
+  pressureCrown: ['Pressure Crown', 'Steam and smoke pin enemies longer and deal chip damage.'],
+  glassHeart: ['Glass Heart', 'Glass terrain fractures enemies for +30% burst damage.'],
+  sparkScrip: ['Spark Scrip', 'Every 4 charge converts into 1 scrap at wave end.'],
+  biomeAtlas: ['Biome Atlas', 'Route choices include one extra node and hazard nodes pay better.'],
+} satisfies Record<string, Label>;
+
 export const RELIC_DEFS = mapCatalog<RelicId, Label, RelicDef>(
-  {
-    emberLens: ['Ember Lens', 'Towers deal 15% more damage.'],
-    clockSeed: ['Clock Seed', 'Gain +1 energy at the start of each planning phase.'],
-    livingLedger: ['Living Ledger', 'The first card played each wave refunds 1 scrap.'],
-    wardenBell: ['Warden Bell', 'Heroes attack 20% faster and pin harder.'],
-    echoCore: ['Echo Core', 'When a wave starts, copy the cheapest card in your discard into hand.'],
-    seedVault: ['Seed Vault', 'Start each run with +4 scrap and a Bloom Mortar card.'],
-    pressureCrown: ['Pressure Crown', 'Steam and smoke pin enemies longer and deal chip damage.'],
-    glassHeart: ['Glass Heart', 'Glass terrain fractures enemies for +30% burst damage.'],
-    sparkScrip: ['Spark Scrip', 'Every 4 charge converts into 1 scrap at wave end.'],
-    biomeAtlas: ['Biome Atlas', 'Route choices include one extra node and hazard nodes pay better.'],
-  },
+  relics,
   (id, [name, description]) => ({ id, name, iconKey: `relic:${id}`, description }),
 );
 
@@ -430,7 +394,7 @@ function card(unlock: CardDef['unlock'], name: string, action: CardAction, descr
   return { name, ...action, description, unlock };
 }
 
-export const CARD_DEFS: Record<CardId, CardDef> = withIds({
+const cards = {
   build_ember: card(
     'base', 'Raise Ember Coil', build('emberCoil', 1, 'burn'),
     'Build an Ember Coil on an open pad. Costs 3 scrap.',
@@ -542,12 +506,12 @@ export const CARD_DEFS: Record<CardId, CardDef> = withIds({
   relic_probe: card(
     'profile', 'Relic Probe', { type: 'machine', target: 'none', cost: 1, archetype: 'economy' },
     'Add a relic reward to the next reward draft.',
-  ),
-});
+  ),};
 
-export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristicDef> = {
+export const CARD_DEFS: Record<CardId, CardDef> = withIds(cards);
+
+export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristicDef> = withIds({
   brookBraids: {
-    id: 'brookBraids',
     name: 'Brook Braids',
     description: 'Cold water and sand braid near the route, creating slow lanes and steam setups.',
     materials: ['water', 'water', 'ice', 'sand'],
@@ -560,7 +524,6 @@ export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristic
     coreAvoidance: 2.2,
   },
   smokeFen: {
-    id: 'smokeFen',
     name: 'Smoke Fen',
     description: 'Oil, smoke, and hot vents settle along flanks where ignition can swing a wave.',
     materials: ['oil', 'oil', 'smoke', 'lava'],
@@ -573,7 +536,6 @@ export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristic
     coreAvoidance: 2.5,
   },
   frostMirror: {
-    id: 'frostMirror',
     name: 'Frost Mirror',
     description: 'Ice, glass, and chilled water form brittle control pockets away from the core.',
     materials: ['ice', 'ice', 'glass', 'water'],
@@ -586,7 +548,6 @@ export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristic
     coreAvoidance: 2.5,
   },
   slagLattice: {
-    id: 'slagLattice',
     name: 'Slag Lattice',
     description: 'Hot glass, lava, and oil build a narrow hazard lattice for high-risk burst play.',
     materials: ['glass', 'lava', 'oil', 'smoke'],
@@ -599,7 +560,6 @@ export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristic
     coreAvoidance: 3,
   },
   dustglassSteppe: {
-    id: 'dustglassSteppe',
     name: 'Dustglass Steppe',
     description: 'Sand and glass fields spread into wider backline pockets that reward path shaping.',
     materials: ['sand', 'sand', 'glass', 'smoke'],
@@ -611,11 +571,10 @@ export const TERRAIN_HEURISTIC_DEFS: Record<TerrainHeuristicId, TerrainHeuristic
     padAvoidance: 1.1,
     coreAvoidance: 2.2,
   },
-};
+});
 
-export const MAP_DEFS: Record<MapId, MapDef> = {
+export const MAP_DEFS: Record<MapId, MapDef> = withIds({
   woodlandRelay: {
-    id: 'woodlandRelay',
     name: 'Woodland Relay',
     description: 'Balanced relay lane with wood path, metal pads, and small volatile pockets.',
     unlockWave: 0,
@@ -630,7 +589,6 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     modifiers: ['baseline', 'mixed-material'],
   },
   floodedBasin: {
-    id: 'floodedBasin',
     name: 'Flooded Basin',
     description: 'Water pockets slow soft enemies and create steam when heated.',
     unlockWave: 3,
@@ -644,7 +602,6 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     modifiers: ['wet-path', 'steam-reactions'],
   },
   oilworks: {
-    id: 'oilworks',
     name: 'Oilworks',
     description: 'Volatile oil seams reward controlled ignition and punish careless burning.',
     unlockWave: 4,
@@ -658,7 +615,6 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     modifiers: ['volatile', 'high-scrap'],
   },
   glassFoundry: {
-    id: 'glassFoundry',
     name: 'Glass Foundry',
     description: 'Glass seams fracture enemies, while lava pockets reshape the path under pressure.',
     unlockWave: 5,
@@ -671,7 +627,7 @@ export const MAP_DEFS: Record<MapId, MapDef> = {
     terrainHeuristics: ['frostMirror', 'slagLattice', 'dustglassSteppe'],
     modifiers: ['fracture', 'lava-risk'],
   },
-};
+});
 
 export const ROUTE_NODE_DEFS: Record<RouteNodeType, RouteNodeDef> = {
   standard: {
