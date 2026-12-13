@@ -18,46 +18,10 @@ import {
   selectFighterAnimation,
   stabilizeFighterAnimation,
 } from './sprites';
-import type { FighterSpecId, FighterState } from './simulation/types';
+import { fighter } from './fighter.test.fixtures';
+import type { FighterSpecId } from './simulation/types';
 
 const GAME_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-function fighter(overrides: Partial<FighterState> = {}): FighterState {
-  return {
-    id: 'p1',
-    specId: 'water',
-    x: 0,
-    y: 0,
-    previousX: 0,
-    previousY: 0,
-    vx: 0,
-    vy: 0,
-    facing: 1,
-    width: 34,
-    height: 58,
-    health: 100,
-    stocks: 3,
-    meter: 0,
-    onGround: true,
-    blockedTicks: 0,
-    invulnTicks: 0,
-    hitstunTicks: 0,
-    blockTicks: 0,
-    shieldPoints: 100,
-    shieldStunTicks: 0,
-    shieldReleaseTicks: 0,
-    landingLagTicks: 0,
-    jumpHeldTicks: 0,
-    airRecoveryUsed: false,
-    inputBuffer: null,
-    slowTicks: 0,
-    activeMove: null,
-    moveCooldowns: {},
-    boosted: false,
-    lastDamageTakenTick: -1,
-    ...overrides,
-  };
-}
 
 describe('fighter sprite catalog', () => {
   it('builds stable Phaser sheet and animation keys', () => {

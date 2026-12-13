@@ -6,7 +6,7 @@ import { clearRectAroundWorldPoint, consumeDirtyMaterialIndices, getCell, gridIn
 import { applyDamage, createBattleState, EMPTY_ACTIONS, fighterHasMaterialBoost, stepBattle, tryStartMove } from './battle';
 import { moveForCommand } from './moves';
 import { appendReplayFrame, packActions, replayBattle, unpackActions } from '../replay';
-import type { ActionState, BattleState, FighterId, InputCommand, ReplayLog } from './types';
+import type { ActionState, BattleState, InputCommand, ReplayLog } from './types';
 
 function actions(partial: Partial<ActionState> = {}): ActionState {
   return { ...EMPTY_ACTIONS, ...partial };

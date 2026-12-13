@@ -8,43 +8,11 @@ import {
   shouldEnableTouchControls,
   shouldShowTouchHint,
 } from './hud';
+import { fighter } from '../game/fighter.test.fixtures';
 import type { FighterState } from '../game/simulation/types';
 
 function createFighter(overrides: Partial<FighterState> = {}): FighterState {
-  return {
-    id: 'p1',
-    specId: 'water',
-    x: 0,
-    y: 0,
-    previousX: 0,
-    previousY: 0,
-    vx: 0,
-    vy: 0,
-    facing: 1,
-    width: 42,
-    height: 76,
-    health: 100,
-    stocks: 3,
-    meter: 20,
-    onGround: true,
-    blockedTicks: 0,
-    invulnTicks: 0,
-    hitstunTicks: 0,
-    blockTicks: 0,
-    shieldPoints: 100,
-    shieldStunTicks: 0,
-    shieldReleaseTicks: 0,
-    landingLagTicks: 0,
-    jumpHeldTicks: 0,
-    airRecoveryUsed: false,
-    inputBuffer: null,
-    slowTicks: 0,
-    activeMove: null,
-    moveCooldowns: {},
-    boosted: false,
-    lastDamageTakenTick: -1,
-    ...overrides,
-  };
+  return fighter({ width: 42, height: 76, meter: 20, ...overrides });
 }
 
 describe('fighterStateSummary', () => {
