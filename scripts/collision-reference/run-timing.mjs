@@ -5,10 +5,10 @@ import { performance, PerformanceObserver, constants } from 'node:perf_hooks';
 import { ROOT, readPacket, hash, json } from './packet.mjs';
 import { claimAttempt } from './claim-attempt.mjs';
 
-export async function runTiming(key, kind, errorMessage) {
+export async function runTiming(recipeKey, kind, errorMessage) {
   const { attempt, attested } = claimAttempt('timing');
 
-  const config = attested[key];
+  const config = attested[recipeKey];
   if (config?.kind !== kind) throw Error(errorMessage);
   for (const key of ['baseline', 'baselinePacket', 'originalBundle', 'regressionBaseline'])
     if (hash(readFileSync(join(ROOT, config[key]))) !== config[key + 'Sha256'])
@@ -45,7 +45,7 @@ export async function runTiming(key, kind, errorMessage) {
       const old = await import(pathToFileURL(join(ROOT, config.regressionBaseline)).href);
       const { checkOwnedRegression } = await import('./owned-regression.mjs');
       result.regression = checkOwnedRegression(old, api);
-    } else if (key !== 'timing' && attested.case === 'ss-normal-cache-regression') {
+    } else if (recipeKey !== 'timing' && attested.case === 'ss-normal-cache-regression') {
       const old = await import(pathToFileURL(join(ROOT, config.originalBundle)).href);
       const { checkNormalCacheRegression } = await import('./normal-cache-regression.mjs');
       result.contactRegression = checkNormalCacheRegression(old, api);

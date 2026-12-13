@@ -5,12 +5,12 @@ import { performance } from 'node:perf_hooks';
 import { ROOT, readPacket, hash, json } from './packet.mjs';
 import { claimAttempt } from './claim-attempt.mjs';
 
-export async function runSolverProfile(key, kind) {
+export async function runSolverProfile(recipeKey, kind) {
   const { attempt, attested } = claimAttempt('solver profiling');
 
-  const config = attested[key];
+  const config = attested[recipeKey];
   if (config?.kind !== kind) throw Error('Unknown solver profiling recipe');
-  const cached = key === 'cacheSolver';
+  const cached = recipeKey === 'cacheSolver';
   const files = [
     'baseline',
     'baselinePacket',

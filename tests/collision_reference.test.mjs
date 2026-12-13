@@ -397,7 +397,38 @@ test('collision collectors keep their own schemas and reject modified evidence',
         { encoding: 'utf8', windowsHide: true, timeout: 10000 },
       );
     const path = join(dir, 'review.json');
-    put(path, review);
+    const reviewSha256 = put(path, review);
+    // One valid regression amid missing stages must be retained, never promoted
+    // into a complete report. The collector does not execute a benchmark.
+    const stage = 'ss-owned-regression';
+    put(join(dir, stage, 'report.json'), {
+      reviewSha256,
+      passed: true,
+      namedJobAbsent: true,
+      holdUnchanged: true,
+      sourcesUnchanged: true,
+      protectedWorktreeUnchanged: true,
+      originalFailureUnchanged: true,
+      cleanupActiveProcesses: 0,
+      runtimeAcceptance: false,
+      performanceAcceptance: false,
+      gpuAcceptance: false,
+      workerAcceptance: false,
+      r1Acceptance: false,
+    });
+    put(join(dir, 'quiet-' + stage + '.json'), {
+      passed: true,
+      elapsedSeconds: 30,
+      observationElapsedSeconds: 30,
+      samples: Array(30).fill({ hostCpuPercent: 10, freeMemoryMiB: 8192, gpu: null }),
+    });
+    const regressionSha = put(join(dir, stage, 'result.json'), {
+      status: 'completed',
+      packetSha256: benchmark.packetSha256,
+      acceptance: packet.protocol.acceptance,
+      count: 71,
+      regression: { count: 71 },
+    });
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     const file =
@@ -410,6 +441,8 @@ test('collision collectors keep their own schemas and reject modified evidence',
     assert.equal(summary.status, 'incomplete');
     if (measurements) {
       assert.equal(summary.schema, 'collision-' + kind + '-results-v1');
+      assert.equal(summary.regression.sha256, regressionSha);
+      assert.equal(summary.counts.passedStages, 1);
       assert.equal('contactRegression' in summary, cache);
       assert.equal('cohorts' in summary, key === 'offsetTiming');
       assert.equal('preCacheProfile' in summary, key === 'cacheSolver');
@@ -419,6 +452,7 @@ test('collision collectors keep their own schemas and reject modified evidence',
       );
     } else {
       assert.equal(summary.schema, 'collision-comparison-report-v1');
+      assert.equal(summary.optimization.regression.count, 71);
       assert.equal('offsetCache' in summary, key === 'offsetCache');
       assert.equal('normalCache' in summary, key === 'normalCache');
     }

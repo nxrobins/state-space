@@ -108,7 +108,6 @@ export async function measureCache(
       coverageSha256: hash(readFileSync(join(attempt, 'coverage.json'))),
       rowSha256: hash(readFileSync(join(attempt, 'row.json'))),
       functions: current,
-
       interpretation,
     };
   } catch (e) {

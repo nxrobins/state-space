@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url';
 import { ROOT, readPacket, hash, json } from './packet.mjs';
 import { claimAttempt } from './claim-attempt.mjs';
 
-export async function runOptimization(key, kind, countCase) {
+export async function runOptimization(recipeKey, kind, countCase) {
   const { attempt, attested } = claimAttempt('optimization');
-  const config = attested[key] ?? attested.optimization;
+  const config = attested[recipeKey] ?? attested.optimization;
   const cached = config?.kind === kind;
   if (
     (!cached && config?.kind !== 'rigid-owned-optimization-v1') ||
@@ -32,7 +32,7 @@ export async function runOptimization(key, kind, countCase) {
   const api = await import(pathToFileURL(join(attested.benchmark.directory, 'engine.mjs')).href);
   if (cached && attested.case === countCase) {
     const countCache =
-      key === 'normalCache'
+      recipeKey === 'normalCache'
         ? (await import('./normal-cache-counts.mjs')).countNormalCache
         : (await import('./offset-cache-counts.mjs')).countOffsetCache;
     const result = await countCache(
