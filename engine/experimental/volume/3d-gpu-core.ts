@@ -2,7 +2,6 @@
 import { buildColdTable } from '../../generated/materials.js';
 import { checkedInteger } from '../../validation.js';
 import {
-  createStateSpaceField3D,
   validateVolumeSnapshot,
   volumeSchedule,
   MAX_ENERGY_Q,

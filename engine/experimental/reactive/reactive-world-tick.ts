@@ -27,7 +27,6 @@ import {
   startReactiveEvolutionJob3D,
   REACTIVE_EVOLUTION_RULES_3D,
   type ReactiveEvolutionState3D,
-  type ReactiveEvolutionJob3D,
   type ReactiveEvolutionResult3D,
   type ReactiveEvolutionReport3D,
 } from './reactive-evolution.js';
@@ -35,7 +34,6 @@ import {
   startReactiveStructureJob3D,
   REACTIVE_STRUCTURE_RULES_3D,
   REACTIVE_STRUCTURE_MAX_WORK_3D,
-  type ReactiveStructureJob3D,
   type ReactiveStructureProgress3D,
   type ReactiveStructureResult3D,
   type ReactiveStructureReport3D,
