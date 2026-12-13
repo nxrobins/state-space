@@ -1,4 +1,5 @@
 /** Snapshot-backed speculative abilities. Only complete same-revision commits publish. */
+import { reactiveMutation3D } from './reactive-mutation.js';
 import { copyPortableValue } from '../../portable-data.js';
 import {
   reactiveFields3D,
@@ -285,27 +286,10 @@ export function createReactiveSession3D<T extends ReactiveGameValue3D>(
       throw Error('Invalid reactive application policy.');
   const { reduceTick, reduceCommand, validateGame, readTransport } = policy;
   let live = createReactiveSessionSnapshot3D(registry, initial),
-    nextId = 0,
-    mutating = false,
-    poisoned = false;
+    nextId = 0;
   const records = new WeakMap<ReactiveBranch3D<T>, BranchRecord<T>>(),
     active = new Set<BranchRecord<T>>();
-  const mutation = <R>(operation: (ensure: () => void) => R): R => {
-    if (mutating) {
-      poisoned = true;
-      throw Error('Reactive session mutations cannot reenter.');
-    }
-    mutating = true;
-    poisoned = false;
-    try {
-      return operation(() => {
-        if (poisoned) throw Error('Reactive session mutation invalidated by reentry.');
-      });
-    } finally {
-      mutating = false;
-      poisoned = false;
-    }
-  };
+  const mutation = reactiveMutation3D('session');
   const validate = (snapshot: ReactiveSessionSnapshot3D<T>) => {
     if (validateGame && synchronous(validateGame(structuredClone(snapshot))) !== true)
       throw Error('Reactive game policy rejected the transaction.');
@@ -397,10 +381,6 @@ export function createReactiveSession3D<T extends ReactiveGameValue3D>(
     stage: CommandStage,
     ensure: () => void,
     translated?: ReactiveTranslationReceipt3D,
-    transported?: {
-      receipt: ReactiveMaterialTransportReceipt3D;
-      memory: ReactiveMaterialTransportMemory3D;
-    },
   ) => {
     const beforeQueries = queryAccess(stage.before, previewIdentity(r)),
       queries = queryAccess(
@@ -416,25 +396,22 @@ export function createReactiveSession3D<T extends ReactiveGameValue3D>(
             r.translationOptions,
           )
         : () => null;
-    const transportMovement =
-      command.kind === 'transport' && transported
-        ? createReactiveTransportMovementAccess3D(
-            beforeQueries(command.domain),
-            queries(command.domain),
-            transported.receipt,
-            r.transportOptions,
-          )
-        : null;
-    const transport: ReactiveSessionTransportAccess3D = () =>
-      command.kind === 'transport' && transported && transportMovement
-        ? {
-            domain: command.domain,
-            control: command.control,
-            receipt: structuredClone(transported.receipt),
-            memory: structuredClone(transported.memory),
-            movement: transportMovement(),
-          }
-        : null;
+    let transport: ReactiveSessionTransportAccess3D = () => null;
+    if (command.kind === 'transport' && 'kind' in receipt && receipt.kind === 'transport') {
+      const movement = createReactiveTransportMovementAccess3D(
+        beforeQueries(command.domain),
+        queries(command.domain),
+        receipt.value,
+        r.transportOptions,
+      );
+      transport = () => ({
+        domain: command.domain,
+        control: command.control,
+        receipt: structuredClone(receipt.value),
+        memory: structuredClone(receipt.memory),
+        movement: movement(),
+      });
+    }
     let game = command.kind === 'game' ? copyPortableValue(command.game) : (r.game as T);
     if (reduceCommand)
       game = copyPortableValue(
@@ -471,6 +448,121 @@ export function createReactiveSession3D<T extends ReactiveGameValue3D>(
     r.lastTranslation = command.kind === 'translate' ? translation : null;
     r.lastTransport = command.kind === 'transport' ? transport : null;
   };
+
+  // One advance prepares a job or takes one slice of the prepared job.
+  // Only a complete result can reach the reducer or replace the staged field.
+  function advanceCommand(r: BranchRecord<T>, work: number, check: () => void) {
+    const c = r.commands[r.completedCommands],
+      a = r.active;
+    if (a) {
+      if (a.job.advance(work).status !== 'complete') return;
+      if (a.kind === 'transfer')
+        return commandDone(r, c, a.field.commitTransfer(a.job).receipt, a, check);
+      if (a.kind === 'translate') {
+        const moved = a.field.commitTranslation(a.job).receipt;
+        return commandDone(r, c, moved, a, check, moved.value);
+      }
+      if (c.kind !== 'transport') throw Error('Reactive active transport command differs.');
+      const out = a.job.result(),
+        memory = captureReactiveMaterialTransportMemory3D(registry, out.state),
+        candidate = replaceReactiveDomain3D(a.before, c.domain, out.state.world);
+      a.field = createReactiveDomainSet3D(registry, candidate.world, candidate.reservoirs);
+      const receipt = {
+        kind: 'transport' as const,
+        domain: c.domain,
+        control: c.control,
+        value: out.receipt,
+        memory,
+      };
+      return commandDone(r, c, receipt, a, check);
+    }
+    const before = r.field!.snapshot(),
+      staged = createReactiveDomainSet3D(registry, before.world, before.reservoirs),
+      stage = { field: staged, before };
+    if (c.kind === 'transport') {
+      if (!readTransport || !reduceCommand)
+        throw Error('Reactive transport requires a memory selector and command reducer.');
+      const queries = queryAccess(before, previewIdentity(r));
+      const memory = copyPortableValue(
+        synchronous(
+          readTransport({
+            game: copyPortableValue(r.game as T),
+            command: structuredClone(c),
+            queries,
+          }),
+        ),
+      );
+      const state = restoreReactiveMaterialTransportMemory3D(registry, queries(c.domain), memory);
+      const job = createReactiveMaterialTransportJob3D(registry, state, c.impulses);
+      check();
+      r.active = { ...stage, kind: 'transport', job };
+    } else if (c.kind === 'transfer')
+      r.active = {
+        ...stage,
+        kind: 'transfer',
+        job: staged.prepareTransfer(c.request),
+      };
+    else if (c.kind === 'translate')
+      r.active = {
+        ...stage,
+        kind: 'translate',
+        job: staged.prepareTranslation(c.domain, c.request),
+      };
+    else if (c.kind === 'edit')
+      commandDone(r, c, staged.edit(c.domain, c.edits).receipt, stage, check);
+    else if (c.kind === 'hold')
+      commandDone(r, c, staged.hold(c.domain, c.request).receipt, stage, check);
+    else if (c.kind === 'releaseHold')
+      commandDone(r, c, staged.releaseHold(c.domain, c.id).receipt, stage, check);
+    else commandDone(r, c, { gameChanged: true }, stage, check);
+  }
+  function advanceTick(r: BranchRecord<T>, work: number, check: () => void) {
+    const field = r.field!;
+    if (!r.tickJob) {
+      r.tickJob = field.prepareTick(r.motionOptions);
+      return;
+    }
+    if (r.tickJob.advance(work).status !== 'complete') return;
+    const out = r.tickJob.result();
+    const beforeQueries = queryAccess(field.snapshot(), previewIdentity(r)),
+      queries = queryAccess(out.state, previewIdentity(r, r.completedTicks + 1));
+    const observed = r.tickJob.motion();
+    const movement: ReactiveSessionMovementAccess3D = (domain = null) =>
+      bindReactiveTickMovement3D(
+        beforeQueries(domain),
+        queries(domain),
+        observed.status,
+        observed.domains.find((d) => d.id === domain)?.motion ?? null,
+      );
+    const game = reduceTick
+      ? copyPortableValue(
+          synchronous(
+            reduceTick({
+              game: copyPortableValue(r.game as T),
+              domains: structuredClone(out.state),
+              report: structuredClone(out.report),
+              beforeQueries,
+              queries,
+              movement,
+            }),
+          ),
+        )
+      : (r.game as T);
+    check();
+    const { receipt } = field.commitTick(r.tickJob);
+    r.game = game;
+    r.tickJob = null;
+    r.completedTicks++;
+    r.lastMotion = movement;
+    r.lastTranslation = null;
+    r.lastTransport = null;
+    r.last = {
+      sequence: r.completedCommands + r.completedTicks,
+      tick: field.tick,
+      kind: 'tick',
+      report: receipt,
+    };
+  }
   return Object.freeze({
     get revision() {
       return reactiveSessionRevision3D(live);
@@ -579,140 +671,9 @@ export function createReactiveSession3D<T extends ReactiveGameValue3D>(
               reactiveInteger3D(work, 1, 256);
               try {
                 r.status = 'running';
-                const field = r.field!;
-                if (r.completedCommands < r.totalCommands) {
-                  const c = r.commands[r.completedCommands];
-                  if (r.active) {
-                    const a = r.active;
-                    if (a.job.advance(work).status === 'complete') {
-                      if (a.kind === 'transport') {
-                        if (c.kind !== 'transport')
-                          throw Error('Reactive active transport command differs.');
-                        const out = a.job.result(),
-                          memory = captureReactiveMaterialTransportMemory3D(registry, out.state);
-                        const candidate = replaceReactiveDomain3D(
-                          a.before,
-                          c.domain,
-                          out.state.world,
-                        );
-                        a.field = createReactiveDomainSet3D(
-                          registry,
-                          candidate.world,
-                          candidate.reservoirs,
-                        );
-                        commandDone(
-                          r,
-                          c,
-                          {
-                            kind: 'transport',
-                            domain: c.domain,
-                            control: c.control,
-                            value: out.receipt,
-                            memory,
-                          },
-                          a,
-                          check,
-                          undefined,
-                          { receipt: out.receipt, memory },
-                        );
-                      } else if (a.kind === 'transfer')
-                        commandDone(r, c, a.field.commitTransfer(a.job).receipt, a, check);
-                      else {
-                        const moved = a.field.commitTranslation(a.job).receipt;
-                        commandDone(r, c, moved, a, check, moved.value);
-                      }
-                    }
-                  } else {
-                    const before = field.snapshot(),
-                      staged = createReactiveDomainSet3D(registry, before.world, before.reservoirs),
-                      stage = { field: staged, before };
-                    if (c.kind === 'transport') {
-                      if (!readTransport || !reduceCommand)
-                        throw Error(
-                          'Reactive transport requires a memory selector and command reducer.',
-                        );
-                      const queries = queryAccess(before, previewIdentity(r));
-                      const memory = copyPortableValue(
-                        synchronous(
-                          readTransport({
-                            game: copyPortableValue(r.game as T),
-                            command: structuredClone(c),
-                            queries,
-                          }),
-                        ),
-                      );
-                      const state = restoreReactiveMaterialTransportMemory3D(
-                        registry,
-                        queries(c.domain),
-                        memory,
-                      );
-                      const job = createReactiveMaterialTransportJob3D(registry, state, c.impulses);
-                      check();
-                      r.active = { ...stage, kind: 'transport', job };
-                    } else if (c.kind === 'transfer')
-                      r.active = {
-                        ...stage,
-                        kind: 'transfer',
-                        job: staged.prepareTransfer(c.request),
-                      };
-                    else if (c.kind === 'translate')
-                      r.active = {
-                        ...stage,
-                        kind: 'translate',
-                        job: staged.prepareTranslation(c.domain, c.request),
-                      };
-                    else if (c.kind === 'edit')
-                      commandDone(r, c, staged.edit(c.domain, c.edits).receipt, stage, check);
-                    else if (c.kind === 'hold')
-                      commandDone(r, c, staged.hold(c.domain, c.request).receipt, stage, check);
-                    else if (c.kind === 'releaseHold')
-                      commandDone(r, c, staged.releaseHold(c.domain, c.id).receipt, stage, check);
-                    else commandDone(r, c, { gameChanged: true }, stage, check);
-                  }
-                } else if (r.completedTicks < r.horizon) {
-                  if (!r.tickJob) r.tickJob = field.prepareTick(r.motionOptions);
-                  else if (r.tickJob.advance(work).status === 'complete') {
-                    const out = r.tickJob.result();
-                    const beforeQueries = queryAccess(field.snapshot(), previewIdentity(r)),
-                      queries = queryAccess(out.state, previewIdentity(r, r.completedTicks + 1));
-                    const observed = r.tickJob.motion();
-                    const movement: ReactiveSessionMovementAccess3D = (domain = null) =>
-                      bindReactiveTickMovement3D(
-                        beforeQueries(domain),
-                        queries(domain),
-                        observed.status,
-                        observed.domains.find((d) => d.id === domain)?.motion ?? null,
-                      );
-                    const game = reduceTick
-                      ? copyPortableValue(
-                          synchronous(
-                            reduceTick({
-                              game: copyPortableValue(r.game as T),
-                              domains: structuredClone(out.state),
-                              report: structuredClone(out.report),
-                              beforeQueries,
-                              queries,
-                              movement,
-                            }),
-                          ),
-                        )
-                      : (r.game as T);
-                    check();
-                    const { receipt } = field.commitTick(r.tickJob);
-                    r.game = game;
-                    r.tickJob = null;
-                    r.completedTicks++;
-                    r.lastMotion = movement;
-                    r.lastTranslation = null;
-                    r.lastTransport = null;
-                    r.last = {
-                      sequence: r.completedCommands + r.completedTicks,
-                      tick: field.tick,
-                      kind: 'tick',
-                      report: receipt,
-                    };
-                  }
-                } else {
+                if (r.completedCommands < r.totalCommands) advanceCommand(r, work, check);
+                else if (r.completedTicks < r.horizon) advanceTick(r, work, check);
+                else {
                   const candidate = readReactiveSessionSnapshot3D<T>(registry, draft(r));
                   validate(candidate);
                   check();

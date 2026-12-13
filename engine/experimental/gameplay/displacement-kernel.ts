@@ -149,7 +149,7 @@ function rational(numerator: number, denominator: number): F {
   }
   return { numerator: numerator / a, denominator: denominator / a };
 }
-function solid(packed: number): boolean {
+export function solidDisplacementCell3D(packed: number): boolean {
   const p = (packed >>> PHASE_SHIFT) & 15;
   return p === PHASE.SOLID || p === PHASE.FROZEN || p === PHASE.POWDER;
 }
@@ -436,7 +436,7 @@ export function createDisplacementKernel3D<R extends string, S, B extends Kinema
         for (const s of pass.segments) {
           if (!spend()) return finish('incomplete', 'budget', null);
           moved.add(s.from);
-          if (!solid(at(s.origin).packed)) continue;
+          if (!solidDisplacementCell3D(at(s.origin).packed)) continue;
           if (s.mode === 'relocation') relocations.push(s);
           else {
             const c = cell(s.origin, s.from, s.to);
@@ -454,7 +454,7 @@ export function createDisplacementKernel3D<R extends string, S, B extends Kinema
               const i = x + width * (y + height * z);
               if (moved.has(i)) continue;
               const origin = positions.get(i) ?? i;
-              if (solid(at(origin).packed)) candidates.push(cell(origin, i));
+              if (solidDisplacementCell3D(at(origin).packed)) candidates.push(cell(origin, i));
             }
         const carried = carry
           ? carry(pass, body, positions, spend, at)
@@ -565,7 +565,7 @@ export function createDisplacementKernel3D<R extends string, S, B extends Kinema
                 if (!spend()) return finish('incomplete', 'budget', null);
                 const i = x + width * (y + height * z),
                   origin = positions.get(i) ?? i;
-                if (solid(at(origin).packed)) {
+                if (solidDisplacementCell3D(at(origin).packed)) {
                   if (
                     !add({ cell: cell(origin, i), time: { ...ONE }, axis: -1, sign: 0 }, pass.index)
                   )
