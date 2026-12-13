@@ -14,18 +14,23 @@ import {
 } from './tactical-session-core.js';
 import type { TacticalSessionInitial3D, TacticalSessionPolicy3D } from './tactical-session-view.js';
 
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('tactical-actions');
 holdPhysics('step');
 type Game = { ap: number; turns: number };
 function initial(tick = 0): TacticalSessionInitial3D<Game> {
-  const world = structuralCube(4);
+  const world = traceSession('cube-1', structuralCube(4));
   world.setCell(1, 1, 1, MAT.STONE, 160);
   world.setIntegrity(1, 1, 1, 73);
   world.setCell(2, 1, 1, MAT.STONE, 100);
   world.setIntegrity(2, 1, 1, 91);
   world.setAnchor(2, 1, 1, true);
-  const terrain = world.snapshot();
+  const terrain = traceSession('snapshot-1', world.snapshot());
   terrain.tick = tick;
-  return tacticalInput('hold-world', 'hold-game-1', terrain, { ap: 2, turns: 0 });
+  return traceSession(
+    'tacticalInput-1',
+    tacticalInput('hold-world', 'hold-game-1', terrain, { ap: 2, turns: 0 }),
+  );
 }
 function mock(
   source = initial(),
@@ -70,7 +75,7 @@ const slab = [
 describe('saved temporary holds: edit-only and mock boundary checks', () => {
   test('a hold preserves every terrain coordinate and is owned portable state', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-2', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     const cells: [number, number, number][] = [
       [2, 1, 1],
@@ -78,7 +83,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     ];
     branch.hold({ id: 'slab', cells, expiresAtTick: 4 });
     cells[0][0] = 0;
-    const inspected = branch.inspect();
+    const inspected = traceSession('inspect-1', branch.inspect());
     expect(inspected.terrain).toEqual(before.terrain);
     expect(inspected.holds).toEqual([{ id: 'slab', cells: [21, 22], expiresAtTick: 4 }]);
     inspected.holds[0].cells[0] = 0;
@@ -90,15 +95,17 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     expect(result.snapshot.schemaVersion).toBe(3);
     expect(result.snapshot.constraintRulesVersion).toBe('temporary-holds-1');
     result.snapshot.holds.length = 0;
-    expect(session.snapshot().holds).toHaveLength(1);
-    const restored = session.restore(JSON.parse(JSON.stringify(session.snapshot())));
+    expect(traceSession('snapshot-3', session.snapshot()).holds).toHaveLength(1);
+    const restored = session.restore(
+      JSON.parse(JSON.stringify(traceSession('snapshot-4', session.snapshot()))),
+    );
     expect(restored.holds[0].cells).toEqual([21, 22]);
     expect(restored.revision).toBe(2);
   });
 
   test('release preserves permanent anchors, damage, bonds and energy', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-5', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     branch.releaseHold('slab');
@@ -128,19 +135,19 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
       ];
     for (const request of cases) {
       const session = createTacticalSession3D(source),
-        before = session.snapshot(),
+        before = traceSession('snapshot-6', session.snapshot()),
         branch = session.branch({ horizonTicks: 0 });
       branch.setGame({ ap: 0, turns: 0 });
       expect(() => branch.hold(request as never)).toThrow();
       expect(branch.status).toBe('failed');
-      expect(session.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-7', session.snapshot())).toEqual(before);
     }
   });
 
   test('duplicate IDs, overlapping holds and unknown release are rejected atomically', () => {
     for (const mode of ['id', 'cell', 'release']) {
       const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
+        before = traceSession('snapshot-8', session.snapshot()),
         branch = session.branch({ horizonTicks: 0 });
       branch.hold({ id: 'a', cells: [slab[0]], expiresAtTick: 2 });
       expect(() =>
@@ -153,13 +160,13 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
             }),
       ).toThrow();
       expect(branch.status).toBe('failed');
-      expect(session.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-9', session.snapshot())).toEqual(before);
     }
   });
 
   test('malformed hold saves and old envelopes cannot change committed state', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-10', session.snapshot()),
       valid = { id: 'slab', cells: [21], expiresAtTick: 2 };
     const broken = [
       { ...before, schemaVersion: 1 },
@@ -175,7 +182,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     ];
     for (const save of broken) {
       expect(() => session.restore(save as never)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-11', session.snapshot())).toEqual(before);
     }
     const getter = vi.fn(() => [valid]),
       save = Object.defineProperty({ ...before }, 'holds', { get: getter, enumerable: true });
@@ -185,13 +192,13 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
   test('held sources require explicit release even when anchor release was requested', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-12', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     expect(() => branch.translate({ cells: slab, path: [[0, 0, 1]], anchors: 'release' })).toThrow(
       /Release held matter/,
     );
-    expect(session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-13', session.snapshot())).toEqual(before);
     const free = session.branch({ horizonTicks: 0 });
     free.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     free.releaseHold('slab');
@@ -201,7 +208,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
   test('held broken matter blocks mobile displacement by an unheld source', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-14', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     branch.edit([
       { kind: 'integrity', x: 2, y: 1, z: 1, integrity: 0 },
@@ -211,7 +218,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     expect(() =>
       branch.translate({ cells: [slab[0]], path: [[1, 0, 0]], displacement: 'mobile' }),
     ).toThrow();
-    expect(session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-15', session.snapshot())).toEqual(before);
   });
 
   test('same-material replacement releases only replaced targets and removes empty holds', () => {
@@ -219,7 +226,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
       branch = session.branch({ horizonTicks: 0 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     branch.edit([{ kind: 'material', x: 1, y: 1, z: 1, material: MAT.STONE, thermal: 160 }]);
-    expect(branch.inspect().holds[0].cells).toEqual([22]);
+    expect(traceSession('inspect-2', branch.inspect()).holds[0].cells).toEqual([22]);
     branch.edit([{ kind: 'material', x: 2, y: 1, z: 1, material: MAT.STONE }]);
     expect(session.commit(branch).snapshot.holds).toEqual([]);
   });
@@ -234,7 +241,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
       { kind: 'bond', x: 1, y: 1, z: 1, direction: 1, bonded: false },
       { kind: 'anchor', x: 1, y: 1, z: 1, anchored: true },
     ]);
-    expect(branch.inspect().holds[0].cells).toEqual([21, 22]);
+    expect(traceSession('inspect-3', branch.inspect()).holds[0].cells).toEqual([21, 22]);
     branch.releaseHold('slab');
     expect(session.commit(branch).snapshot.terrain.structure[21]).toBe(20 | ANCHOR_3D);
   });
@@ -247,7 +254,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
         return { ...game, turns: game.turns + 1 };
       },
     });
-    const before = session.snapshot(),
+    const before = traceSession('snapshot-16', session.snapshot()),
       branch = session.branch({ horizonTicks: 3 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 9 });
     await branch.advance(3);
@@ -310,7 +317,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
       }
       s.tick++;
     });
-    const before = session.snapshot(),
+    const before = traceSession('snapshot-17', session.snapshot()),
       branch = session.branch({ horizonTicks: 2 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 3 });
     await branch.advance(2);
@@ -345,7 +352,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
   test('driver reload failure discards all private changes and cleans up', async () => {
     const { session, closed, inputs } = mock(initial(), {}, undefined, true),
-      before = session.snapshot(),
+      before = traceSession('snapshot-18', session.snapshot()),
       branch = session.branch({ horizonTicks: 2 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 1 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
@@ -353,7 +360,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     await expect(branch.advance(2)).rejects.toThrow(/load failure/);
     expect(inputs).toHaveLength(1);
     expect(closed).toHaveBeenCalledOnce();
-    expect(session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-19', session.snapshot())).toEqual(before);
     expect(branch.status).toBe('failed');
   });
 
@@ -368,7 +375,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     const held = session.branch({ horizonTicks: 0 });
     held.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     session.commit(held);
-    const before = session.snapshot(),
+    const before = traceSession('snapshot-20', session.snapshot()),
       branch = session.branch({ horizonTicks: 2 }),
       pending = branch.advance(2);
     await waiting;
@@ -376,14 +383,14 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     release();
     await expect(pending).rejects.toThrow(/discarded/);
     expect(closed).toHaveBeenCalledOnce();
-    expect(session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-21', session.snapshot())).toEqual(before);
   });
 });
 
 describe('accounted thermal deltas: zero physical ticks', () => {
   test('opposing heat costs remain visible with zero net energy and unchanged material history', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-22', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     const receipt = branch.addEnergy([
       { x: 2, y: 1, z: 1, deltaQ: -7 },
@@ -404,7 +411,7 @@ describe('accounted thermal deltas: zero physical ticks', () => {
 
   test('positive and negative deltas retain an exact ledger across commit and restore', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-23', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     branch.addEnergy([{ x: 2, y: 1, z: 1, deltaQ: -3 }]);
@@ -428,7 +435,7 @@ describe('accounted thermal deltas: zero physical ticks', () => {
       Number.MAX_SAFE_INTEGER,
     ]) {
       const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
+        before = traceSession('snapshot-24', session.snapshot()),
         branch = session.branch({ horizonTicks: 0 });
       branch.setGame({ ap: 0, turns: 0 });
       expect(() =>
@@ -437,7 +444,7 @@ describe('accounted thermal deltas: zero physical ticks', () => {
           { x: 2, y: 1, z: 1, deltaQ },
         ]),
       ).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-25', session.snapshot())).toEqual(before);
       expect(branch.status).toBe('failed');
     }
   });
@@ -457,17 +464,17 @@ describe('accounted thermal deltas: zero physical ticks', () => {
       [accessor],
     ]) {
       const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
+        before = traceSession('snapshot-26', session.snapshot()),
         branch = session.branch({ horizonTicks: 0 });
       expect(() => branch.addEnergy(deltas as never)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expect(traceSession('snapshot-27', session.snapshot())).toEqual(before);
     }
     expect(getter).not.toHaveBeenCalled();
   });
 
   test('empty and zero deltas are explicit no-ops without changing history', () => {
     const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
+      before = traceSession('snapshot-28', session.snapshot()),
       branch = session.branch({ horizonTicks: 0 });
     expect(branch.addEnergy([])).toMatchObject({
       externalQ: '0',
@@ -483,12 +490,12 @@ describe('accounted thermal deltas: zero physical ticks', () => {
     const session = createTacticalSession3D(initial(), {
         validateGame: ({ game }) => game.ap >= 0,
       }),
-      before = session.snapshot();
+      before = traceSession('snapshot-29', session.snapshot());
     const branch = session.branch({ horizonTicks: 0 });
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     branch.setGame({ ap: -1, turns: 0 });
     expect(() => session.commit(branch)).toThrow(/policy/);
-    expect(session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-30', session.snapshot())).toEqual(before);
   });
 });

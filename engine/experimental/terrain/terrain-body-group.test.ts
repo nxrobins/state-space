@@ -20,6 +20,8 @@ import type { TranslationRequest3D } from '../interventions.js';
 import type { TickMovement3D } from '../gameplay/path-journal.js';
 import type { GameplayGeometry3D } from '../gameplay/gameplay-geometry.js';
 
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('terrain-body-group');
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
 const request: TranslationRequest3D = {
   cells: [
@@ -29,11 +31,14 @@ const request: TranslationRequest3D = {
   path: [[0, -1, 0]],
 };
 function fixture(ceiling = false) {
-  const w = structuralCube(8);
+  const w = traceSession('cube-1', structuralCube(8));
   w.setCell(1, 3, 3, MAT.STONE);
   w.setCell(3, 3, 3, MAT.STONE);
   if (ceiling) w.setCell(3, 1, 3, MAT.STONE);
-  const initial = tacticalInput('group-world', 'group-1', w.snapshot(), { ap: 2 }),
+  const initial = traceSession(
+      'tacticalInput-1',
+      tacticalInput('group-world', 'group-1', traceSession('snapshot-1', w.snapshot()), { ap: 2 }),
+    ),
     s = createTacticalSession3D(initial);
   const units: NamedTerrainBody3D[] = [1, 3].map((x, i) => ({
     id: i ? 'z' : 'a',
@@ -253,7 +258,7 @@ describe('bounded atomic terrain body groups', () => {
     const f = fixture(),
       expected = f.context.resolve(f.units);
     f.s.commit(f.branch);
-    const saved = f.s.snapshot(),
+    const saved = traceSession('snapshot-2', f.s.snapshot()),
       b = f.s.branch({ horizonTicks: 0 });
     b.edit([{ kind: 'material', x: 1, y: 2, z: 3, material: MAT.AIR }]);
     f.s.commit(b);
@@ -295,19 +300,19 @@ describe('bounded atomic terrain body groups', () => {
   });
   test('querying a group does not publish actor or terrain state', () => {
     const f = fixture(),
-      live = f.s.snapshot(),
-      candidate = f.branch.inspect();
+      live = traceSession('snapshot-3', f.s.snapshot()),
+      candidate = traceSession('inspect-1', f.branch.inspect());
     f.context.resolve(f.units);
-    expect(f.s.snapshot()).toEqual(live);
-    expect(f.branch.inspect()).toEqual(candidate);
+    expect(traceSession('snapshot-4', f.s.snapshot())).toEqual(live);
+    expect(traceSession('inspect-2', f.branch.inspect())).toEqual(candidate);
   });
   test('all updated actors and AP commit together with terrain', () => {
     const f = fixture(),
       s = createTacticalSession3D({ ...f.initial, game: { units: f.units, ap: 2 } }, policy),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-5', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     b.translate(request);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-6', s.snapshot())).toEqual(saved);
     const r = s.commit(b).snapshot;
     expect(r.game.ap).toBe(1);
     expect(r.game.units.map((u) => u.body.minQ[1])).toEqual([1536, 1536]);
@@ -316,10 +321,10 @@ describe('bounded atomic terrain body groups', () => {
   test('late unit rejection preserves the full live transaction', () => {
     const f = fixture(true),
       s = createTacticalSession3D({ ...f.initial, game: { units: f.units, ap: 2 } }, policy),
-      saved = s.snapshot(),
+      saved = traceSession('snapshot-7', s.snapshot()),
       b = s.branch({ horizonTicks: 0 });
     expect(() => b.translate(request)).toThrow(/Group rejected: z/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-8', s.snapshot())).toEqual(saved);
     expect(b.status).toBe('failed');
   });
   test('tick groups share the same scope and rules without executing real physics', async () => {

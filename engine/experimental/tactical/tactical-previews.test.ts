@@ -16,24 +16,34 @@ import {
   type TacticalPreviewQueue3D,
 } from './tactical-previews.js';
 
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('tactical-previews');
 holdPhysics(...STRUCTURAL_CALLS);
 type Game = { ap: number; label: string; ticks: number; data: number[] };
 type Command = { label: string; data: number[] };
 const command = (label: string): Command => ({ label, data: [7] });
 function initial() {
-  const world = structuralCube(4);
+  const world = traceSession('cube-1', structuralCube(4));
   world.setCell(1, 1, 1, MAT.STONE, 160);
   world.setIntegrity(1, 1, 1, 73);
-  return tacticalInput('preview-world', 'preview-game-1', world.snapshot(), {
-    ap: 2,
-    label: '',
-    ticks: 0,
-    data: [0],
-  });
+  return traceSession(
+    'tacticalInput-1',
+    tacticalInput('preview-world', 'preview-game-1', traceSession('snapshot-1', world.snapshot()), {
+      ap: 2,
+      label: '',
+      ticks: 0,
+      data: [0],
+    }),
+  );
 }
 function stage(editor: TacticalPreviewEditor3D<Game>, value: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
-  editor.setGame({ ...editor.inspect().game, ap: 1, label: value.label, data: value.data });
+  editor.setGame({
+    ...traceSession('inspect-1', editor.inspect()).game,
+    ap: 1,
+    label: value.label,
+    data: value.data,
+  });
 }
 function fixture(
   overrides: {
@@ -54,12 +64,12 @@ function fixture(
 describe('supersedable previews with inert drivers', () => {
   test('public zero-horizon preview commits terrain damage heat and AP atomically', async () => {
     const session = createTacticalSession3D(initial()),
-      original = session.snapshot(),
+      original = traceSession('snapshot-2', session.snapshot()),
       queue = createTacticalPreviewQueue3D(session, stage);
     const ticket = queue.request(command('wall'), 0),
       result = await ticket.result;
     expect(result.status).toBe('ready');
-    expect(session.snapshot()).toEqual(original);
+    expect(traceSession('snapshot-3', session.snapshot())).toEqual(original);
     const committed = queue.commit(ticket);
     expect(committed.snapshot.game).toEqual({ ap: 1, label: 'wall', ticks: 0, data: [7] });
     expect(committed.snapshot.terrain.energyQ[22]).toBe(original.terrain.energyQ[21]);
@@ -105,7 +115,7 @@ describe('supersedable previews with inert drivers', () => {
       },
     });
     const queue = createTacticalPreviewQueue3D(f.session, stage),
-      original = f.session.snapshot();
+      original = traceSession('snapshot-4', f.session.snapshot());
     const old = queue.request(command('old'), 3);
     await entered.promise;
     const middle = queue.request(command('middle'), 1),
@@ -125,7 +135,7 @@ describe('supersedable previews with inert drivers', () => {
     expect((await last.result).status).toBe('ready');
     expect(f.made).toHaveBeenCalledTimes(2);
     expect(f.stepped).toHaveBeenCalledTimes(3);
-    expect(f.session.snapshot()).toEqual(original);
+    expect(traceSession('snapshot-5', f.session.snapshot())).toEqual(original);
     expect(queue.commit(last).snapshot.game).toMatchObject({ label: 'last', ticks: 2 });
     await queue.close();
   });
@@ -194,7 +204,7 @@ describe('supersedable previews with inert drivers', () => {
           await gate.promise;
         },
       });
-    const original = f.session.snapshot(),
+    const original = traceSession('snapshot-6', f.session.snapshot()),
       queue = createTacticalPreviewQueue3D(f.session, stage),
       ticket = queue.request(command('cancel'), 3);
     await entered.promise;
@@ -202,9 +212,12 @@ describe('supersedable previews with inert drivers', () => {
     gate.resolve();
     expect((await ticket.result).status).toBe('cancelled');
     expect(f.closed).toHaveBeenCalledTimes(1);
-    expect(f.session.snapshot()).toEqual(original);
+    expect(traceSession('snapshot-7', f.session.snapshot())).toEqual(original);
     expect(() => queue.commit(ticket)).toThrow();
-    recordComparison('driver-cancel', [f.closed.mock.calls, f.session.snapshot()]);
+    recordComparison('driver-cancel', [
+      f.closed.mock.calls,
+      traceSession('snapshot-8', f.session.snapshot()),
+    ]);
     await queue.close();
   });
   test('close waits for active cleanup and rejects new work', async () => {
@@ -256,7 +269,7 @@ describe('supersedable previews with inert drivers', () => {
       prepare = vi.fn(stage),
       queue = createTacticalPreviewQueue3D(f.session, prepare),
       ticket = queue.request(command('old'), 1);
-    f.session.restore(f.session.snapshot());
+    f.session.restore(traceSession('snapshot-9', f.session.snapshot()));
     expect((await ticket.result).status).toBe('stale');
     expect(prepare).not.toHaveBeenCalled();
     expect(f.made).not.toHaveBeenCalled();
@@ -274,10 +287,10 @@ describe('supersedable previews with inert drivers', () => {
     const queue = createTacticalPreviewQueue3D(f.session, stage),
       ticket = queue.request(command('old'), 2);
     await entered.promise;
-    const restored = f.session.restore(f.session.snapshot());
+    const restored = f.session.restore(traceSession('snapshot-10', f.session.snapshot()));
     gate.resolve();
     expect((await ticket.result).status).toBe('stale');
-    expect(f.session.snapshot()).toEqual(restored);
+    expect(traceSession('snapshot-11', f.session.snapshot())).toEqual(restored);
     expect(f.closed).toHaveBeenCalledTimes(1);
     await queue.close();
   });
@@ -286,7 +299,7 @@ describe('supersedable previews with inert drivers', () => {
       queue = createTacticalPreviewQueue3D(f.session, stage),
       ticket = queue.request(command('old'), 0);
     await ticket.result;
-    f.session.restore(f.session.snapshot());
+    f.session.restore(traceSession('snapshot-12', f.session.snapshot()));
     expect(queue.state.readyId).toBeNull();
     expect(() => queue.commit(ticket)).toThrow(/recompute/);
     const next = queue.request(command('fresh'), 0);
@@ -346,14 +359,14 @@ describe('supersedable previews with inert drivers', () => {
   });
   test('preparation failure rolls back its edits and permits a later valid request', async () => {
     const f = fixture(),
-      before = f.session.snapshot(),
+      before = traceSession('snapshot-13', f.session.snapshot()),
       queue = createTacticalPreviewQueue3D(f.session, (editor, c: Command) => {
         stage(editor, c);
         if (c.label === 'bad') throw Error('game rejection');
       });
     const bad = queue.request(command('bad'), 0);
     expect(await bad.result).toMatchObject({ status: 'failed', error: 'game rejection' });
-    expect(f.session.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-14', f.session.snapshot())).toEqual(before);
     const good = queue.request(command('good'), 0);
     await good.result;
     queue.commit(good);
@@ -372,7 +385,7 @@ describe('supersedable previews with inert drivers', () => {
     expect('advance' in retained).toBe(false);
     expect('discard' in retained).toBe(true);
     expect(() => retained.setGame(initial().game)).toThrow(/expired/);
-    expect(() => retained.inspect()).toThrow(/expired/);
+    expect(() => traceSession('inspect-2', retained.inspect())).toThrow(/expired/);
     expect(() => retained.discard()).toThrow(/expired/);
     await queue.close();
   });
@@ -388,7 +401,7 @@ describe('supersedable previews with inert drivers', () => {
       status: 'failed',
       error: 'Preview preparation must return undefined synchronously.',
     });
-    expect(() => retained.inspect()).toThrow(/expired/);
+    expect(() => traceSession('inspect-3', retained.inspect())).toThrow(/expired/);
     expect(f.made).not.toHaveBeenCalled();
     await queue.close();
   });

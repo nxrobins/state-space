@@ -30,6 +30,8 @@ import {
   type ReactiveTickMovement3D,
   type ReactiveDisplacement3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-actors');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, warm: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -54,16 +56,19 @@ const column = gridSize(1, 5, 1),
   capture = { motion: { maxEntries: 8192 } };
 function initial(edits: ReactiveMaterialEdit3D[] = [], shape = column, tick = 0, registry = r) {
   expect(shape.width * shape.height * shape.depth + 1).toBeLessThanOrEqual(125);
-  return fixtures.sessionInput(
-    'actors',
-    'actors-game-1',
-    domains(registry, fixtures.world(registry, shape, edits, tick), [
-      {
-        id: 'flask',
-        world: world(registry, block(registry, cube(1)), tick),
-      },
-    ]),
-    { ap: 2 },
+  return traceSession(
+    'sessionInput-1',
+    fixtures.sessionInput(
+      'actors',
+      'actors-game-1',
+      domains(registry, fixtures.world(registry, shape, edits, tick), [
+        {
+          id: 'flask',
+          world: world(registry, block(registry, cube(1)), tick),
+        },
+      ]),
+      { ap: 2 },
+    ),
   );
 }
 function finish<T extends { ap: number }>(b: ReactiveBranch3D<T>) {
@@ -140,10 +145,12 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
       }
   });
   test('X Z Y ordering and fractional travel exactly match the existing M5 adapter', () => {
-    const old = structuralCube(4);
+    const old = traceSession('cube-1', structuralCube(4));
     old.setCell(2, 1, 1, MAT.STONE, 70);
-    const saved = old.snapshot(),
-      q = createTacticalSession3D(tacticalInput('old', 'g', saved, {})).queries();
+    const saved = traceSession('snapshot-1', old.snapshot()),
+      q = createTacticalSession3D(
+        traceSession('tacticalInput-1', tacticalInput('old', 'g', saved, {})),
+      ).queries();
     const modern = session(r, initial([place(2, 1, 1)], cube(4))).queries(),
       input = { minQ: vec(1.25, 1.25, 1.25), sizeQ: vec(0.5, 0.5, 0.5), gravityQ: 0 };
     const a = stepTerrainBody3D(q, createTerrainBody3D(q, input), { impulseQ: vec(2, 2, 2) }),
@@ -157,7 +164,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
     const s = session(r, initial([place(0, 2)])),
       a = body(s.queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1) }),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue(fixtures.worldEdit(place(0, 2, 0, MAT.AIR)));
+    b.enqueue(traceSession('worldEdit-1', fixtures.worldEdit(place(0, 2, 0, MAT.AIR))));
     finish(b);
     s.commit(b);
     const out = step(s.queries(), a);
@@ -208,7 +215,12 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
     const s = session(r, initial([place(0, 2)])),
       a = body(s.queries(), { minQ: vec(0, 1, 0), sizeQ: vec(1, 1, 1) }),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 2 }));
+    b.enqueue(
+      traceSession(
+        'worldHold-1',
+        fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 2 }),
+      ),
+    );
     finish(b);
     s.commit(b);
     expect(s.queries().stamp.worldRulesVersion).toBe('reactive-world-2');
@@ -401,7 +413,12 @@ describe('causal response to actual reactive physics', () => {
         },
       );
     const b = s.branch({ horizonTicks: 2, ...capture });
-    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 1 }));
+    b.enqueue(
+      traceSession(
+        'worldHold-2',
+        fixtures.worldHold({ id: 'lift', cells: [[0, 2, 0]], expiresAtTick: 1 }),
+      ),
+    );
     finish(b);
     s.commit(b);
     expect(moves).toEqual([
@@ -421,14 +438,14 @@ describe('causal response to actual reactive physics', () => {
   test('final exposure follows the carried body into existing water with no implicit actor load', () => {
     const f = fixture([place(0, 2), place(0, 3, 0, MAT.WATER, 80), place(0, 4)]),
       a = f.make(),
-      before = f.s.snapshot(),
+      before = traceSession('snapshot-2', f.s.snapshot()),
       out = f.context.resolve(a);
     expect(out.status).toBe('resolved');
     expect(out.body.minQ[1]).toBe(2 * Q);
     expect(
       out.exposure.materials.some((m) => m.material === MAT.WATER && m.maxImmersionDepthQ === Q),
     ).toBe(true);
-    expect(f.s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-3', f.s.snapshot())).toEqual(before);
   });
 });
 
@@ -500,7 +517,7 @@ describe('bounded provenance and atomic game integration', () => {
   test('public movement and response mutation cannot alter repeated resolution or physics', () => {
     const f = pusher(),
       a = under(f),
-      before = f.s.snapshot(),
+      before = traceSession('snapshot-4', f.s.snapshot()),
       out = f.context.resolve(a),
       saved = structuredClone(out);
     f.movement.trace!.passes.length = 0;
@@ -509,14 +526,14 @@ describe('bounded provenance and atomic game integration', () => {
     out.contacts.length = 0;
     expect(displace(f.before, f.after, f.movement).resolve(a)).toEqual(saved);
     expect(f.context.resolve(a)).toEqual(saved);
-    expect(f.s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-5', f.s.snapshot())).toEqual(before);
   });
   test('contexts remain historical after commit and restore without binding to a newer revision', () => {
     const f = fixture(),
       a = f.make(),
       out = f.context.resolve(a);
     f.s.commit(f.b);
-    f.s.restore(f.s.snapshot());
+    f.s.restore(traceSession('snapshot-6', f.s.snapshot()));
     expect(f.context.resolve(a)).toEqual(out);
     expect(Object.isFrozen(f.context)).toBe(true);
   });
@@ -555,15 +572,18 @@ describe('bounded provenance and atomic game integration', () => {
         },
       },
     );
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-7', s.snapshot()),
       b = s.branch({ horizonTicks: 1, ...capture });
     b.enqueue({ kind: 'game', game: { ap: 1, body: a } });
     finish(b);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-8', s.snapshot())).toEqual(saved);
     s.commit(b);
-    expect(s.snapshot().game).toMatchObject({ ap: 1, body: { minQ: vec(0, 2, 0), step: 1 } });
-    recordComparison('actor-commit', s.snapshot());
-    expect(s.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('snapshot-9', s.snapshot()).game).toMatchObject({
+      ap: 1,
+      body: { minQ: vec(0, 2, 0), step: 1 },
+    });
+    recordComparison('actor-commit', traceSession('snapshot-10', s.snapshot()));
+    expect(traceSession('energyBalance-1', s.energyBalance()).driftQ).toBe(0n);
   });
   test('rejected crushing rolls back actor terrain AP accounting and revision', () => {
     const raw = initial([place(0, 1), place(0, 3), anchor(0, 3)]),
@@ -583,11 +603,11 @@ describe('bounded provenance and atomic game integration', () => {
         },
       },
     );
-    const saved = s.snapshot(),
+    const saved = traceSession('snapshot-11', s.snapshot()),
       b = s.branch({ horizonTicks: 1, ...capture });
     b.enqueue({ kind: 'game', game: { ap: 0, body: a } });
     expect(() => finish(b)).toThrow(/crush rejected/);
-    expect(s.snapshot()).toEqual(saved);
+    expect(traceSession('snapshot-12', s.snapshot())).toEqual(saved);
   });
   test('body response and complete physics continue exactly after an odd-tick JSON restart', () => {
     const raw = initial([place(0, 2)], column, 3),
@@ -603,11 +623,13 @@ describe('bounded provenance and atomic game integration', () => {
     const left = session(r, start, policy);
     left.commit(finish(left.branch({ horizonTicks: 1, ...capture })));
     const right = session(r, start, policy);
-    right.restore(JSON.parse(JSON.stringify(left.snapshot())));
+    right.restore(JSON.parse(JSON.stringify(traceSession('snapshot-13', left.snapshot()))));
     expect(left.commit(finish(left.branch({ horizonTicks: 2, ...capture })))).toEqual(
       right.commit(finish(right.branch({ horizonTicks: 2, ...capture }))),
     );
-    expect(left.snapshot()).toEqual(right.snapshot());
+    expect(traceSession('snapshot-14', left.snapshot())).toEqual(
+      traceSession('snapshot-15', right.snapshot()),
+    );
   });
   test('body response leaves complete material states identical to an unobserved branch', () => {
     const raw = initial([place(0, 2)]),
@@ -624,7 +646,11 @@ describe('bounded provenance and atomic game integration', () => {
       right = session(r, start);
     left.commit(finish(left.branch({ horizonTicks: 1, ...capture })));
     right.commit(finish(right.branch({ horizonTicks: 1 })));
-    expect(left.snapshot().domains).toEqual(right.snapshot().domains);
-    expect(left.energyBalance()).toEqual(right.energyBalance());
+    expect(traceSession('snapshot-16', left.snapshot()).domains).toEqual(
+      traceSession('snapshot-17', right.snapshot()).domains,
+    );
+    expect(traceSession('energyBalance-2', left.energyBalance())).toEqual(
+      traceSession('energyBalance-3', right.energyBalance()),
+    );
   });
 });

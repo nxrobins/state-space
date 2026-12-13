@@ -33,6 +33,8 @@ import {
   type ReactiveSessionPolicy3D,
   type ReactiveSessionMovementAccess3D,
 } from '../reactive-materials.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('reactive-motion');
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, warm: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
@@ -71,11 +73,14 @@ const apply = (b: ReactiveMaterialBlock3D, trace: ReactiveMotionReport3D) => {
   return out;
 };
 function input(absoluteTick = 0, edits: ReactiveMaterialEdit3D[] = [place()]) {
-  return fixtures.sessionInput(
-    'motion-world',
-    'motion-game-1',
-    domains(r, state(edits, absoluteTick), [{ id: 'flask', world: state([], absoluteTick) }]),
-    { ap: 2, turn: 0 },
+  return traceSession(
+    'sessionInput-1',
+    fixtures.sessionInput(
+      'motion-world',
+      'motion-game-1',
+      domains(r, state(edits, absoluteTick), [{ id: 'flask', world: state([], absoluteTick) }]),
+      { ap: 2, turn: 0 },
+    ),
   );
 }
 type Game = ReturnType<typeof input>['game'];
@@ -242,7 +247,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
         ]),
         owner = createReactiveWorld3D(r, before.block);
       owner.hold({ id: 'lift', cells: [[0, 0, 0]], expiresAtTick: 2 });
-      const saved = owner.snapshot(),
+      const saved = traceSession('snapshot-1', owner.snapshot()),
         j = finish(owner.prepareTick(capture));
       expect(apply(saved.block, j.motion())).toEqual(j.result().state.block);
       if (!permanent)
@@ -268,7 +273,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     const before = state([place(0, 0, MAT.ICE, 60)], 0, gridSize(1, 2, 1)),
       owner = createReactiveWorld3D(r, before.block);
     owner.hold({ id: 'ice', cells: [[0, 0, 0]], expiresAtTick: 2 });
-    const saved = owner.snapshot(),
+    const saved = traceSession('snapshot-2', owner.snapshot()),
       j = finish(owner.prepareTick(capture));
     expect(j.motion().passes[26].changes.some((c) => (c.packed & 255) === MAT.WATER)).toBe(true);
     expect(apply(saved.block, j.motion())).toEqual(j.result().state.block);
@@ -481,7 +486,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     expect(() => owner.prepareTick({ motion: { maxEntries: -1 } })).toThrow();
     finish(old);
     owner.commitTick(old);
-    expect(owner.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('energyBalance-1', owner.energyBalance()).driftQ).toBe(0n);
     expect(old.motion().status).toBe('complete');
     const stale = owner.prepareTick(capture);
     owner.edit([]);
@@ -545,8 +550,12 @@ describe('executed reactive motion and bounded preview provenance', () => {
       ];
     const results = owners.map((o, i) => o.commitTick(finish(o.prepareTick(i ? capture : {}))));
     expect(results[0]).toEqual(results[1]);
-    expect(owners[0].snapshot()).toEqual(owners[1].snapshot());
-    expect(owners[0].energyBalance()).toEqual(owners[1].energyBalance());
+    expect(traceSession('snapshot-3', owners[0].snapshot())).toEqual(
+      traceSession('snapshot-4', owners[1].snapshot()),
+    );
+    expect(traceSession('energyBalance-2', owners[0].energyBalance())).toEqual(
+      traceSession('energyBalance-3', owners[1].energyBalance()),
+    );
   });
   test('session movement is privately bound to exactly the reducer query boundaries', () => {
     const s = session(r, input(), {
@@ -566,7 +575,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     ready(b);
     expect(b.lastMovement()?.status).toBe('complete');
     s.commit(b);
-    expect(s.snapshot().game.turn).toBe(1);
+    expect(traceSession('snapshot-5', s.snapshot()).game.turn).toBe(1);
   });
   test('public movement edits and cloned records cannot change or forge private provenance', () => {
     const s = session(r, input()),
@@ -626,11 +635,11 @@ describe('executed reactive motion and bounded preview provenance', () => {
       },
     };
     const s = session(r, input(), policy),
-      before = s.snapshot(),
+      before = traceSession('snapshot-6', s.snapshot()),
       b = s.branch({ horizonTicks: 1 });
     b.enqueue({ kind: 'game', game: { ap: 0, turn: 0 } });
     expect(() => ready(b)).toThrow(/Motion required/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-7', s.snapshot())).toEqual(before);
   });
   test('aggregate overflow reaches every domain policy and can reject the whole transaction', () => {
     const s = session(r, input(), {
@@ -644,12 +653,12 @@ describe('executed reactive motion and bounded preview provenance', () => {
           throw Error('Reexecute');
         },
       }),
-      before = s.snapshot(),
+      before = traceSession('snapshot-8', s.snapshot()),
       b = s.branch({ horizonTicks: 1, motion: { maxEntries: 0 } });
     b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
     expect(() => ready(b)).toThrow(/Reexecute/);
-    expect(s.snapshot()).toEqual(before);
-    expect(s.energyBalance().driftQ).toBe(0n);
+    expect(traceSession('snapshot-9', s.snapshot())).toEqual(before);
+    expect(traceSession('energyBalance-4', s.energyBalance()).driftQ).toBe(0n);
   });
   test('invalid branch capture options preserve existing candidates and caller mutation cannot change accepted budgets', () => {
     const s = session(r, input()),
@@ -689,9 +698,11 @@ describe('executed reactive motion and bounded preview provenance', () => {
       b = session(r, raw);
     a.commit(ready(a.branch({ horizonTicks: 1, ...capture })));
     b.commit(ready(b.branch({ horizonTicks: 1 })));
-    expect(a.snapshot()).toEqual(b.snapshot());
+    expect(traceSession('snapshot-10', a.snapshot())).toEqual(
+      traceSession('snapshot-11', b.snapshot()),
+    );
     const resumed = session(r, raw);
-    resumed.restore(JSON.parse(JSON.stringify(a.snapshot())));
+    resumed.restore(JSON.parse(JSON.stringify(traceSession('snapshot-12', a.snapshot()))));
     const left = ready(a.branch({ horizonTicks: 2, ...capture })),
       right = ready(resumed.branch({ horizonTicks: 2, ...capture }));
     expect(left.lastMovement()!.trace).toEqual(right.lastMovement()!.trace);

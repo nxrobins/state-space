@@ -17,10 +17,17 @@ import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtu
 
 import { MAT } from '../3d.js';
 import { GEOMETRY_SCALE_3D as Q, type GameplayGeometry3D } from './gameplay-geometry.js';
+import { compareSessionValues } from '../../test-support/session-probe.js';
+const traceSession = compareSessionValues('actor-movement');
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type V = [number, number, number];
-const session = (w = structuralCube(8)) =>
-  createTacticalSession3D(tacticalInput('air-room', 'air-game-1', w.snapshot(), null));
+const session = (w = traceSession('cube-1', structuralCube(8))) =>
+  createTacticalSession3D(
+    traceSession(
+      'tacticalInput-1',
+      tacticalInput('air-room', 'air-game-1', traceSession('snapshot-1', w.snapshot()), null),
+    ),
+  );
 function actor(
   view: GameplayGeometry3D,
   id: string,
@@ -38,7 +45,7 @@ const vector = (axis: number, value: number) => {
 };
 const axes = [0, 1, 2];
 function floor() {
-  const w = structuralCube(8);
+  const w = traceSession('cube-2', structuralCube(8));
   for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) w.setCell(x, 7, z, MAT.STONE);
   return w;
 }
@@ -51,7 +58,14 @@ function gameSession(reject = false) {
     view = session(w).queries(),
     units = [actor(view, 'air', [Q, 6 * Q, Q]), actor(view, 'ally', [5 * Q, 6 * Q, Q])];
   return createTacticalSession3D(
-    tacticalInput('air-room', 'air-game-1', w.snapshot(), { ap: 2, rng: 123, units }),
+    traceSession(
+      'tacticalInput-2',
+      tacticalInput('air-room', 'air-game-1', traceSession('snapshot-2', w.snapshot()), {
+        ap: 2,
+        rng: 123,
+        units,
+      }),
+    ),
     { validateGame: (c) => !reject || c.game.ap === 2 },
   );
 }
@@ -153,7 +167,7 @@ describe('bounded serial actor movement', () => {
     }
   });
   test('terrain wins an exact-distance tie against a nonoverlapping peer', () => {
-    const w = structuralCube(8);
+    const w = traceSession('cube-3', structuralCube(8));
     w.setCell(3, 1, 1, MAT.STONE);
     const view = session(w).queries();
     const units = [
@@ -283,16 +297,16 @@ describe('bounded serial actor movement', () => {
     expect(r.footingAfter.actors).toEqual([]);
   });
   test('the final body reports water depth and temperature without changing the water', () => {
-    const w = structuralCube(8);
+    const w = traceSession('cube-4', structuralCube(8));
     w.setCell(3, 2, 1, MAT.WATER, 80);
     const s = session(w),
       view = s.queries(),
-      before = s.snapshot();
+      before = traceSession('snapshot-3', s.snapshot());
     const r = moveTerrainActors3D(view, [actor(view, 'air', [Q, 2 * Q, Q], [2 * Q, 0, 0])])
       .responses[0];
     expect(r.exposure.materials).toEqual(view.exposure({ box: box(r.body) }).materials);
     expect(r.exposure.materials[0]).toMatchObject({ material: MAT.WATER, maxImmersionDepthQ: Q });
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-4', s.snapshot())).toEqual(before);
   });
   test('a newly edited wall stops the impulse before its requested endpoint', () => {
     const s = session(),
@@ -308,7 +322,7 @@ describe('bounded serial actor movement', () => {
     const r = moveTerrainActors3D(b.queries(), [unit]).responses[0];
     expect(r.movedQ).toEqual([14, 0, 0]);
     expect(r.body.minQ[0] + r.body.sizeQ[0]).toBe(2 * Q);
-    expect(s.snapshot().terrain.packedCells[74] & 255).toBe(MAT.AIR);
+    expect(traceSession('snapshot-5', s.snapshot()).terrain.packedCells[74] & 255).toBe(MAT.AIR);
   });
   test('removing terrain support causes footing loss on the new revision', () => {
     const s = session(floor()),
@@ -344,7 +358,7 @@ describe('bounded serial actor movement', () => {
     expect(units).toEqual(before);
   });
   test('a late outside or embedded actor leaves every original body and clock intact', () => {
-    const w = structuralCube(8);
+    const w = traceSession('cube-5', structuralCube(8));
     w.setCell(4, 1, 1, MAT.STONE);
     const view = session(w).queries(),
       a = actor(view, 'a', [Q, Q, Q], [Q, 0, 0]),
@@ -458,15 +472,15 @@ describe('bounded serial actor movement', () => {
   });
   test('air impulse preview publishes actors AP and RNG atomically with unchanged terrain', () => {
     const s = gameSession(),
-      before = s.snapshot(),
+      before = traceSession('snapshot-6', s.snapshot()),
       b = s.branch({ horizonTicks: 0 }),
-      game = b.inspect().game;
+      game = traceSession('inspect-1', b.inspect()).game;
     const result = moveTerrainActors3D(b.queries(), game.units, [
       { id: 'air', impulseQ: [2 * Q, -Q, 0] },
     ]);
     expect(result.status).toBe('resolved');
     b.setGame({ ...game, units: result.bodies, ap: game.ap - 1 });
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-7', s.snapshot())).toEqual(before);
     const committed = s.commit(b).snapshot;
     expect(committed.terrain).toEqual(before.terrain);
     expect(committed.game.ap).toBe(1);
@@ -475,18 +489,18 @@ describe('bounded serial actor movement', () => {
   });
   test('late application rejection preserves all actor terrain AP and RNG state', () => {
     const s = gameSession(true),
-      before = s.snapshot(),
+      before = traceSession('snapshot-8', s.snapshot()),
       b = s.branch({ horizonTicks: 0 }),
-      game = b.inspect().game,
+      game = traceSession('inspect-2', b.inspect()).game,
       moved = moveTerrainActors3D(b.queries(), game.units, [{ id: 'air', impulseQ: [Q, 0, 0] }]);
     b.setGame({ ...game, units: moved.bodies, ap: 1 });
     expect(() => s.commit(b)).toThrow(/policy/);
-    expect(s.snapshot()).toEqual(before);
+    expect(traceSession('snapshot-9', s.snapshot())).toEqual(before);
   });
   test('terrain publication invalidates an older air preview and recomputation observes the wall', () => {
     const s = gameSession(),
       b = s.branch({ horizonTicks: 0 }),
-      game = b.inspect().game,
+      game = traceSession('inspect-3', b.inspect()).game,
       moved = moveTerrainActors3D(b.queries(), game.units, [
         { id: 'air', impulseQ: [2 * Q, 0, 0] },
       ]);
@@ -495,7 +509,7 @@ describe('bounded serial actor movement', () => {
     wall.edit([{ kind: 'material', x: 2, y: 6, z: 1, material: MAT.STONE }]);
     const latest = s.commit(wall).snapshot;
     expect(() => s.commit(b)).toThrow(/stale/);
-    expect(s.snapshot()).toEqual(latest);
+    expect(traceSession('snapshot-10', s.snapshot())).toEqual(latest);
     const next = moveTerrainActors3D(s.queries(), latest.game.units, [
       { id: 'air', impulseQ: [2 * Q, 0, 0] },
     ]);
@@ -504,16 +518,19 @@ describe('bounded serial actor movement', () => {
   test('complete tactical save restore preserves subsequent movement and accounting', () => {
     const a = gameSession(),
       b = a.branch({ horizonTicks: 0 }),
-      game = b.inspect().game,
+      game = traceSession('inspect-4', b.inspect()).game,
       moved = moveTerrainActors3D(b.queries(), game.units, [{ id: 'air', impulseQ: [81, -64, 9] }]);
     b.setGame({ ...game, units: moved.bodies, ap: 1 });
     a.commit(b);
-    const save = a.snapshot(),
+    const save = traceSession('snapshot-11', a.snapshot()),
       other = gameSession();
     other.restore(JSON.parse(JSON.stringify(save)));
     const x = moveTerrainActors3D(a.queries(), save.game.units),
-      y = moveTerrainActors3D(other.queries(), other.snapshot().game.units);
+      y = moveTerrainActors3D(
+        other.queries(),
+        traceSession('snapshot-12', other.snapshot()).game.units,
+      );
     expect(y).toEqual(x);
-    expect(other.snapshot()).toEqual(save);
+    expect(traceSession('snapshot-13', other.snapshot())).toEqual(save);
   });
 });
