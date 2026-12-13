@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, test, vi } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { seedThermalParcel3D } from './thermal.js';
@@ -25,6 +26,7 @@ const spinningCopper = () =>
       }),
     ],
   });
+let closed = 0;
 function setup(work = 7, source?: MultiphysicsSnapshot3D) {
   const initial = source ?? spinningCopper();
   const bus = createWorkerBus<MultiphysicsWorkerMessage3D>(10000);
@@ -41,6 +43,13 @@ function setup(work = 7, source?: MultiphysicsSnapshot3D) {
     close() {
       client.close();
       host.close();
+      recordComparison(`scene-worker-${++closed}`, [
+        initial,
+        work,
+        bus.sent,
+        bus.closed,
+        bus.removed,
+      ]);
     },
   };
 }

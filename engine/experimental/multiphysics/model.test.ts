@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { seedThermalParcel3D } from './thermal.js';
 import {
@@ -26,6 +27,7 @@ test('snapshots own parcels, bind profile/rules, and survive exact JSON restorat
       parcels: [initial],
       settings: { gravity: [0, 0, 0] },
     });
+  recordComparison('scene-ownership', [initial, snapshot]);
   expect(snapshot.parcels[0].owner).toBe('solid:0');
   expect(snapshot.nextOwner).toBe(1);
   expect(readMultiphysicsSnapshot3D(profiles, JSON.parse(JSON.stringify(snapshot)))).toEqual(
@@ -75,10 +77,12 @@ test('grain bonds, moving anchors, and non-rigid bonded motion are rejected at a
     }),
   ).toThrow(/rigid/);
   const valid = createMultiphysicsSnapshot3D(profiles, { parcels: [first, second], bonds: [bond] });
+  recordComparison('scene-bond', valid);
   expect(valid.parcels.map((p) => p.owner)).toEqual(['solid:0', 'solid:0']);
 });
 test('gas thermodynamic volume has explicit unique ownership and finite bounds', () => {
   const gas = createMultiphysicsSnapshot3D(profiles, { parcels: [seed('steam', 'steam')] });
+  recordComparison('scene-gas', gas);
   expect(gas.gasVolumes).toEqual([{ id: 'steam', volume: 1 }]);
   expect(gas.parcels[0].owner).toBe('fluid');
   expect(() => readMultiphysicsSnapshot3D(profiles, { ...gas, gasVolumes: [] })).toThrow(/volume/);

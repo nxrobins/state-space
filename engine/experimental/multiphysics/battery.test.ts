@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import {
   BATTERY_SUBQ_3D,
   batteryStoredUnits3D,
@@ -32,6 +33,7 @@ test('depletion bounds all external and internal Joule heat by existing finite c
       ],
       0.1,
     );
+  recordComparison('scene-depletion', [battery, result]);
   expect(result.depleted).toBe(true);
   expect(BigInt(result.drawnUnits)).toBe(12n * BigInt(BATTERY_SUBQ_3D));
   expect(heatTotal(result.heat)).toBe(BigInt(batteryStoredUnits3D(battery)));

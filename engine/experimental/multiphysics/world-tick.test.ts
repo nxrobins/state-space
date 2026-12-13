@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import {
   seedThermalParcel3D,
@@ -129,12 +130,14 @@ test('physical series circuit pays all external/internal Joule heat from its one
     ),
   ).toBeCloseTo(0, 11);
   const open = run(circuit(true));
+  recordComparison('scene-series', [initial, result, open]);
   expect(open.report.battery?.sourceCurrent).toBe(0);
   expect(open.report.battery?.drawnUnits).toBe('0');
 });
 test('broken battery cores stop electrical output and retain their paid bounded thermal discharge', () => {
   const initial = circuit(false, true),
     result = run(initial);
+  recordComparison('scene-broken', [initial, result]);
   expect(result.snapshot.battery?.failed).toBe(true);
   expect(result.report.battery?.sourceCurrent).toBe(0);
   expect(Number(result.report.battery!.drawnUnits) / 1048576).toBeLessThanOrEqual(
@@ -157,6 +160,7 @@ test('spinning melt preserves finite parcel mass/spin and releases its solid own
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-melt', [initial, result]);
   expect(result.snapshot.parcels[0].material).toBe('molten_wax');
   expect(result.snapshot.parcels[0].owner).toBe('fluid');
   expect(after.mass).toBe(before.mass);
@@ -171,6 +175,7 @@ test('gas pressure expands saved volume and funds motion from profile-aware inte
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-expansion', [initial, result]);
   expect(result.snapshot.gasVolumes.every((g) => g.volume > 1)).toBe(true);
   expect(result.snapshot.parcels[0].velocity[0]).toBeLessThan(0);
   expect(after.mechanicalEnergy).toBeGreaterThan(before.mechanicalEnergy);
@@ -221,6 +226,7 @@ test('liquid column couples to a sampled wide floor without leaking through its 
       result.report.fluid?.convergence.densityError ?? 0,
     );
   }
+  recordComparison('scene-column', [state, maximumDensityError]);
   expect(state.parcels.filter((p) => p.id !== 'floor').every((p) => p.center[1] >= 1 - 1e-5)).toBe(
     true,
   );
@@ -238,6 +244,7 @@ test('freezing spinning liquid preserves its stored inertia, momentum, and energ
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-freeze', [initial, result]);
   expect(result.snapshot.parcels[0].material).toBe('wax');
   expect(result.snapshot.parcels[0].owner).toMatch(/^solid:/);
   expect(result.snapshot.parcels[0].principalInertia).toEqual(liquid.principalInertia);
@@ -258,6 +265,7 @@ test('compressing gas heats from paid mechanical work in a complete world tick',
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-compression', [initial, result]);
   expect(result.snapshot.gasVolumes.every((g) => g.volume < 1)).toBe(true);
   expect(result.snapshot.parcels.every((p) => parcelTemperature3D(profiles, p) > 20)).toBe(true);
   expect(after.mechanicalEnergy).toBeLessThan(before.mechanicalEnergy);
@@ -277,6 +285,7 @@ test('moving water transfers force and torque to a bonded conductor without losi
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-torque', [initial, result]);
   const copper = result.snapshot.parcels.filter((p) => p.material === 'copper');
   expect(copper.every((p) => p.velocity[0] > 0)).toBe(true);
   expect(copper.every((p) => p.intrinsicAngularMomentum[2] > 0)).toBe(true);
@@ -301,6 +310,7 @@ test('burning a rotating support breaks its bond while preserving fuel products,
   const result = run(initial),
     before = multiphysicsInventory3D(initial),
     after = multiphysicsInventory3D(result.snapshot);
+  recordComparison('scene-support', [initial, result]);
   expect(result.report.burns).toHaveLength(1);
   expect(result.report.brokenBonds).toHaveLength(1);
   expect(result.snapshot.bonds).toHaveLength(0);
@@ -358,6 +368,7 @@ test.each(['water', 'air'])(
       weak = run(initial),
       strong = run(scene(1e6)),
       shifted = run(scene(0.0001, [5, -3, 2]));
+    recordComparison(`scene-load-${material}`, [initial, weak, strong, shifted]);
     expect(weak.report.brokenBonds).toHaveLength(1);
     expect(weak.snapshot.bonds).toHaveLength(0);
     expect(strong.snapshot.bonds).toHaveLength(1);
@@ -506,6 +517,7 @@ test('touching liquid parcels freeze immediately without joining or moving', () 
     settings: { gravity: [0, 0, 0], dt: 0.001 },
   });
   const result = run(initial);
+  recordComparison('scene-ice', [initial, result]);
   expect(result.snapshot.parcels.map((p) => p.material)).toEqual(['ice', 'ice']);
   expect(result.snapshot.parcels.map((p) => p.center)).toEqual(
     initial.parcels.map((p) => p.center),
@@ -526,6 +538,7 @@ test('solidification retains liquid geometry at a rotated wall', () => {
   });
   const result = run(initial);
   expect(result.snapshot.parcels).toEqual(initial.parcels);
+  recordComparison('scene-wall', [initial, result]);
   expect(result.report.deferredTransitions).toEqual([
     { id: 'water', from: 'water', to: 'ice', kind: 'phase', blockedBy: ['wall'] },
   ]);
@@ -561,6 +574,7 @@ test('postponed solidification retains the current enthalpy after conduction', (
   });
   const result = run(initial);
   expect(result.snapshot.parcels.map((p) => p.material)).toEqual(['water', 'water']);
+  recordComparison('scene-enthalpy', [initial, result]);
   expect(result.report.deferredTransitions).toHaveLength(2);
   expect(parcelTemperature3D(profiles, result.snapshot.parcels[0])).toBeLessThan(14);
   expect(parcelTemperature3D(profiles, result.snapshot.parcels[1])).toBeGreaterThan(13);
@@ -607,6 +621,7 @@ test('hydrostatic column: the anchored cup carries exactly the liquid weight eac
     expect(Math.hypot(x, z)).toBeLessThan(1e-8);
     expect(Math.hypot(...result.report.numericalLinearMomentum)).toBeLessThan(1e-12);
   }
+  recordComparison('scene-cup', [empty, weightImpulse, state]);
   for (const p of state.parcels.filter((p) => p.material === 'water'))
     expect(Math.hypot(...p.velocity)).toBeLessThan(1e-6);
 });
@@ -644,6 +659,7 @@ test('viscous decay: sheared liquid slows monotonically and every lost joule bec
       expect(after.linearMomentum[k]).toBeCloseTo(before.linearMomentum[k], 12);
       expect(after.angularMomentum[k]).toBeCloseTo(before.angularMomentum[k], 12);
     }
+    recordComparison(`scene-shear-${dt}`, [state, heat, loss]);
     losses.push(loss);
   }
   // Halving the step changes the dissipated energy by under one percent.
@@ -698,6 +714,7 @@ test('liquid closing on liquid is an inelastic loss paid as heat, and resting li
   const moving = filled(0.5),
     kinetic = 9 * 0.5 * moving.parcels.find((p) => p.id === 'w26')!.mass * 0.25,
     result = run(moving);
+  recordComparison('scene-impact', [rest, moving, result]);
   // The liquid below cannot be compressed, so the layer stops and its kinetic energy is lost.
   expect(result.report.mechanicalHeat).toBeCloseTo(kinetic, 3);
   expect(result.report.mechanicalHeat).toBeLessThanOrEqual(kinetic);

@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { seedThermalParcel3D } from './thermal.js';
 import { createMultiphysicsSnapshot3D, multiphysicsInventory3D } from './model.js';
@@ -32,6 +33,7 @@ test('preview remains private, supports bounded work, and commits exactly once a
   const expected = preview.result();
   expect(expected.snapshot.tick).toBe(2);
   const result = world.commit(preview);
+  recordComparison('scene-preview', [original, expected, result]);
   expect(result.revision).toBe(1);
   expect(world.snapshot()).toEqual(expected.snapshot);
   expect(() => world.commit(preview)).toThrow(/stale/);
@@ -178,6 +180,7 @@ test('edits and restore invalidate old previews while JSON continuation stays ex
   const second = world.prepare([], 2);
   while (second.progress().status === 'running') second.advance(256);
   expect(second.result()).toEqual(first.result());
+  recordComparison('scene-restart', [saved, second.result()]);
 });
 test('removing a battery terminal retains core energy and starts bounded failed discharge', () => {
   const parcels = ['positive', 'core', 'negative'].map((id, i) =>
@@ -217,6 +220,7 @@ test('removing a battery terminal retains core energy and starts bounded failed 
   const preview = world.prepare([], 1);
   while (preview.progress().status === 'running') preview.advance();
   const committed = world.commit(preview).result;
+  recordComparison('scene-terminal', committed);
   expect(committed.ticks[0].battery?.sourceCurrent).toBe(0);
   expect(Number(committed.ticks[0].battery?.drawnUnits)).toBeGreaterThan(0);
   expect(committed.snapshot.battery?.cores[0].energyQ).toBeLessThan(100);

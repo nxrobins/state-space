@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { createMultiphysicsDemonstration3D } from './demonstrations.js';
 import { createMultiphysicsTickJob3D } from './world-tick.js';
@@ -43,6 +44,7 @@ test('source-paid heater releases a near-melt wax valve while an unpowered contr
   world.edit([{ kind: 'battery', battery: null }]);
   let off = world.snapshot();
   for (let i = 0; i < 16; i++) off = run(off).snapshot;
+  recordComparison('scene-valve', [initial, state, off]);
   expect(off.parcels.find((p) => p.id === 'valve')!.material).toBe('wax');
   expect(off.bonds.some((b) => b.a === 'valve' || b.b === 'valve')).toBe(true);
 });
@@ -52,6 +54,7 @@ test.each(['rotating-contact', 'fluid-switch'] as const)(
     const initial = createMultiphysicsDemonstration3D(profiles, name),
       first = run(initial),
       second = run(first.snapshot);
+    recordComparison(`scene-demo-${name}`, [first, second]);
     expect(first.report.battery!.sourceCurrent).toBeGreaterThan(0);
     expect(second.report.battery!.sourceCurrent).toBe(0);
     expect(second.report.battery!.drawnUnits).toBe('0');
@@ -117,6 +120,7 @@ test('fast sparse flow keeps its mechanical energy through circuit interruption 
         state.accounting.numericalEnergy,
         10,
       );
+      recordComparison(`scene-refine-${speed}-${dt}`, [state, worst]);
       errors.push(Math.abs(state.accounting.numericalEnergy));
       expect(run(JSON.parse(JSON.stringify(state)))).toEqual(run(state));
     }

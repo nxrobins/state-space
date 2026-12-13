@@ -1,5 +1,6 @@
 /** World-level ownership and conservation checks, beyond the thermal reference operator. */
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
 import { seedThermalParcel3D } from './thermal.js';
 import {
@@ -58,6 +59,7 @@ test.each([
       p = result.snapshot.parcels[0],
       before = multiphysicsInventory3D(initial),
       after = multiphysicsInventory3D(result.snapshot);
+    recordComparison(`scene-change-${from}-${to}`, [initial, result]);
     expect(p.material).toBe(to);
     expect(p.id).toBe(original.id);
     expect(p.principalInertia).toEqual(original.principalInertia);
@@ -88,6 +90,7 @@ test.each([
     const result = run(initial),
       before = multiphysicsInventory3D(initial),
       after = multiphysicsInventory3D(result.snapshot);
+    recordComparison(`scene-burn-${material}`, [initial, result]);
     expect(result.snapshot.parcels.find((p) => p.id === 'fuel')!.material).toBe(product);
     expect(result.snapshot.parcels.find((p) => p.id === 'oxygen')!.material).toBe('fire');
     expect(result.report.burns).toHaveLength(1);
@@ -137,6 +140,7 @@ test('fire extinction retains its positive mass and grains settle without weldin
     state = result.snapshot;
     heat += result.report.mechanicalHeat;
   }
+  recordComparison('scene-grains', [extinguished, state, heat]);
   expect(heat).toBeGreaterThan(0);
   expect(state.bonds).toEqual([]);
   expect(multiphysicsInventory3D(state).mass).toBe(mass);

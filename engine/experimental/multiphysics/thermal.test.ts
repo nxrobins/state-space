@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import {
   createMultiphysicsProfiles3D,
   type MultiphysicsProfiles3D,
@@ -92,6 +93,7 @@ test.each([
       untouched = structuredClone(original),
       result = step([original]),
       changed = result.parcels[0];
+    recordComparison(`scene-thermal-${from}-${to}`, [original, result]);
     expect(changed.material).toBe(to);
     expect(physical(changed)).toEqual(physical(original));
     expect(changed.chemicalQ).toBe(original.chemicalQ);
@@ -155,6 +157,7 @@ test.each([
     expect(result.parcels.map(physical)).toEqual(input.map(physical));
     expect(result.energy.beforeSubQ).toBe(result.energy.afterSubQ);
     const continued = advanceParcelThermal3D(profiles, result.parcels, contacts, 1 / 60);
+    recordComparison(`scene-fuel-${material}`, [result, continued]);
     expect(continued.burns).toEqual([]);
     expect(continued.parcels.map((p) => p.material)).toEqual([product, 'smoke']);
     expect(continued.energy.afterSubQ).toBe(result.energy.afterSubQ);
