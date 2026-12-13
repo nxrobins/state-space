@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Exact tiny observations and mock ports; old M5/native execution remains held. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -360,6 +361,7 @@ describe('reactive worker observations', () => {
     expect(c.channels).toEqual(p.channels);
     expect(c.to.kind).toBe('committed');
     expect(p.to.kind).toBe('preview');
+    recordComparison('worker-observations', [p, c]);
     await close(f);
   });
   test('worker report matches the direct resumable diagnostic exactly', async () => {

@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny real reactive trajectories; native and old M5 stepping remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -487,6 +488,7 @@ describe('reactive conservative material control', () => {
     f.state.cycle = 3;
     f.state.parcels[0].remainderQ = [-3, 4, 5];
     const memory = capture(r, f.state);
+    recordComparison('transport-memory', [f.state, memory]);
     expect(Object.hasOwn(memory, 'world')).toBe(false);
     expect(restore(r, f.view, copy(memory))).toEqual(f.state);
     expect(apply(r, restore(r, f.view, copy(memory)))).toEqual(apply(r, f.state));

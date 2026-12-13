@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny local CPU kernels only: no world stepping or structural solves. */
 import { beforeAll, describe, expect, test } from 'vitest';
 
@@ -373,6 +374,7 @@ describe('exact local reactive evolution', () => {
       MAT.STONE,
     );
     const out = advance(custom, s);
+    recordComparison('solid-phase-change', out);
     expect(out.state.block.packedCells[0] & 255).toBe(201);
     expect(out.state.block.structure).toEqual(s.block.structure);
   });

@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Mock ports execute tiny reactive jobs; no native Worker/browser/GPU is launched. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -375,6 +376,7 @@ describe('bounded reactive worker authority', () => {
     await a.b.settle(ta.result);
     await b.b.settle(tb.result);
     expect(await a.b.settle(a.client.commit(ta))).toEqual(await b.b.settle(b.client.commit(tb)));
+    recordComparison('worker-continued-transport', b.client.snapshot());
     await done(a);
     await done(b);
   });

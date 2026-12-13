@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny new CPU graph kernel only. Existing M5/global-world execution stays trapped. */
 import { beforeAll, describe, expect, test } from 'vitest';
 
@@ -252,6 +253,7 @@ describe('reactive structural support and conservative fragments', () => {
       depth: 1,
     });
     const out = settle(b);
+    recordComparison('structure-thermal-failure', out);
     expect(out.block.structure[0]).toBe(ANCHOR_3D);
     expect(out.report.brokenCells).toEqual([0]);
     expect(out.report.moves).toEqual([]);

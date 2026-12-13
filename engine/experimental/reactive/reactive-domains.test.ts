@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny real reactive kernels only; legacy physical execution remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -146,6 +147,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
       balance = s.energyBalance();
     exchange(s);
     exchange(s, request({ from: 'flask', to: null }));
+    recordComparison('domains-round-trip', s.snapshot());
     expect(s.snapshot()).toEqual(before);
     expect(s.energyBalance()).toEqual(balance);
     expect(s.revision).toBe(2);

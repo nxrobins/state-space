@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Exact observations on tiny worlds; no old M5 simulation or native runtime. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -429,6 +430,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(s.queries().fit({ box: cellBox }).fits).toBe(true);
     expect(committed.stamp.kind === 'committed' && committed.stamp.revision.revision).toBe(1);
     expect(s.revision.revision).toBe(2);
+    recordComparison('geometry-restore', [old.stamp, preview.stamp, committed.stamp, s.snapshot()]);
     expect(() => b.queries()).toThrow();
   });
   test('discarded failed and stale branches reject new views but retained views remain usable', () => {

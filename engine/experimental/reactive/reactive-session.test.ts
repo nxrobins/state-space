@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny speculative gameplay over exact reactive kernels; old runtime remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -201,6 +202,7 @@ describe('atomic reactive ability previews', () => {
       direct.commitTick(j);
       g = nextGame({ game: g });
     }
+    recordComparison('session-budget-one', preview);
     expect(preview.state.domains).toEqual(direct.snapshot());
     expect(preview.state.game).toEqual(g);
     expect(preview.base).toEqual(s.revision);
@@ -317,6 +319,7 @@ describe('atomic reactive ability previews', () => {
     expect(bad.progress().status).toBe('failed');
     finish(sibling);
     s.commit(sibling);
+    recordComparison('session-failed-sibling', [bad.progress(), s.snapshot()]);
     expect(s.snapshot().game.ap).toBe(2);
   });
   test('the first advance seals preparation without destroying a valid candidate on a later enqueue', () => {

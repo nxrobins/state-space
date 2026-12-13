@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny controlled-matter paths and reactive continuation; M5 stepping remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -601,6 +602,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     expect(() => w.commitTranslation(j)).toThrow(/complete/);
     j.advance();
     const receipt = w.commitTranslation(j);
+    recordComparison('translation-isolated-commit', [before, w.snapshot(), receipt]);
     expect(receipt.fromRevision).toBe(0);
     expect(receipt.toRevision).toBe(1);
     expect(w.tick).toBe(3);

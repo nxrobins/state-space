@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny saved constraints and real reactive ticks; old M5 runtime stays trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -433,6 +434,7 @@ describe('reactive hold state and deterministic lifetime', () => {
     expect(b.tick).toBe(1);
     tick(b);
     expect(b.holds()).toEqual([]);
+    recordComparison('hold-expiry', [saved, b.snapshot()]);
     expect(b.tick).toBe(2);
   });
   test('cancellation at each incomplete boundary publishes neither expired holds nor anchor overlays', () => {

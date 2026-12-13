@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Integrated tiny reactive worlds; old M5 runtime is explicitly trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -98,6 +99,7 @@ describe('complete reactive world tick', () => {
     const structural = createReactiveStructureJob3D(r, evolution.state.block);
     while (structural.progress().status === 'running') structural.advance(7);
     const out = advance(s);
+    recordComparison('world-composition', out);
     expect(out.state.block).toEqual(structural.result().block);
     expect(out.report.evolution).toEqual(evolution.report);
     expect(out.report.structure).toEqual(structural.result().report);

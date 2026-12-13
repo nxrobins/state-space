@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Real tiny reactive paths and shared actor arithmetic; native/M5 stepping held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -734,6 +735,7 @@ describe('reactive serial actor movement', () => {
         results.push(out);
         units = copy ? JSON.parse(JSON.stringify(out.bodies)) : out.bodies;
       }
+      if (copy) recordComparison('actors-eight-steps', results);
       return results;
     };
     expect(run(false)).toEqual(run(false));

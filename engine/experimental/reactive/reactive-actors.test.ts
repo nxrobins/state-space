@@ -1,4 +1,5 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny physical contacts only. Old M5/native/GPU runtime stays trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -599,6 +600,7 @@ describe('bounded provenance and atomic game integration', () => {
     expect(s.snapshot()).toEqual(saved);
     s.commit(b);
     expect(s.snapshot().game).toMatchObject({ ap: 1, body: { minQ: vec(0, 2, 0), step: 1 } });
+    recordComparison('actor-commit', s.snapshot());
     expect(s.energyBalance().driftQ).toBe(0n);
   });
   test('rejected crushing rolls back actor terrain AP accounting and revision', () => {
