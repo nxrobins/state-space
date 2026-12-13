@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share canvas ownership and WebGPU frame submission across the reactive
+  chamber and multiphysics builder while keeping their scene rules separate (#165).
+
 - Share inert tactical drivers and synthetic support, motion and path inputs
   across the gameplay, worker and slab tests (#164).
 
