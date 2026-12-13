@@ -1,4 +1,5 @@
 /** Bounded asynchronous client; only acknowledged commits replace cached state. */
+import { browserTransport } from '../browser-transport.js';
 import { copyPortableValue } from '../../portable-data.js';
 import {
   queryRequestsData,
@@ -799,20 +800,5 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
 
 /** Takes ownership of this Worker; failures and close terminate it. No Worker is launched here. */
 export function tacticalBrowserWorkerTransport3D(worker: Worker): TacticalTransport3D {
-  return {
-    send: (value) => worker.postMessage(value),
-    close: () => worker.terminate(),
-    subscribe(receive, failed) {
-      const message = (event: MessageEvent) => receive(event.data),
-        error = () => failed(Error('Worker transport failed.'));
-      worker.addEventListener('message', message);
-      worker.addEventListener('error', error);
-      worker.addEventListener('messageerror', error);
-      return () => {
-        worker.removeEventListener('message', message);
-        worker.removeEventListener('error', error);
-        worker.removeEventListener('messageerror', error);
-      };
-    },
-  };
+  return browserTransport(worker, 'Worker transport failed.');
 }

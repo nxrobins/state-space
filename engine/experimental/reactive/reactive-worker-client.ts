@@ -48,6 +48,7 @@ import {
   type ReactiveWorkerTransport3D,
   type ReactiveWorkerPreviewOptions3D,
 } from './reactive-worker-wire.js';
+import { browserTransport } from '../browser-transport.js';
 export type ReactiveWorkerOutcome3D<T extends ReactiveGameValue3D> =
   | { id: number; status: 'ready'; preview: ReactiveSessionPreview3D<T> }
   | { id: number; status: 'cancelled' | 'superseded' | 'failed' | 'closed'; error: string | null };
@@ -869,20 +870,5 @@ export function createReactiveWorkerClient3D<T extends ReactiveGameValue3D>(
 }
 /** Owns and terminates an already-created Worker. This adapter never launches one. */
 export function reactiveBrowserWorkerTransport3D(worker: Worker): ReactiveWorkerTransport3D {
-  return {
-    send: (value) => worker.postMessage(value),
-    close: () => worker.terminate(),
-    subscribe(receive, failed) {
-      const message = (event: MessageEvent) => receive(event.data),
-        error = () => failed(Error('Reactive Worker transport failed.'));
-      worker.addEventListener('message', message);
-      worker.addEventListener('error', error);
-      worker.addEventListener('messageerror', error);
-      return () => {
-        worker.removeEventListener('message', message);
-        worker.removeEventListener('error', error);
-        worker.removeEventListener('messageerror', error);
-      };
-    },
-  };
+  return browserTransport(worker, 'Reactive Worker transport failed.');
 }
