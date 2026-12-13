@@ -1,27 +1,16 @@
-import { beforeAll, expect, test } from 'vitest';
+import { expect, test } from 'vitest';
 import { recordComparison } from '../../test-support/comparison.js';
-import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
+import { worldFixtures } from '../../test-support/multiphysics-scenes.js';
 import { createMultiphysicsDemonstration3D } from './demonstrations.js';
-import { createMultiphysicsTickJob3D } from './world-tick.js';
-import {
-  createMultiphysicsSnapshot3D,
-  inventoryEnergyDelta3D,
-  multiphysicsInventory3D,
-  type MultiphysicsSnapshot3D,
-} from './model.js';
+import { inventoryEnergyDelta3D, multiphysicsInventory3D } from './model.js';
 import { batteryStoredUnits3D } from './battery.js';
 import { createMultiphysicsWorld3D } from './world.js';
-let profiles: MultiphysicsProfiles3D;
-beforeAll(async () => {
-  profiles = await createMultiphysicsProfiles3D();
-});
-function run(state: MultiphysicsSnapshot3D) {
-  const job = createMultiphysicsTickJob3D(profiles, state);
-  while (job.progress().status === 'running') job.advance(256);
-  return job.result();
-}
+
+const fixtures = worldFixtures();
+const { run } = fixtures;
+
 test('source-paid heater releases a near-melt wax valve while an unpowered control stays bonded', () => {
-  const initial = createMultiphysicsDemonstration3D(profiles, 'wax-valve');
+  const initial = createMultiphysicsDemonstration3D(fixtures.profiles, 'wax-valve');
   let state = initial,
     broke = false;
   for (let i = 0; i < 16; i++) {
@@ -38,9 +27,9 @@ test('source-paid heater releases a near-melt wax valve while an unpowered contr
   );
   expect(multiphysicsInventory3D(state).mass).toBe(multiphysicsInventory3D(initial).mass);
   expect(state.accounting.externalStoredSubQ).toBe('0');
-  const control = createMultiphysicsDemonstration3D(profiles, 'wax-valve');
+  const control = createMultiphysicsDemonstration3D(fixtures.profiles, 'wax-valve');
   // Snapshot source replacement uses the real edit API so its energy debit is recorded.
-  const world = createMultiphysicsWorld3D(profiles, control);
+  const world = createMultiphysicsWorld3D(fixtures.profiles, control);
   world.edit([{ kind: 'battery', battery: null }]);
   let off = world.snapshot();
   for (let i = 0; i < 16; i++) off = run(off).snapshot;
@@ -51,7 +40,7 @@ test('source-paid heater releases a near-melt wax valve while an unpowered contr
 test.each(['rotating-contact', 'fluid-switch'] as const)(
   '%s opens a real finite-area conductive path as matter moves',
   (name) => {
-    const initial = createMultiphysicsDemonstration3D(profiles, name),
+    const initial = createMultiphysicsDemonstration3D(fixtures.profiles, name),
       first = run(initial),
       second = run(first.snapshot);
     recordComparison(`scene-demo-${name}`, [first, second]);
@@ -61,7 +50,7 @@ test.each(['rotating-contact', 'fluid-switch'] as const)(
     expect(second.snapshot.battery!.failed).toBe(false);
     expect(run(JSON.parse(JSON.stringify(first.snapshot)))).toEqual(second);
     if (name === 'rotating-contact') {
-      const world = createMultiphysicsWorld3D(profiles, second.snapshot),
+      const world = createMultiphysicsWorld3D(fixtures.profiles, second.snapshot),
         bridge = second.snapshot.parcels.find((p) => p.id === 'bridge')!,
         q = bridge.orientation;
       world.edit([
@@ -87,19 +76,19 @@ test.each(['rotating-contact', 'fluid-switch'] as const)(
 );
 
 test('fast sparse flow keeps its mechanical energy through circuit interruption and timestep refinement', () => {
-  const seed = createMultiphysicsDemonstration3D(profiles, 'fluid-switch');
+  const seed = createMultiphysicsDemonstration3D(fixtures.profiles, 'fluid-switch');
   for (const speed of [0.2, 2, 8]) {
     const errors: number[] = [];
     for (const dt of [0.001, 0.0005, 0.00025]) {
-      let state = createMultiphysicsSnapshot3D(profiles, {
-        parcels: seed.parcels.map((p) =>
-          p.id === 'water' ? { ...p, velocity: [speed, 0, 0] } : p,
-        ),
-        bonds: seed.bonds,
-        anchors: seed.anchors,
-        battery: seed.battery,
-        settings: { ...seed.settings, dt },
-      });
+      let state = fixtures.snapshot(
+        seed.parcels.map((p) => (p.id === 'water' ? { ...p, velocity: [speed, 0, 0] } : p)),
+        {
+          bonds: seed.bonds,
+          anchors: seed.anchors,
+          battery: seed.battery,
+          settings: { ...seed.settings, dt },
+        },
+      );
       const before = multiphysicsInventory3D(state);
       let worst = 0;
       for (let i = 0; i < Math.round(0.004 / dt); i++) {
