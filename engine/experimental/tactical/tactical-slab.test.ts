@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** SDK reference integration: real edits, inert tick fixtures, no native worker. */
 import { describe, expect, test, vi } from 'vitest';
@@ -254,6 +255,7 @@ describe('public-SDK hot slab reference', () => {
     const f = fixture(),
       ticket = f.controller.request({ kind: 'wait' }),
       r = await ticket.result;
+    recordComparison('driver-slab', [r, f.counts()]);
     expect(r).toMatchObject({
       status: 'ready',
       horizonTicks: SLAB_LIMITS.horizon,

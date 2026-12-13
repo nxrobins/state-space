@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -303,6 +304,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
     expect(() => session.commit(branch)).toThrow(/incomplete/);
     await branch.advance(1);
     const result = session.commit(branch);
+    recordComparison('driver-publish', [result.snapshot, result.receipt]);
     expect(result.snapshot.game).toMatchObject({ turn: 3, rng: 13 });
     expect(result.snapshot.accounting).toEqual(before.accounting);
     expect(result.snapshot.terrain.energyQ).toEqual(before.terrain.energyQ);

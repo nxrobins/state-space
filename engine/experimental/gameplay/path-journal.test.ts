@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -259,6 +260,7 @@ describe('tactical capture with inert domain execution', () => {
     const preview = b.paths(),
       r = s.commit(b),
       committed = r.paths();
+    recordComparison('driver-paths', [requested, preview, committed]);
     expect(
       committed.frames.map((f) => [f.domain, f.operation, f.paths.fromTick, f.paths.toTick]),
     ).toEqual([

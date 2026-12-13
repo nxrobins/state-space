@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** UI/transport scheduling with inert drivers and mock DOM/GPU ports only. */
@@ -206,6 +207,7 @@ describe('worker-owned tactical UI state', () => {
     expect(await f.model.preview({ kind: 'wait' })).toBe('ready');
     expect(f.steps()).toBe(2);
     expect(f.model.view()).toMatchObject({ horizon: 2, displayedTick: 2, baseTick: 0 });
+    recordComparison('driver-ui', [f.steps(), f.model.view()]);
     await f.close();
   });
   test('air preview uses the worker reducer supports A/B and publishes only after commit acknowledgement', async () => {

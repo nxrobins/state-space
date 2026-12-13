@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import * as mechanics from '../structural-mechanics.js';
@@ -119,6 +120,7 @@ describe('observed material paths from synthetic executed permutations', () => {
   });
   test('structural falling members are linear while terminal occupants relocate instantly', () => {
     const r = fixture({ plan: falling() }).finish();
+    recordComparison('driver-falling', r.paths);
     expect(r.paths.passes).toEqual([
       {
         index: 0,

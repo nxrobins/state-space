@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -287,6 +288,7 @@ describe('complete endpoint reports with inert support observations', () => {
       branch = s.branch({ horizonTicks: 1 });
     await branch.advance(1);
     const report = s.commit(branch).changes();
+    recordComparison('driver-tick-report', report);
     expect(report.domains[0]).toMatchObject({ fromTick: 0, toTick: 1 });
     expect(report.motion.status).toBe('not-observed');
     expect(observed).not.toHaveBeenCalled();

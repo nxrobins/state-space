@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Chamber wind interventions on real edit geometry with inert material steps. */
 import { describe, expect, test, vi } from 'vitest';
@@ -184,6 +185,7 @@ describe('existing-matter chamber wind', () => {
     expect(a.controller.commit((await ready(a, { kind: 'drift' }, 1)).ticket).snapshot).toEqual(
       b.controller.commit((await ready(b, { kind: 'drift' }, 1)).ticket).snapshot,
     );
+    recordComparison('driver-restore', [saved, b.session.snapshot()]);
     await a.close();
     await b.close();
   });

@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Queue observations use synthetic permutations, never production physics. */
@@ -163,6 +164,7 @@ describe('capture and observation of bounded queued previews', () => {
       expect((await t.result).status).toBe('ready');
       expect(f.made.mock.calls[0][0]).toMatchObject({ motion: true, paths: true });
       expect(f.queue.paths(t).frames).toHaveLength(1);
+      recordComparison(`driver-${JSON.stringify(capture)}`, [f.made.mock.calls, f.queue.paths(t)]);
       expect(reducer).toHaveBeenCalledTimes(1);
       await f.queue.close();
     }

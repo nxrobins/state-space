@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -140,6 +141,7 @@ describe('ordered action capture with inert simulation and support observers', (
     const preview = b.journal(),
       result = s.commit(b),
       journal = result.journal();
+    recordComparison('driver-actions', [requested, preview, journal]);
     expect(journal.events.map((e) => e.action.kind)).toEqual([
       'edit',
       'translate',

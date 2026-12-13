@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Air application rules on inert material ticks; actual actor geometry resolution. */
@@ -164,6 +165,7 @@ describe('worker-ready air assistance application', () => {
     ]) {
       await b.advance(1);
       const game = b.inspect().game;
+      recordComparison(`driver-air-${position}`, game);
       expect(game.pendingAir).toBeNull();
       expect(game.units[1].body.velocityQ[1]).toBe(velocity);
       expect(game.units[1].body.minQ[1]).toBe(position);

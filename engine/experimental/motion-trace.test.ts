@@ -1,3 +1,4 @@
+import { recordComparison } from '../test-support/comparison.js';
 import { holdPhysics } from '../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import * as mechanics from './structural-mechanics.js';
@@ -187,6 +188,7 @@ describe('pure motion recorder and portable trace validation', () => {
     expect(recorder(falling(), 9).recorder.finish().status).toBe('complete');
     const { recorder: r, before, after } = recorder(falling(), 8),
       trace = r.finish();
+    recordComparison('driver-budget', trace);
     expect(trace).toMatchObject({
       status: 'overflow',
       requiresReexecution: true,
@@ -427,6 +429,7 @@ describe('motion journals with inert drivers only', () => {
     const preview = b.motion(),
       result = s.commit(b),
       committed = result.motion();
+    recordComparison('driver-motion', [requested, preview, committed]);
     expect(
       committed.frames.map((f) => [f.domain, f.operation, f.trace.fromTick, f.trace.toTick]),
     ).toEqual([

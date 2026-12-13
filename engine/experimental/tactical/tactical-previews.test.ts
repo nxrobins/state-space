@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -228,6 +229,7 @@ describe('supersedable previews with inert drivers', () => {
     expect(f.closed).toHaveBeenCalledTimes(1);
     expect(f.session.snapshot()).toEqual(original);
     expect(() => queue.commit(ticket)).toThrow();
+    recordComparison('driver-cancel', [f.closed.mock.calls, f.session.snapshot()]);
     await queue.close();
   });
   test('close waits for active cleanup and rejects new work', async () => {

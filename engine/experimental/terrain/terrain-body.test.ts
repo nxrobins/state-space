@@ -488,6 +488,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     await b.advance(2);
     expect(s.snapshot()).toEqual(before);
     const result = s.commit(b);
+    recordComparison('driver-actor', [stamps, result.snapshot]);
     expect(stamps).toEqual([1, 2]);
     expect(result.snapshot.game.actor.minQ[1]).toBe(Q + 192);
     expect(result.snapshot.game.actor.step).toBe(2);

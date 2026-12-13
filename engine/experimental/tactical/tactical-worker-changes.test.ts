@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real endpoint comparison, inert support observations and clone-isolated transport. */
@@ -134,6 +135,7 @@ describe('worker endpoint change reports with inert support observations', () =>
     const c = await commit(f);
     expect(f.observer).not.toHaveBeenCalled();
     const report = await f.client.changes(c);
+    recordComparison('driver-support', report);
     expect(report).toEqual(f.latest().changes());
     expect(report.domains[0].channels.structure.runs).toEqual([[21, 1]]);
     expect(report.domains[0].channels.support.runs).toEqual([[63, 1]]);

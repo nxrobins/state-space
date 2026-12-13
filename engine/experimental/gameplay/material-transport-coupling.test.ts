@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -218,6 +219,7 @@ describe('material transport memory and complete-tick continuity', () => {
     expect(after.parcels).toEqual(staged.parcels);
     f.session.commit(b);
     expect(f.counts().closed).toBe(f.counts().made);
+    recordComparison('driver-parcel', [after, f.counts()]);
   });
   test('identical steam parcels follow original identities through a complete permutation', async () => {
     const s = initial(MAT.STEAM),

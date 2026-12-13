@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Preview geometry via cloned mock messages; real physics and native workers held. */
@@ -208,6 +209,7 @@ describe('queries against the exact ready preview', () => {
       before = f.client.snapshot();
     const requests = [...all, ...all.map((q) => ({ ...q, domain: 'flask' }))],
       r = await f.client.queryPreview(ticket, requests);
+    recordComparison('driver-queries', r);
     expect(r).toEqual({
       rulesVersion: TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
       target: f.sent[0].find((m) => m.kind === 'preview')!.seq,

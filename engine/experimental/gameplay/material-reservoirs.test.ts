@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
@@ -489,6 +490,7 @@ describe('reservoir tick protocol: inert drivers only', () => {
     ]);
     expect(closed).toEqual(['z-last', 'flask', null]);
     const result = session.commit(b);
+    recordComparison('driver-reservoirs', [result.snapshot, steps, closed]);
     expect(result.snapshot.game.turn).toBe(2);
     expect(totals(result.snapshot)).toEqual(totals(before));
   });
@@ -515,6 +517,7 @@ describe('reservoir tick protocol: inert drivers only', () => {
     expect(closed).toEqual(['flask', null]);
     expect(session.snapshot()).toEqual(before);
     expect(b.status).toBe('failed');
+    recordComparison('driver-failed-reservoir', [b.status, steps, closed, session.snapshot()]);
   });
 
   test('partial driver creation failure closes previously created domains', async () => {

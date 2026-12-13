@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -157,6 +158,7 @@ describe('worker framing with mock transport and inert simulation', () => {
       ticket = f.client.request({ label: 'wall' }, 2);
     await ticket.result;
     const commit = await f.client.commit(ticket);
+    recordComparison('driver-worker', [commit.snapshot, commit.receipt]);
     expect(commit.snapshot).toEqual(f.session.snapshot());
     expect(commit.snapshot).toEqual(f.client.snapshot());
     expect(commit.snapshot.terrain.energyQ[22]).toBe(before.terrain.energyQ[21]);

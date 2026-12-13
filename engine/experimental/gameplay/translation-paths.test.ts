@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { liftAndTurn, outAndBack, twoStepsX } from '../../test-support/translation-routes.js';
 /** Edit-only regressions. All real material steps and support solves are trapped. */
@@ -465,6 +466,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(b.status).toBe('failed');
     expect(s.snapshot()).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
+    recordComparison('driver-failed-translation', [b.status, s.snapshot()]);
   });
   test('asynchronous reducers fail without publishing and their rejected promise is observed', async () => {
     const { s } = fixture({

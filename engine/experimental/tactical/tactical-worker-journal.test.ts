@@ -1,3 +1,4 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -202,6 +203,7 @@ describe('worker action history with mock transport and inert physics', () => {
     ]);
     const c = await f.client.commit(t),
       committed = await f.client.journal(c);
+    recordComparison('driver-journal', committed);
     expect(committed).toEqual(f.latest().journal());
     expect(committed.events).toEqual(preview.events);
     expect(committed.to).toMatchObject({ kind: 'committed', revision: { revision: 1, tick: 3 } });
@@ -303,6 +305,7 @@ describe('worker action history with mock transport and inert physics', () => {
       domainTicksObserved: 258,
       requiresReexecution: true,
     });
+    recordComparison('driver-overflow', [r, f.counts()]);
     await finish(f);
   });
   test('caller mutations cannot replace private preview or commit provenance', async () => {
