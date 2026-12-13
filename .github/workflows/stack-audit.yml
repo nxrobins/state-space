@@ -1,0 +1,53 @@
+name: Cumulative review of drafts 157 through 184
+on:
+  push:
+    branches: ['codex/stack-184-audit']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Compare ${{ matrix.target }} on one runner
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [engine, games, clients]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: db78ed63fec58226ec2f66479bc85083caa79ff1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 305417ab07421ef01f00ef3e0aa51cceb711398d
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Run both pinned revisions with common inputs
+        run: python probe/.github/stack-pair.py ${{ matrix.target }}
+      - name: Keep comparison logs and supervisor receipts, including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stack-${{ matrix.target }}
+          path: |
+            traces/
+            prior/dist/verification/*/report.json
+            revised/dist/verification/*/report.json
+          retention-days: 14
