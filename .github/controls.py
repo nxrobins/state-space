@@ -13,7 +13,14 @@ controls=[
         [preview],['all operations match direct preview'],'Worker preview query boundary differs'),
     ('getter',tactical,'  const owned = portable(value);',
         "  if (Object.getOwnPropertyDescriptor(value[0] ?? {},'request')?.get) void value[0].request;\n  const owned = portable(value);",
-        [prior,preview],['empty, oversized, sparse','invalid batches fail before sending'],'to not be called|not to be called|not to have been called|to have not been called|Number of calls'),
+        [prior],['empty, oversized, sparse'],'to not be called at all, but actually been called 1 times'),
+    ('getter-preview',tactical,'  const owned = portable(value);',
+        "  if (Object.getOwnPropertyDescriptor(value[0] ?? {},'request')?.get) void value[0].request;\n  const owned = portable(value);",
+        [preview],['invalid batches fail before sending'],'to not be called at all, but actually been called 1 times'),
+    ('revision',tactical,'    base,\n    results,\n  }) as TacticalWorkerQueryBatch3D;', '    base: { ...base, revision: base.revision + 1 },\n    results,\n  }) as TacticalWorkerQueryBatch3D;',
+        [prior],['all five query operations match direct fixed-point'],'Worker query batch identity differs'),
+    ('swap',tactical,'    base,\n    results,\n  }) as TacticalWorkerQueryBatch3D;', '    base,\n    results: [results[1],results[0],...results.slice(2)],\n  }) as TacticalWorkerQueryBatch3D;',
+        [prior],['all five query operations match direct fixed-point'],'Worker query result order or domain differs'),
     ('commit',client,'    commit(ticket) {\n      usable();',
         '    commit(ticket) {\n      usable();\n      if (!active) return Promise.resolve({ snapshot: current() });',
         [reactive],['cancelling the parent ticket'],'to throw an error'),
@@ -23,6 +30,9 @@ failures=[]
 for v in [Path('prior'),Path('revised')]:
     for file in [prior,preview,reactive,helper,'engine/test-support/microtask-transport.ts','engine/test-support/worker-bus.ts']:
         (v/file).write_bytes(original(v,file))
+    lost=out/(v.name+'-lost.json')
+    run=subprocess.run(['uv','run','python','-B','-m','scripts.verification_guard','--kind','cpu','--timeout','150','--','node','node_modules/vitest/vitest.mjs','run','--reporter=json','--outputFile='+str(lost),'engine/experimental/tactical/tactical-worker.test.ts','engine/experimental/reactive/reactive-worker.test.ts','--config','engine/vitest.bounded.config.ts','-t','lost commit response is uncertain|dropped commit reply times out'],cwd=v)
+    assert run.returncode==0 and json.loads(lost.read_bytes())['numPassedTests']==2
     for key,file,a,b,tests,targets,pattern in controls:
         data=original(v,file)
         source=data.decode().replace('\r\n','\n')

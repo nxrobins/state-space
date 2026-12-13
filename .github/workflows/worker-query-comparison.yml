@@ -133,7 +133,7 @@ jobs:
                   assert passes[0]==current
           assert total==86
           PY
-      - name: Check the same failures with four isolated faults per revision
+      - name: Check lost replies and seven isolated fault cases per revision
         if: success() || failure()
         run: python probe/.github/controls.py
       - name: Retain the traces and guard receipts
