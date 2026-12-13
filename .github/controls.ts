@@ -1,5 +1,8 @@
 import { strict as checkControls } from 'node:assert';
 afterAll(()=>{
+  // Vitest can run this hook before the file observer's afterAll. Keep these
+  // extra assertions separate from the final test's original observations.
+  globalThis.__observer=(_file,_line,v)=>expect(v);
   const first=fixtures.cellsOnX(2,0,2),second=fixtures.cellsOnX(2,0,2);
   checkControls.deepEqual(first,[[2,0,0],[0,0,0],[2,0,0]]);
   first[0][0]=11;
