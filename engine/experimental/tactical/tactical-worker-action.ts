@@ -1,4 +1,5 @@
 /** Portable intervention receipts: validate observations without re-executing them. */
+import { assertDenseArray } from '../../portable-data.js';
 import { MAX_ENERGY_Q } from '../../thermal.js';
 import { checkedInteger } from '../../validation.js';
 import { INTERVENTION_RULES_VERSION_3D, TRANSLATION_LIMITS_3D } from '../interventions.js';
@@ -15,13 +16,12 @@ import type { TacticalSessionSnapshot3D, TacticalValue } from './tactical-sessio
 export const actionInteger = (v: unknown, lo: number, hi: number) =>
   checkedInteger(v as number, lo, hi, 'action journal integer');
 export function actionArray(v: unknown, limit: number): unknown[] {
-  if (!Array.isArray(v) || v.length > limit || Reflect.ownKeys(v).length !== v.length + 1)
-    throw Error('Invalid bounded action array.');
-  for (let i = 0; i < v.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(v, String(i));
-    if (!d || !('value' in d) || !d.enumerable)
-      throw Error('Action arrays must contain dense data.');
-  }
+  assertDenseArray(
+    v,
+    limit,
+    'Invalid bounded action array.',
+    'Action arrays must contain dense data.',
+  );
   return v;
 }
 function decimal(v: unknown, bound: bigint): bigint {

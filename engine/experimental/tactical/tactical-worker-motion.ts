@@ -9,8 +9,21 @@ import {
   readMotionTraceDomain3D,
   motionTraceEntries3D,
   type MotionJournal3D,
+  type MotionJournalFrame3D,
   type MaterialMotionTrace3D,
 } from '../motion-trace.js';
+import { assertDenseArray } from '../../portable-data.js';
+import {
+  readMotionPathsDomain3D,
+  MOTION_PATH_LIMITS_3D,
+  type MaterialMotionPaths3D,
+} from '../gameplay/motion-paths.js';
+import {
+  motionPathEntries3D,
+  PATH_JOURNAL_RULES_3D,
+  PATH_JOURNAL_LIMITS_3D,
+  type PathJournalFrame3D,
+} from '../gameplay/path-journal.js';
 import { TACTICAL_SESSION_LIMITS_3D } from './tactical-session-core.js';
 import { checkedInteger } from '../../validation.js';
 import { fields, sameRevision } from './tactical-worker-wire.js';
@@ -28,28 +41,21 @@ export function captureData(value: unknown): TacticalPreviewCapture3D {
     ...(options.captureJournal ? { journal: { maxRuns: options.journalMaxRuns } } : {}),
   };
 }
-function frames(value: unknown): unknown[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > MOTION_TRACE_LIMITS_3D.journalRecords ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Invalid bounded worker motion frames.');
-  const result: unknown[] = [];
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable) throw Error('Invalid worker motion frame data.');
-    result.push(d.value);
-  }
-  return result;
-}
-export function motionJournalData(
+
+/** Both reports cover the same ordered tick/domain pairs. Only path
+ * reports charge for the frame itself and its subpass detail. */
+export function readWorkerJournal(
+  kind: 'motion' | 'path',
   value: unknown,
   from: Readonly<TacticalRevision3D>,
   to: Readonly<TacticalRevision3D>,
   snapshot: TacticalSessionSnapshot3D<TacticalValue>,
   capture: TacticalPreviewCapture3D,
-): MotionJournal3D {
+) {
+  const isPath = kind === 'path';
+  const maxEntries = isPath
+    ? PATH_JOURNAL_LIMITS_3D.entries
+    : MOTION_TRACE_LIMITS_3D.journalEntries;
   fields(value, [
     'rulesVersion',
     'scope',
@@ -65,22 +71,22 @@ export function motionJournalData(
   ]);
   fields(value.to, ['kind', 'revision']);
   if (
-    value.rulesVersion !== MOTION_JOURNAL_RULES_3D ||
+    value.rulesVersion !== (isPath ? PATH_JOURNAL_RULES_3D : MOTION_JOURNAL_RULES_3D) ||
     value.scope !== 'simulation-ticks' ||
     !sameRevision(value.from, from) ||
     value.to.kind !== 'committed' ||
     !sameRevision(value.to.revision, to) ||
     value.includesInterventions !== false ||
-    value.includesSubpassPaths !== false ||
+    value.includesSubpassPaths !== isPath ||
     !['disabled', 'complete', 'overflow'].includes(value.status as string) ||
     value.requiresReexecution !== (value.status !== 'complete')
   )
-    throw Error('Worker motion journal identity differs.');
+    throw Error(`Worker ${kind} journal identity differs.`);
   const horizon = checkedInteger(
     to.tick - from.tick,
     0,
     TACTICAL_SESSION_LIMITS_3D.horizonTicks,
-    'motion horizon',
+    `${kind} horizon`,
   );
   const domains = [{ id: null, terrain: snapshot.terrain }, ...snapshot.reservoirs],
     expectedRecords = horizon * domains.length;
@@ -88,29 +94,37 @@ export function motionJournalData(
     value.recordsObserved as number,
     0,
     expectedRecords,
-    'observed motion records',
+    `observed ${kind} records`,
   );
-  const entries = checkedInteger(
-    value.entries as number,
-    0,
-    MOTION_TRACE_LIMITS_3D.journalEntries,
-    'motion journal entries',
+  const entries = checkedInteger(value.entries as number, 0, maxEntries, `${kind} journal entries`);
+  const input: unknown[] = [];
+  assertDenseArray(
+    value.frames,
+    isPath ? PATH_JOURNAL_LIMITS_3D.records : MOTION_TRACE_LIMITS_3D.journalRecords,
+    `Invalid bounded worker ${kind} frames.`,
+    `Invalid worker ${kind} frame data.`,
+    input,
   );
-  const input = frames(value.frames),
-    required = Boolean(capture.motion || capture.paths || capture.journal);
+  const required = !isPath && Boolean(capture.motion || capture.paths || capture.journal);
   if (value.status === 'disabled') {
-    if (required || recordsObserved || entries || input.length)
-      throw Error('Requested motion capture is missing.');
+    if ((isPath ? capture.paths : required) || recordsObserved || entries || input.length)
+      throw Error(`Requested ${kind} capture is missing.`);
   } else if (recordsObserved !== expectedRecords)
-    throw Error('Worker motion horizon coverage differs.');
+    throw Error(`Worker ${kind} horizon coverage differs.`);
   if (value.status === 'overflow' && (!expectedRecords || entries || input.length))
-    throw Error('Overflow motion must not expose partial detail.');
+    throw Error(`Overflow ${isPath ? 'paths' : 'motion'} must not expose partial detail.`);
   if (value.status === 'complete' && input.length !== expectedRecords)
-    throw Error('Incomplete worker motion domain coverage.');
+    throw Error(`Incomplete worker ${kind} domain coverage.`);
   let used = 0,
     previousOperation = 0;
-  const parsed = input.map((raw, i) => {
-    fields(raw, ['domain', 'operation', 'trace']);
+  const motionFrames: MotionJournalFrame3D[] = [],
+    pathFrames: PathJournalFrame3D[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const raw = input[i];
+    fields(
+      raw,
+      isPath ? ['domain', 'operation', 'motion', 'paths'] : ['domain', 'operation', 'trace'],
+    );
     const domainIndex = i % domains.length,
       tickIndex = Math.floor(i / domains.length),
       { id, terrain } = domains[domainIndex];
@@ -118,7 +132,7 @@ export function motionJournalData(
       raw.operation as number,
       1,
       TACTICAL_SESSION_LIMITS_3D.operations,
-      'motion operation',
+      `${kind} operation`,
     );
     // Preparation is synchronous, then each 32-tick request consumes one operation.
     if (
@@ -128,34 +142,85 @@ export function motionJournalData(
           previousOperation +
             Number(domainIndex === 0 && tickIndex % TACTICAL_SESSION_LIMITS_3D.requestTicks === 0))
     )
-      throw Error('Worker motion domain or operation order differs.');
+      throw Error(`Worker ${kind} domain or operation order differs.`);
     previousOperation = operation;
-    const trace = readMotionTraceDomain3D(
-      raw.trace as MaterialMotionTrace3D,
-      { ...terrain, cellCount: terrain.packedCells.length },
-      from.tick + tickIndex,
-      from.tick + tickIndex + 1,
+    if (isPath && ++used > maxEntries)
+      throw Error('Worker path history exceeds its shared budget.');
+    const domain = { ...terrain, cellCount: terrain.packedCells.length },
+      tick = from.tick + tickIndex;
+    const motion = readMotionTraceDomain3D(
+      (isPath ? raw.motion : raw.trace) as MaterialMotionTrace3D,
+      domain,
+      tick,
+      tick + 1,
       Math.min(
         capture.motion?.maxEntries ?? MOTION_TRACE_LIMITS_3D.defaultEntries,
-        MOTION_TRACE_LIMITS_3D.journalEntries - used,
+        maxEntries - used,
       ),
     );
-    if (trace.status !== 'complete') throw Error('Complete journal contains incomplete motion.');
-    used += motionTraceEntries3D(trace);
-    return { domain: id, operation, trace };
-  });
-  if (used !== entries) throw Error('Worker motion entry count differs.');
+    if (motion.status !== 'complete')
+      throw Error(
+        isPath
+          ? 'Complete path journal contains incomplete motion.'
+          : 'Complete journal contains incomplete motion.',
+      );
+    used += motionTraceEntries3D(motion);
+    if (!isPath) {
+      motionFrames.push({ domain: id, operation, trace: motion });
+      continue;
+    }
+    const paths = readMotionPathsDomain3D(
+      raw.paths as MaterialMotionPaths3D,
+      motion,
+      domain,
+      tick,
+      tick + 1,
+      Math.min(
+        capture.paths?.maxEntries ?? MOTION_PATH_LIMITS_3D.defaultEntries,
+        maxEntries - used,
+      ),
+    );
+    if (paths.status !== 'complete')
+      throw Error('Complete path journal contains incomplete paths.');
+    used += motionPathEntries3D(paths);
+    pathFrames.push({ domain: id, operation, motion, paths });
+  }
+  if (used !== entries) throw Error(`Worker ${kind} entry count differs.`);
+  return {
+    status: value.status as MotionJournal3D['status'],
+    recordsObserved,
+    entries,
+    motionFrames,
+    pathFrames,
+  };
+}
+
+export function motionJournalData(
+  value: unknown,
+  from: Readonly<TacticalRevision3D>,
+  to: Readonly<TacticalRevision3D>,
+  snapshot: TacticalSessionSnapshot3D<TacticalValue>,
+  capture: TacticalPreviewCapture3D,
+): MotionJournal3D {
+  const { status, recordsObserved, entries, motionFrames } = readWorkerJournal(
+    'motion',
+    value,
+    from,
+    to,
+    snapshot,
+    capture,
+  );
   return {
     rulesVersion: MOTION_JOURNAL_RULES_3D,
     scope: 'simulation-ticks',
     from: Object.freeze({ ...from }),
     to: { kind: 'committed', revision: Object.freeze({ ...to }) },
-    status: value.status as MotionJournal3D['status'],
-    requiresReexecution: value.status !== 'complete',
+    status,
+    requiresReexecution: status !== 'complete',
     includesInterventions: false,
     includesSubpassPaths: false,
     recordsObserved,
     entries,
-    frames: parsed,
+    frames: motionFrames,
   };
 }

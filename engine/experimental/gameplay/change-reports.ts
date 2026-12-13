@@ -1,4 +1,5 @@
 /** Complete endpoint comparisons. Motion requires an execution trace, not a diff. */
+import { assertRecordFields } from '../../portable-data.js';
 import { PHASE_SHIFT, buildColdTable } from '../../generated/materials.js';
 import { temperatureQ } from '../../thermal.js';
 import { ANCHOR_3D, solveStructure3D } from '../structural-mechanics.js';
@@ -97,17 +98,7 @@ const channels: ChangeChannel3D[] = [
   'support',
 ];
 function options(value: ChangeReportOptions3D): number {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) ||
-    Reflect.ownKeys(value).some((k) => k !== 'maxRuns') ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid change report options.');
+  assertRecordFields(value, [], ['maxRuns'], 'Invalid change report options.', 'legacy-plain');
   const maximum =
     Object.hasOwn(value, 'maxRuns') && value.maxRuns !== undefined
       ? value.maxRuns

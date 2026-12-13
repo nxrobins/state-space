@@ -10,17 +10,18 @@ import { translationMovementSource3D, type TranslationMovement3D } from './trans
 import {
   createDisplacementCore3D,
   forwardDisplacementTrace3D,
-  DISPLACEMENT_LIMITS_3D,
   type DisplacementOptions3D,
   type DisplacementResult3D,
 } from '../terrain/terrain-displacement-core.js';
+import {
+  DISPLACEMENT_CARRY_LIMITS_3D,
+  readDisplacementCarryOptions3D,
+} from './displacement-carry-options.js';
 import type { TerrainBodyState3D } from '../terrain/terrain-body.js';
 
 export const TRANSLATION_DISPLACEMENT_RULES_3D = 'translation-displacement-1';
 export const TRANSLATION_DISPLACEMENT_LIMITS_3D = Object.freeze({
-  ...DISPLACEMENT_LIMITS_3D,
-  defaultCarryEntries: 4096,
-  carryEntries: 65536,
+  ...DISPLACEMENT_CARRY_LIMITS_3D,
 });
 type V = [number, number, number];
 export type TranslationCarry3D = { pass: number; requestedQ: V; origins: number[] };
@@ -40,35 +41,6 @@ export interface TranslationDisplacement3D {
     body: TerrainBodyState3D,
     options?: TranslationDisplacementOptions3D,
   ): TranslationDisplacementResult3D;
-}
-function options(value: TranslationDisplacementOptions3D) {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-    Reflect.ownKeys(value).some(
-      (k) =>
-        typeof k !== 'string' ||
-        !['maxContacts', 'maxEvents', 'maxWork', 'maxCarryEntries'].includes(k),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid translation displacement options.');
-  const { maxCarryEntries, ...common } = value,
-    maximum =
-      maxCarryEntries === undefined
-        ? TRANSLATION_DISPLACEMENT_LIMITS_3D.defaultCarryEntries
-        : maxCarryEntries;
-  if (
-    !Number.isSafeInteger(maximum) ||
-    maximum < 0 ||
-    maximum > TRANSLATION_DISPLACEMENT_LIMITS_3D.carryEntries
-  )
-    throw Error('Invalid translation carry budget.');
-  return { maximum, common };
 }
 function solid(packed: number) {
   const phase = (packed >>> PHASE_SHIFT) & 15;
@@ -99,7 +71,7 @@ export function createTranslationDisplacement3D(
     from: solver.from,
     to: solver.to,
     resolve(input, request = {}) {
-      const { maximum, common } = options(request),
+      const { maximum, common } = readDisplacementCarryOptions3D(request, 'translation'),
         carries: TranslationCarry3D[] = [];
       let entries = 0;
       const result = solver.resolve(input, common, (pass, body, positions, spend): V | null => {

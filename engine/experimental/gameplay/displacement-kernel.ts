@@ -1,4 +1,5 @@
 /** Shared exact one-way contact solver. Internal adapters supply trusted paths. */
+import { assertRecordFields } from '../../portable-data.js';
 import { PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 import {
   GEOMETRY_SCALE_3D as Q,
@@ -156,19 +157,12 @@ function box(body: KinematicBody3D) {
   return { minQ: body.minQ, maxQ: body.minQ.map((v, i) => v + body.sizeQ[i]) as V };
 }
 function options(value: DisplacementOptions3D) {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-    Reflect.ownKeys(value).some(
-      (k) => !['maxContacts', 'maxEvents', 'maxWork'].includes(String(k)) || typeof k !== 'string',
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid displacement options.');
+  assertRecordFields(
+    value,
+    [],
+    ['maxContacts', 'maxEvents', 'maxWork'],
+    'Invalid displacement options.',
+  );
   const read = (key: keyof DisplacementOptions3D, fallback: number, maximum: number) => {
     const n = Object.hasOwn(value, key) && value[key] !== undefined ? value[key]! : fallback;
     if (!Number.isSafeInteger(n) || n < 0 || n > maximum)
