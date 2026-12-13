@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -35,14 +36,7 @@ beforeAll(async () => {
   warm = await createReactiveMaterialRegistry3D();
   const base = await fixtures.insulatedRegistry(),
     wood = base.material(MAT.WOOD);
-  r = await base.extend([
-    {
-      ...wood,
-      id: 200,
-      name: 'smoke_resin',
-      properties: { ...wood.properties, burns_into: MAT.SMOKE },
-    },
-  ]);
+  r = await base.extend([fixtures.variant(wood, 200, 'smoke_resin', { burns_into: MAT.SMOKE })]);
   recordComparison('inputs-actors', r.toCatalog());
 });
 type V = [number, number, number];
@@ -56,7 +50,7 @@ const anchor = (x: number, y: number): ReactiveMaterialEdit3D => ({
   z: 0,
   anchored: true,
 });
-const column = { width: 1, height: 5, depth: 1 },
+const column = gridSize(1, 5, 1),
   capture = { motion: { maxEntries: 8192 } };
 function initial(edits: ReactiveMaterialEdit3D[] = [], shape = column, tick = 0, registry = r) {
   expect(shape.width * shape.height * shape.depth + 1).toBeLessThanOrEqual(125);
@@ -66,7 +60,7 @@ function initial(edits: ReactiveMaterialEdit3D[] = [], shape = column, tick = 0,
     domains: domains(registry, fixtures.world(registry, shape, edits, tick), [
       {
         id: 'flask',
-        world: world(registry, block(registry, { width: 1, height: 1, depth: 1 }), tick),
+        world: world(registry, block(registry, cube(1)), tick),
       },
     ]),
     game: { ap: 2 },
@@ -132,7 +126,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
     expect(a.velocityQ[0]).toBe(0);
   });
   test('all six axis directions collide exactly with the closed world boundary', () => {
-    const q = session(r, initial([], { width: 3, height: 3, depth: 3 })).queries();
+    const q = session(r, initial([], cube(3))).queries();
     for (const axis of [0, 1, 2])
       for (const sign of [-1, 1]) {
         const a = body(q, { minQ: vec(1.25, 1.25, 1.25), sizeQ: vec(0.5, 0.5, 0.5), gravityQ: 0 }),
@@ -155,10 +149,7 @@ describe('portable reactive bodies and shared kinematic arithmetic', () => {
         terrain: saved,
         game: {},
       }).queries();
-    const modern = session(
-        r,
-        initial([place(2, 1, 1)], { width: 4, height: 4, depth: 4 }),
-      ).queries(),
+    const modern = session(r, initial([place(2, 1, 1)], cube(4))).queries(),
       input = { minQ: vec(1.25, 1.25, 1.25), sizeQ: vec(0.5, 0.5, 0.5), gravityQ: 0 };
     const a = stepTerrainBody3D(q, createTerrainBody3D(q, input), { impulseQ: vec(2, 2, 2) }),
       b = step(modern, body(modern, input), { impulseQ: vec(2, 2, 2) });
@@ -312,13 +303,13 @@ describe('causal response to actual reactive physics', () => {
     ).toBe(true);
   });
   test('the closed bottom boundary participates in debris crushing', () => {
-    const f = fixture([place(0, 1)], { width: 1, height: 3, depth: 1 }),
+    const f = fixture([place(0, 1)], gridSize(1, 3, 1)),
       out = f.context.resolve(under(f));
     expect(out.status).toBe('crushed');
     expect(out.contacts.some((c) => c.boundary === 3)).toBe(true);
   });
   test('one stationary support prevents carry by a neighboring falling fragment', () => {
-    const f = fixture([place(0, 2), place(1, 2), anchor(1, 2)], { width: 2, height: 4, depth: 1 }),
+    const f = fixture([place(0, 2), place(1, 2), anchor(1, 2)], gridSize(2, 4, 1)),
       a = f.make(vec(0, 1, 0), vec(2, 1, 1)),
       out = f.context.resolve(a);
     expect(out.status).toBe('resolved');
@@ -353,7 +344,7 @@ describe('causal response to actual reactive physics', () => {
     expect(out).toMatchObject({ status: 'resolved', lostFooting: true, carries: [], contacts: [] });
   });
   test('freezing around an immersed actor reports the exact phase-overlap boundary', () => {
-    const f = fixture([place(0, 1, 0, MAT.WATER, 0)], { width: 1, height: 2, depth: 1 }),
+    const f = fixture([place(0, 1, 0, MAT.WATER, 0)], gridSize(1, 2, 1)),
       a = f.make(vec(0.25, 1.25, 0.25), vec(0.5, 0.5, 0.5)),
       out = f.context.resolve(a);
     expect(out).toMatchObject({
@@ -374,7 +365,7 @@ describe('causal response to actual reactive physics', () => {
         place(0, 2, 0, MAT.GLASS, 255),
         { kind: 'energy', x: 0, y: 2, z: 0, energyQ: 400 * 256 },
       ],
-      { width: 1, height: 4, depth: 1 },
+      gridSize(1, 4, 1),
       lighter,
     );
     const a = f.make(vec(0.25, 1.25, 0.25), vec(0.5, 0.5, 0.5));

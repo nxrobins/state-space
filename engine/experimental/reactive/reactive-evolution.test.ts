@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -30,12 +31,7 @@ beforeAll(async () => {
   conductive = await createReactiveMaterialRegistry3D();
 });
 const at = { x: 0, y: 0, z: 0 };
-function fixture(
-  edits: ReactiveMaterialEdit3D[] = [],
-  size = { width: 3, height: 3, depth: 3 },
-  tick = 0,
-  registry = r,
-) {
+function fixture(edits: ReactiveMaterialEdit3D[] = [], size = cube(3), tick = 0, registry = r) {
   return state(registry, fixtures.editedBlock(registry, size, edits), tick);
 }
 function seed(tick = 0) {
@@ -50,11 +46,10 @@ function seed(tick = 0) {
   );
 }
 function burning() {
-  return fixture([{ ...at, y: 2, kind: 'place', material: MAT.WOOD, thermal: 181 }], {
-    width: 1,
-    height: 3,
-    depth: 1,
-  });
+  return fixture(
+    [{ ...at, y: 2, kind: 'place', material: MAT.WOOD, thermal: 181 }],
+    gridSize(1, 3, 1),
+  );
 }
 
 describe('complete conservative reactive evolution', () => {
@@ -83,7 +78,7 @@ describe('complete conservative reactive evolution', () => {
         { ...at, kind: 'place', material: MAT.WATER },
         { ...at, kind: 'energy', energyQ: 0 },
       ],
-      { width: 2, height: 1, depth: 1 },
+      gridSize(2, 1, 1),
     );
     const out = advance(r, s);
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.AIR, MAT.ICE]);
@@ -100,7 +95,7 @@ describe('complete conservative reactive evolution', () => {
         { ...at, kind: 'place', material: MAT.WATER, thermal: 20 },
         { ...at, x: 1, y: 1, kind: 'place', material: MAT.SMOKE, thermal: 100 },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     const out = advance(r, s);
     expect(out.report.movement).toEqual({
@@ -261,7 +256,7 @@ describe('complete conservative reactive evolution', () => {
         { ...at, x: 2, kind: 'place', material: MAT.SAND, thermal: 80 },
         { ...at, x: 4, y: 4, z: 4, kind: 'place', material: MAT.ICE, thermal: 0 },
       ],
-      { width: 5, height: 5, depth: 5 },
+      cube(5),
       0,
       conductive,
     );
@@ -280,7 +275,7 @@ describe('complete conservative reactive evolution', () => {
       ]);
     let s = fixture(
       [{ ...at, y: 2, kind: 'place', material: 200, thermal: 181 }],
-      { width: 1, height: 3, depth: 1 },
+      gridSize(1, 3, 1),
       0,
       custom,
     );
@@ -300,12 +295,12 @@ describe('complete conservative reactive evolution', () => {
         { ...at, kind: 'anchor', anchored: true },
         { ...at, kind: 'bond', direction: 1, bonded: true },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     expect(advance(r, s).state.block).toEqual(s.block);
   });
   test('singleton state advances its clock without inventing motion or drift', () => {
-    const s = fixture([], { width: 1, height: 1, depth: 1 }),
+    const s = fixture([], cube(1)),
       out = advance(r, s);
     expect(out.state.block).toEqual(s.block);
     expect(out.state.tick).toBe(1);

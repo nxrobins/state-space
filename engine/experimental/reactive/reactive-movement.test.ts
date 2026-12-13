@@ -1,3 +1,5 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Tiny conservative passes only; old world stepping and global mechanics are trapped. */
@@ -29,7 +31,7 @@ beforeAll(async () => {
 const at = { x: 0, y: 0, z: 0 };
 function fixture(
   edits: ReactiveMaterialEdit3D[],
-  size = { width: 1, height: 2, depth: 1 },
+  size = gridSize(1, 2, 1),
   registry = r,
   fill: number = MAT.AIR,
 ) {
@@ -89,16 +91,12 @@ describe('profile-aware conservative reactive movement', () => {
     expect(b).toEqual(before);
   });
   test('odd gravity parity reaches the final cell of an odd axis', () => {
-    const b = fixture([{ ...place(MAT.SAND), y: 1 }], { width: 1, height: 3, depth: 1 });
+    const b = fixture([{ ...place(MAT.SAND), y: 1 }], gridSize(1, 3, 1));
     expect(run(r, b, 0, 0).swaps).toEqual([]);
     expect(run(r, b, 0, 1).swaps).toEqual([[1, 2]]);
   });
   test('one pass cannot cascade a cell through multiple Y pairs', () => {
-    const b = fixture([place(MAT.SAND), { ...place(MAT.WATER), x: 1 }], {
-      width: 2,
-      height: 3,
-      depth: 1,
-    });
+    const b = fixture([place(MAT.SAND), { ...place(MAT.WATER), x: 1 }], gridSize(2, 3, 1));
     const even = run(r, b, 0, 0);
     expect(even.swaps).toEqual([
       [0, 2],
@@ -129,7 +127,7 @@ describe('profile-aware conservative reactive movement', () => {
           { ...place(MAT.SAND, 150), x: 1, z: 1 },
           { ...target, kind: 'place', material: MAT.AIR },
         ],
-        { width: 3, height: 2, depth: 3 },
+        gridSize(3, 2, 3),
         r,
         MAT.STONE,
       );
@@ -140,7 +138,7 @@ describe('profile-aware conservative reactive movement', () => {
     }
   });
   test('diagonal motion waits while straight descent is available', () => {
-    const b = fixture([place(MAT.SAND)], { width: 2, height: 2, depth: 1 });
+    const b = fixture([place(MAT.SAND)], gridSize(2, 2, 1));
     expect(run(r, b, 0, pass('diagonal', 0)).swaps).toEqual([]);
   });
   test('blocked diagonal targets and side boundaries cannot wrap into another row', () => {
@@ -149,7 +147,7 @@ describe('profile-aware conservative reactive movement', () => {
         { ...place(MAT.SAND), x: 2 },
         { ...place(MAT.AIR), y: 1 },
       ],
-      { width: 3, height: 2, depth: 1 },
+      gridSize(3, 2, 1),
       r,
       MAT.STONE,
     );
@@ -159,8 +157,7 @@ describe('profile-aware conservative reactive movement', () => {
   test('blocked liquid spreads along both horizontal axes and parities', () => {
     for (const axis of [0, 2])
       for (const parity of [0, 1]) {
-        const size =
-          axis === 0 ? { width: 3, height: 1, depth: 1 } : { width: 1, height: 1, depth: 3 };
+        const size = axis === 0 ? gridSize(3, 1, 1) : gridSize(1, 1, 3);
         const b = fixture(
           [{ ...place(MAT.WATER, 50), x: axis === 0 ? parity : 0, z: axis === 2 ? parity : 0 }],
           size,
@@ -171,11 +168,11 @@ describe('profile-aware conservative reactive movement', () => {
       }
   });
   test('liquid spreads from either endpoint of a disjoint pair', () => {
-    const b = fixture([{ ...place(MAT.WATER), x: 1 }], { width: 2, height: 1, depth: 1 });
+    const b = fixture([{ ...place(MAT.WATER), x: 1 }], gridSize(2, 1, 1));
     expect(run(r, b, 0, pass('liquid', 0)).swaps).toEqual([[0, 1]]);
   });
   test('liquid does not spread while a straight downward route is open', () => {
-    const b = fixture([place(MAT.WATER)], { width: 2, height: 2, depth: 1 });
+    const b = fixture([place(MAT.WATER)], gridSize(2, 2, 1));
     expect(run(r, b, 0, pass('liquid', 0)).swaps).toEqual([]);
   });
   test('a reachable downward diagonal also suppresses liquid spreading', () => {
@@ -185,14 +182,14 @@ describe('profile-aware conservative reactive movement', () => {
         { ...place(MAT.AIR), x: 2 },
         { ...place(MAT.AIR), y: 1 },
       ],
-      { width: 3, height: 2, depth: 1 },
+      gridSize(3, 2, 1),
       r,
       MAT.STONE,
     );
     expect(run(r, b, 0, pass('liquid', 0, 1)).swaps).toEqual([]);
   });
   test('powder does not acquire the liquid lateral rule', () => {
-    const b = fixture([place(MAT.SAND)], { width: 2, height: 1, depth: 1 });
+    const b = fixture([place(MAT.SAND)], gridSize(2, 1, 1));
     expect(run(r, b, 0, pass('liquid', 0)).swaps).toEqual([]);
   });
   test('hot smoke rises and carries its complete conserved energy', () => {
@@ -227,17 +224,13 @@ describe('profile-aware conservative reactive movement', () => {
     for (const axis of [0, 2]) {
       const b = fixture(
         [place(MAT.SMOKE, 100)],
-        axis === 0 ? { width: 2, height: 1, depth: 1 } : { width: 1, height: 1, depth: 2 },
+        axis === 0 ? gridSize(2, 1, 1) : gridSize(1, 1, 2),
       );
       expect(run(r, b, 0, pass('gas', axis)).swaps).toEqual([[0, 1]]);
     }
   });
   test('gas spreading requires a gas destination', () => {
-    const b = fixture([place(MAT.SMOKE, 100), { ...place(MAT.WATER), x: 1 }], {
-      width: 2,
-      height: 1,
-      depth: 1,
-    });
+    const b = fixture([place(MAT.SMOKE, 100), { ...place(MAT.WATER), x: 1 }], gridSize(2, 1, 1));
     expect(run(r, b, 0, pass('gas', 0)).swaps).toEqual([]);
   });
   test('an upward escape prevents lateral gas exchange when that source is selected', () => {
@@ -246,7 +239,7 @@ describe('profile-aware conservative reactive movement', () => {
         { ...place(MAT.SMOKE, 100), y: 1 },
         { ...place(MAT.STONE), y: 0 },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     const open = edit(r, blocked, [place(MAT.AIR)]).block;
     // A fixed verified tie choice selects the source at cell two for this tick.
@@ -284,25 +277,21 @@ describe('profile-aware conservative reactive movement', () => {
         { ...at, kind: 'bond', direction: 1, bonded: true },
         { ...at, kind: 'integrity', integrity: 73 },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     expect(run(r, b, 0, 0).block).toEqual(b);
   });
   test('noncohesive solid and frozen cells remain obstacles despite zero structure', async () => {
     const source = r.material(MAT.ASH),
       custom = await r.extend(
-        [PHASE.SOLID, PHASE.FROZEN].map((phase, i) => ({
-          ...source,
-          id: 200 + i,
-          name: `fixed_${i}`,
-          properties: {
-            ...source.properties,
+        [PHASE.SOLID, PHASE.FROZEN].map((phase, i) =>
+          fixtures.variant(source, 200 + i, `fixed_${i}`, {
             default_phase: phase,
             density: 1,
             cohesion: 0,
             softening: 0,
-          },
-        })),
+          }),
+        ),
       );
     for (const id of [200, 201]) {
       const b = fixture([place(MAT.SAND), { ...place(id), y: 1 }], undefined, custom);
@@ -315,12 +304,7 @@ describe('profile-aware conservative reactive movement', () => {
   test('custom densities govern falling instead of the default cold table', async () => {
     const source = r.material(MAT.ASH),
       custom = await r.extend(
-        [1, 2].map((density, i) => ({
-          ...source,
-          id: 200 + i,
-          name: `powder_${i}`,
-          properties: { ...source.properties, density },
-        })),
+        [1, 2].map((density, i) => fixtures.variant(source, 200 + i, `powder_${i}`, { density })),
       );
     expect(run(custom, fixture([place(200)], undefined, custom), 0, 0).swaps).toEqual([]);
     expect(run(custom, fixture([place(201)], undefined, custom), 0, 0).swaps).toEqual([[0, 1]]);
@@ -334,7 +318,7 @@ describe('profile-aware conservative reactive movement', () => {
         { ...place(MAT.SMOKE, 110), y: 2, z: 2 },
         { ...place(MAT.STONE, 130), x: 2, y: 2, z: 1 },
       ],
-      { width: 3, height: 3, depth: 3 },
+      cube(3),
     );
     const tuples = (v: typeof b) =>
       v.packedCells.map((c, i) => `${c}/${v.energyQ[i]}/${v.structure[i]}`).sort();
@@ -349,11 +333,11 @@ describe('profile-aware conservative reactive movement', () => {
     }
   });
   test('singleton volumes never exchange matter through a boundary', () => {
-    const b = fixture([place(MAT.SMOKE, 100)], { width: 1, height: 1, depth: 1 });
+    const b = fixture([place(MAT.SMOKE, 100)], cube(1));
     for (let p = 0; p < 20; p++) expect(run(r, b, 7, p).block).toEqual(b);
   });
   test('large absolute ticks retain the specified u32 tie-break period', () => {
-    const b = fixture([place(MAT.SMOKE, 100)], { width: 2, height: 1, depth: 1 });
+    const b = fixture([place(MAT.SMOKE, 100)], gridSize(2, 1, 1));
     for (const tick of [0, 1]) {
       const index = pass('gas', 0, 0, 1, tick);
       expect(run(r, b, tick + 2 ** 32, index).block).toEqual(run(r, b, tick, index).block);
@@ -378,7 +362,7 @@ describe('profile-aware conservative reactive movement', () => {
     // The left sand takes the open cell below its neighbour, which still saw that cell open.
     const diagonal = fixture(
       [place(MAT.SAND), { ...place(MAT.SAND), x: 1 }, { ...place(MAT.STONE), y: 1 }],
-      { width: 3, height: 2, depth: 1 },
+      gridSize(3, 2, 1),
     );
     const d = run(r, diagonal, 0, pass('diagonal', 0, 0, 1)),
       cells = diagonal.packedCells;
@@ -399,7 +383,7 @@ describe('profile-aware conservative reactive movement', () => {
         { ...place(MAT.STONE), y: 1, z: 2 },
         { ...place(MAT.STONE), y: 1, z: 3 },
       ],
-      { width: 1, height: 2, depth: 4 },
+      gridSize(1, 2, 4),
     );
     const l = run(r, liquid, 0, pass('liquid', 2, 0));
     expect(l.swaps).toEqual([[1, 3]]);
@@ -407,14 +391,8 @@ describe('profile-aware conservative reactive movement', () => {
   });
 });
 describe('owned movement working arrays', () => {
-  function random(seed: number) {
-    return (n: number) => {
-      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-      return Math.floor((seed / 4294967296) * n);
-    };
-  }
   function randomBlock(next: (n: number) => number) {
-    const size = { width: 1 + next(5), height: 1 + next(5), depth: 1 + next(5) },
+    const size = gridSize(1 + next(5), 1 + next(5), 1 + next(5)),
       ids = r.materialIds;
     let b = block(r, size, next(3) ? MAT.AIR : ids[next(ids.length)]);
     for (let e = next(48); e > 0; e--) {
@@ -440,7 +418,7 @@ describe('owned movement working arrays', () => {
   }
   test('in-place passes with row skipping equal full scans and thread exact row counts', () => {
     const cold = reactiveRegistrySource3D(r).cold,
-      next = random(20260601);
+      next = fixtures.randomIndex(20260601);
     let moving = 0;
     for (let k = 0; k < 20; k++) {
       const initial = randomBlock(next),

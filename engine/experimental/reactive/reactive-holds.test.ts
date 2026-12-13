@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -30,12 +31,7 @@ beforeAll(async () => {
   const stone = fixtures.mechanicalStone(r, { softening: 20 });
   custom = await r.extend([
     { ...stone, id: 200, name: 'heat_weak_stone' },
-    {
-      ...stone,
-      id: 201,
-      name: 'fixed_shell',
-      properties: { ...stone.properties, cohesion: 0, softening: 0 },
-    },
+    fixtures.variant(stone, 201, 'fixed_shell', { cohesion: 0, softening: 0 }),
   ]);
   recordComparison('inputs-holds', custom.toCatalog());
 });
@@ -43,7 +39,7 @@ const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
 function fixture(
   edits: ReactiveMaterialEdit3D[] = [place(0)],
-  dimensions = { width: 2, height: 3, depth: 1 },
+  dimensions = gridSize(2, 3, 1),
   registry = r,
   tick = 0,
 ) {
@@ -204,18 +200,8 @@ describe('reactive hold state and deterministic lifetime', () => {
   });
   test('held fuel burns and releases its distant bridge during the same tick', () => {
     const s = fixture(
-        [
-          ...Array.from({ length: 5 }, (_, x) => place(x)),
-          ...Array.from({ length: 4 }, (_, x) => ({
-            ...at,
-            x,
-            kind: 'bond' as const,
-            direction: 1,
-            bonded: true,
-          })),
-          place(0, 1, 0, MAT.WOOD, 181),
-        ],
-        { width: 5, height: 3, depth: 1 },
+        [...fixtures.bondedStoneRow(0, 20), place(0, 1, 0, MAT.WOOD, 181)],
+        gridSize(5, 3, 1),
       ),
       w = world(r, s.block);
     w.hold(hold(3, 'support', [[0, 1, 0]]));
@@ -315,7 +301,7 @@ describe('reactive hold state and deterministic lifetime', () => {
     expect(w.revision).toBe(1);
   });
   test('unheld translations preserve other saved hold coordinates and lifetime', () => {
-    const s = fixture([place(0), place(2)], { width: 4, height: 2, depth: 1 }),
+    const s = fixture([place(0), place(2)], gridSize(4, 2, 1)),
       w = world(r, s.block);
     w.hold(hold(3));
     const j = w.prepareTranslation({ cells: [[2, 0, 0]], path: [[1, 0, 0]] });
@@ -417,7 +403,7 @@ describe('reactive hold state and deterministic lifetime', () => {
     expect(b.tick).toBe(2);
   });
   test('cancellation at each incomplete boundary publishes neither expired holds nor anchor overlays', () => {
-    const w = world(r, fixture([place(0)], { width: 1, height: 1, depth: 1 }).block);
+    const w = world(r, fixture([place(0)], cube(1)).block);
     w.hold(hold(1));
     const before = w.snapshot(),
       balance = w.energyBalance();
@@ -547,7 +533,7 @@ describe('reactive hold state and deterministic lifetime', () => {
   });
   test('maximum hold count and lifetime are accepted while one beyond each bound rejects', () => {
     expect(Object.isFrozen(REACTIVE_HOLD_LIMITS_3D)).toBe(true);
-    const b = block(r, { width: 5, height: 5, depth: 5 }, MAT.STONE);
+    const b = block(r, cube(5), MAT.STONE);
     const holds: ReactiveHold3D[] = Array.from({ length: 64 }, (_, i) => ({
       id: 'h' + i,
       expiresAtTick: 1024,

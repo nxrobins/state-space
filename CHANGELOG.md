@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share test grid sizes, material profiles, seeded inputs and bonded stone
+  rows across the reactive suites while retaining their independent physics checks (#173).
+
 - Share progress, cancellation and result publication across seven reactive
   jobs while keeping their work budgets and simulation steps specific to each job (#172).
 

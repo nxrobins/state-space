@@ -1,4 +1,6 @@
 /** Hoisted thermal tables and the block check that uses them, against the engine/thermal.ts oracle. */
+import { gridSize } from '../../test-support/grid-size.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { PHASE_SHIFT, COLD_STRIDE, COLD_COHESION } from '../../generated/materials.js';
@@ -10,8 +12,6 @@ import {
   structuralNeighbor,
 } from '../structural-mechanics.js';
 import {
-  createReactiveMaterialRegistry3D,
-  createThermalMaterialRegistry3D,
   createReactiveMaterialBlock3D,
   editReactiveMaterialBlock3D,
   MAT,
@@ -32,25 +32,9 @@ import {
 
 let registries: [string, ReactiveMaterialRegistry3D][];
 beforeAll(async () => {
-  const base = await createReactiveMaterialRegistry3D();
-  const custom = await base.extend([
-    { ...structuredClone(base.material(MAT.WOOD)), id: 200, name: 'resin' },
-    {
-      ...structuredClone(base.material(MAT.ASH)),
-      id: 201,
-      name: 'soft_solid',
-      properties: { ...base.material(MAT.ASH).properties, default_phase: PHASE.SOLID, cohesion: 0 },
-    },
-  ]);
-  registries = [
-    ['default', base],
-    ['thermal', await createThermalMaterialRegistry3D()],
-    ['custom', custom],
-  ];
+  registries = await fixtures.thermalProfiles();
 });
-function random(seed: number) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-}
+
 /** The block check as it stood before the tables: validateEnergyState, then the structural loop. */
 function oracleCheck(
   registry: ReactiveMaterialRegistry3D,
@@ -117,8 +101,8 @@ const outcome = (f: () => unknown) => {
 };
 /** Random active materials at assorted temperatures and energies over a bonded, anchored floor. */
 function mixedBlock(registry: ReactiveMaterialRegistry3D, seed: number) {
-  const rnd = random(seed),
-    shape = { width: 6, height: 5, depth: 4 },
+  const rnd = fixtures.randomFraction(seed),
+    shape = gridSize(6, 5, 4),
     ids = registry.materialIds;
   let block = createReactiveMaterialBlock3D(registry, shape);
   const edits: ReactiveMaterialEdit3D[] = [];
@@ -193,7 +177,7 @@ describe('reactive thermal tables', () => {
     for (const [, registry] of registries) {
       const T = reactiveThermalTables3D(registry),
         cold = reactiveRegistrySource3D(registry).cold,
-        rnd = random(17),
+        rnd = fixtures.randomFraction(17),
         // Inactive ids read zeroed rows alike: the lowest, the player and the highest stand for them.
         inactive = [...Array(256).keys()].filter((id) => !registry.has(id)),
         ids = [
@@ -234,7 +218,7 @@ describe('reactive thermal tables', () => {
   test('block check throws the oracle message or accepts identically under random corruption', () => {
     const odd = [NaN, -1, 0.5, 2 ** 32, -0, 2 ** 53, Infinity, 'x', undefined, null];
     for (const [name, registry] of registries) {
-      const rnd = random(name.length * 7919),
+      const rnd = fixtures.randomFraction(name.length * 7919),
         base = mixedBlock(registry, name.length),
         T = reactiveThermalTables3D(registry),
         n = base.packedCells.length,

@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -32,18 +33,12 @@ beforeAll(async () => {
   const stone = fixtures.mechanicalStone(r);
   custom = await r.extend([
     { ...stone, id: 200, name: 'reactive_slab' },
-    {
-      ...stone,
-      id: 201,
-      name: 'fixed_shell',
-      properties: { ...stone.properties, cohesion: 0, softening: 0 },
-    },
-    {
-      ...stone,
-      id: 202,
-      name: 'fixed_crystal',
-      properties: { ...stone.properties, cohesion: 0, softening: 0, default_phase: PHASE.FROZEN },
-    },
+    fixtures.variant(stone, 201, 'fixed_shell', { cohesion: 0, softening: 0 }),
+    fixtures.variant(stone, 202, 'fixed_crystal', {
+      cohesion: 0,
+      softening: 0,
+      default_phase: PHASE.FROZEN,
+    }),
   ]);
   recordComparison('inputs-translation', custom.toCatalog());
 });
@@ -51,7 +46,7 @@ const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
 function fixture(
   edits: ReactiveMaterialEdit3D[],
-  dimensions = { width: 5, height: 1, depth: 1 },
+  dimensions = gridSize(5, 1, 1),
   registry = r,
   tick = 0,
 ) {
@@ -103,7 +98,7 @@ describe('conservative reactive translation', () => {
     ] as const) {
       const s = fixture(
         [place(2, 2, 2, MAT.STONE, 70), { x: 2, y: 2, z: 2, kind: 'integrity', integrity: 73 }],
-        { width: 5, height: 5, depth: 5 },
+        cube(5),
       );
       const out = move(s, request([[2, 2, 2]], [path])),
         destination = 62 + path[0] + 5 * path[1] + 25 * path[2];
@@ -177,7 +172,7 @@ describe('conservative reactive translation', () => {
     );
   });
   test('disconnected runs each displace their own terminal occupant', () => {
-    const s = fixture([place(1), place(3)], { width: 7, height: 1, depth: 1 }),
+    const s = fixture([place(1), place(3)], gridSize(7, 1, 1)),
       out = move(
         s,
         request([
@@ -376,7 +371,7 @@ describe('conservative reactive translation', () => {
     ).toThrow(/obstructed/);
   });
   test('direction changes preserve original identities and exact displaced provenance', () => {
-    const s = fixture([place(1, 1, 1, MAT.WOOD, 181)], { width: 3, height: 3, depth: 3 });
+    const s = fixture([place(1, 1, 1, MAT.WOOD, 181)], cube(3));
     const out = move(
       s,
       request(
@@ -639,7 +634,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     }
   });
   test('tick and translation commits invalidate each other without crossing capability types', () => {
-    const w = world(r, fixture([place(1)], { width: 5, height: 2, depth: 1 }).block),
+    const w = world(r, fixture([place(1)], gridSize(5, 2, 1)).block),
       translated = w.prepareTranslation(request()),
       ticking = w.prepareTick();
     finish(translated);
@@ -706,7 +701,7 @@ describe('reactive-world translation commit and physical continuation', () => {
         { ...at, x: 1, y: 3, kind: 'bond', direction: 1, bonded: true },
         { ...at, x: 2, y: 3, kind: 'integrity', integrity: 73 },
       ],
-      { width: 4, height: 4, depth: 1 },
+      gridSize(4, 4, 1),
     );
     const w = world(r, s.block),
       lifted = w.prepareTranslation(
@@ -728,7 +723,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     expect(w.energyBalance().driftQ).toBe(0n);
   });
   test('moved hot fuel retains chemical and thermal history and then burns under ordinary world rules', () => {
-    const s = fixture([place(0, 0, 0, MAT.WOOD, 181)], { width: 3, height: 3, depth: 1 }),
+    const s = fixture([place(0, 0, 0, MAT.WOOD, 181)], gridSize(3, 3, 1)),
       w = world(r, s.block),
       moved = w.prepareTranslation(request([[0, 0, 0]]));
     finish(moved);
@@ -742,7 +737,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     expect(w.energyBalance().driftQ).toBe(0n);
   });
   test('saved translated worlds continue with identical physical reports after JSON restart', () => {
-    const s = fixture([place(1, 1, 0, MAT.STONE, 70)], { width: 4, height: 4, depth: 1 }),
+    const s = fixture([place(1, 1, 0, MAT.STONE, 70)], gridSize(4, 4, 1)),
       a = world(r, s.block, 3),
       b = world(r, s.block);
     const moved = a.prepareTranslation(request([[1, 1, 0]]));

@@ -1,3 +1,5 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Data/edits only; any material step or support solve fails this suite. */
@@ -28,7 +30,7 @@ let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
   registry = await createReactiveMaterialRegistry3D();
 });
-const dimensions = { width: 3, height: 1, depth: 1 },
+const dimensions = gridSize(3, 1, 1),
   at = { x: 0, y: 0, z: 0 };
 function joined() {
   return edit(registry, create(registry, dimensions, MAT.WOOD), [
@@ -40,7 +42,7 @@ function joined() {
 
 describe('reactive material blocks and atomic edits', () => {
   test('odd rectangular volumes preserve x then y then z indexing', () => {
-    const b = create(registry, { width: 3, height: 5, depth: 7 });
+    const b = create(registry, gridSize(3, 5, 7));
     const r = edit(registry, b, [{ kind: 'place', x: 2, y: 3, z: 4, material: MAT.WOOD }]);
     expect(r.block.packedCells).toHaveLength(105);
     expect(r.receipt.changedCells).toEqual([71]);
@@ -48,22 +50,18 @@ describe('reactive material blocks and atomic edits', () => {
     expect(b.packedCells[71] & 255).toBe(MAT.AIR);
   });
   test('singleton and long single-cell axes are supported', () => {
-    for (const s of [
-      { width: 1, height: 1, depth: 1 },
-      { width: 128, height: 1, depth: 1 },
-      { width: 1, height: 1, depth: 9 },
-    ]) {
+    for (const s of [cube(1), gridSize(128, 1, 1), gridSize(1, 1, 9)]) {
       const b = create(registry, s, MAT.SMOKE);
       expect(read(registry, b)).toEqual(b);
     }
   });
   test('dimension, volume and extra-field limits reject before constructing a block', () => {
     for (const s of [
-      { width: 0, height: 1, depth: 1 },
-      { width: 129, height: 1, depth: 1 },
-      { width: 33, height: 32, depth: 32 },
-      { width: 1.5, height: 1, depth: 1 },
-      { width: 1, height: NaN, depth: 1 },
+      gridSize(0, 1, 1),
+      gridSize(129, 1, 1),
+      gridSize(33, 32, 32),
+      gridSize(1.5, 1, 1),
+      gridSize(1, NaN, 1),
       { ...dimensions, extra: 1 },
     ])
       expect(() => create(registry, s)).toThrow();
@@ -76,19 +74,7 @@ describe('reactive material blocks and atomic edits', () => {
     expect(create(registry, dimensions, MAT.ICE).structure).toEqual([255, 255, 255]);
   });
   test('custom cohesion governs structural eligibility rather than the builtin table', async () => {
-    const r = await registry.extend([
-      { ...structuredClone(registry.material(MAT.WOOD)), id: 200, name: 'resin' },
-      {
-        ...structuredClone(registry.material(MAT.ASH)),
-        id: 201,
-        name: 'soft_solid',
-        properties: {
-          ...registry.material(MAT.ASH).properties,
-          default_phase: PHASE.SOLID,
-          cohesion: 0,
-        },
-      },
-    ]);
+    const r = await fixtures.withResinAndSoftSolid(registry);
     expect(create(r, dimensions, 200).structure).toEqual([255, 255, 255]);
     recordComparison('inputs-materials', r.toCatalog());
     expect(create(r, dimensions, 201).structure).toEqual([0, 0, 0]);
@@ -149,7 +135,7 @@ describe('reactive material blocks and atomic edits', () => {
     expect(cut.receipt.externalEnergyQ).toBe('0');
   });
   test('bonds use all three coordinate axes and reject closed boundaries', () => {
-    const b = create(registry, { width: 3, height: 3, depth: 3 }, MAT.STONE),
+    const b = create(registry, cube(3), MAT.STONE),
       center = { x: 1, y: 1, z: 1 };
     for (let dir = 0; dir < 6; dir++) {
       const r = edit(registry, b, [{ ...center, kind: 'bond', direction: dir, bonded: true }]);
@@ -367,13 +353,7 @@ describe('reactive material blocks and atomic edits', () => {
     const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
       before = world.snapshot();
     expect(() =>
-      world.restore(
-        create(
-          registry,
-          { width: 4, height: 4, depth: 4 },
-          MAT.WOOD,
-        ) as unknown as StructuralSnapshot3D,
-      ),
+      world.restore(create(registry, cube(4), MAT.WOOD) as unknown as StructuralSnapshot3D),
     ).toThrow();
     expect(world.snapshot()).toEqual(before);
     expect(() => read(registry, before)).toThrow();

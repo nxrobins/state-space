@@ -1,4 +1,6 @@
 /** Reaction passes over the per-registry thermal tables, against the previous passes kept here as the oracle. */
+import { cube, gridSize } from '../../test-support/grid-size.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
@@ -25,7 +27,6 @@ import {
 import { INTEGRITY_3D, BONDS_3D, structuralNeighbor } from '../structural-mechanics.js';
 import {
   createReactiveMaterialRegistry3D,
-  createThermalMaterialRegistry3D,
   defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D,
   editReactiveMaterialBlock3D,
@@ -53,25 +54,9 @@ import {
 
 let registries: [string, ReactiveMaterialRegistry3D][];
 beforeAll(async () => {
-  const base = await createReactiveMaterialRegistry3D();
-  const custom = await base.extend([
-    { ...structuredClone(base.material(MAT.WOOD)), id: 200, name: 'resin' },
-    {
-      ...structuredClone(base.material(MAT.ASH)),
-      id: 201,
-      name: 'soft_solid',
-      properties: { ...base.material(MAT.ASH).properties, default_phase: PHASE.SOLID, cohesion: 0 },
-    },
-  ]);
-  registries = [
-    ['default', base],
-    ['thermal', await createThermalMaterialRegistry3D()],
-    ['custom', custom],
-  ];
+  registries = await fixtures.thermalProfiles();
 });
-function random(seed: number) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-}
+
 const clamp = (e: number, low = 0) => Math.min(MAX_ENERGY_Q, Math.max(low, e));
 type Block = ReactiveMaterialBlock3D;
 
@@ -479,7 +464,7 @@ describe('reaction passes over thermal tables', () => {
     for (const [name, registry] of registries) {
       const T = reactiveThermalTables3D(registry),
         cold = reactiveRegistrySource3D(registry).cold,
-        rnd = random(name.length * 31),
+        rnd = fixtures.randomFraction(name.length * 31),
         deltas = [-512, -256, -255, -2, -1, 0, 1, 2, 255, 256, 512];
       const word = (id: number) =>
         (id |
@@ -536,7 +521,7 @@ describe('reaction passes over thermal tables', () => {
       const T = reactiveThermalTables3D(registry),
         cold = reactiveRegistrySource3D(registry).cold,
         ids = registry.materialIds,
-        rnd = random(name.length * 7 + 1);
+        rnd = fixtures.randomFraction(name.length * 7 + 1);
       const word = (id: number) =>
         (id |
           (Math.floor(rnd() * 256) << 8) |
@@ -571,7 +556,7 @@ describe('reaction passes over thermal tables', () => {
           }
         }
         const input: Block = {
-          ...createReactiveMaterialBlock3D(registry, { width: 1, height: 1, depth: 1 }),
+          ...createReactiveMaterialBlock3D(registry, cube(1)),
           width,
           height,
           depth,
@@ -622,12 +607,12 @@ describe('reaction passes over thermal tables', () => {
   });
   test('each pass and each cycle equal the previous implementation on random small blocks', () => {
     const shapes = [
-      { width: 5, height: 7, depth: 3 },
-      { width: 13, height: 3, depth: 5 },
+      gridSize(5, 7, 3),
+      gridSize(13, 3, 5),
       // Even extents on every axis end the odd-parity heat passes one cell early.
-      { width: 1, height: 1, depth: 16 },
-      { width: 2, height: 16, depth: 1 },
-      { width: 5, height: 5, depth: 5 },
+      gridSize(1, 1, 16),
+      gridSize(2, 16, 1),
+      cube(5),
     ];
     let phaseChanges = 0,
       reacted = 0,
@@ -636,7 +621,7 @@ describe('reaction passes over thermal tables', () => {
       cycles = 0;
     for (const [name, registry] of registries)
       for (const [s, shape] of shapes.entries()) {
-        const rnd = random(name.length * 101 + s);
+        const rnd = fixtures.randomFraction(name.length * 101 + s);
         let current = state(randomBlock(registry, shape, rnd), s + name.length);
         for (let round = 0; round < 3; round++) {
           const { actual, passes } = compareCycle(registry, current);
@@ -672,18 +657,11 @@ describe('reaction passes over thermal tables', () => {
         const oxide = source(MAT.STONE),
           resin = source(MAT.WOOD);
         materials.push(
-          {
-            ...oxide,
-            id: 202,
-            name: 'oxidizing_stone',
-            properties: { ...oxide.properties, oxidizer: 1, melts_into: 0 },
-          },
-          {
-            ...resin,
-            id: 203,
-            name: 'charring_resin',
-            properties: { ...resin.properties, burns_into: MAT.STONE, smoke_product: MAT.METAL },
-          },
+          fixtures.variant(oxide, 202, 'oxidizing_stone', { oxidizer: 1, melts_into: 0 }),
+          fixtures.variant(resin, 203, 'charring_resin', {
+            burns_into: MAT.STONE,
+            smoke_product: MAT.METAL,
+          }),
         );
         catalog.materialIds.push(202, 203);
       }
@@ -701,7 +679,7 @@ describe('reaction passes over thermal tables', () => {
       rotations = new Set<number>();
     for (const [name, registry] of cases) {
       const cold = reactiveRegistrySource3D(registry).cold,
-        rnd = random(name.length * 1009 + 7);
+        rnd = fixtures.randomFraction(name.length * 1009 + 7);
       for (let round = 0; round < 12; round++) {
         const shape = {
             width: 1 + Math.floor(rnd() * 6),
@@ -756,7 +734,7 @@ describe('reaction passes over thermal tables', () => {
     for (const [, registry] of registries) {
       const block = editReactiveMaterialBlock3D(
         registry,
-        createReactiveMaterialBlock3D(registry, { width: 3, height: 1, depth: 1 }, MAT.STONE),
+        createReactiveMaterialBlock3D(registry, gridSize(3, 1, 1), MAT.STONE),
         [
           { kind: 'bond', x: 0, y: 0, z: 0, direction: 1, bonded: true },
           { kind: 'bond', x: 1, y: 0, z: 0, direction: 1, bonded: true },

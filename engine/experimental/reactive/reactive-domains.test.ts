@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -30,25 +31,19 @@ let r: ReactiveMaterialRegistry3D, custom: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
   r = await fixtures.insulatedRegistry();
   custom = await r.extend([
-    {
-      ...structuredClone(r.material(MAT.STONE)),
-      id: 200,
-      name: 'fixed_shell',
-      properties: {
-        ...r.material(MAT.STONE).properties,
-        cohesion: 0,
-        softening: 0,
-        melt_point: 0,
-        melts_into: 0,
-        latent_heat_melt: 0,
-      },
-    },
+    fixtures.variant(structuredClone(r.material(MAT.STONE)), 200, 'fixed_shell', {
+      cohesion: 0,
+      softening: 0,
+      melt_point: 0,
+      melts_into: 0,
+      latent_heat_melt: 0,
+    }),
     { ...structuredClone(r.material(MAT.WOOD)), id: 201, name: 'reactive_resin' },
   ]);
   recordComparison('inputs-domains', custom.toCatalog());
 });
 const p = { x: 0, y: 0, z: 0 },
-  dims = { width: 3, height: 3, depth: 1 };
+  dims = gridSize(3, 3, 1);
 const place = fixtures.placement([0, 0, 0], MAT.WATER, 40);
 const state = (edits: ReactiveMaterialEdit3D[] = [], shape = dims, tick = 0, registry = r) =>
   fixtures.world(registry, shape, edits, tick);
@@ -140,7 +135,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
     expect(s.revision).toBe(2);
   });
   test('offsets work along all six axis directions without changing transported history', () => {
-    const shape = { width: 3, height: 3, depth: 3 };
+    const shape = cube(3);
     for (let axis = 0; axis < 3; axis++)
       for (const sign of [-1, 1]) {
         const a = state(
@@ -168,9 +163,9 @@ describe('reactive reservoir saves and conservative transfers', () => {
           { ...p, kind: 'bond', direction: 2 * axis + 1, bonded: true },
           { ...p, kind: 'integrity', integrity: 73 },
         ],
-        { width: 2, height: 3, depth: 2 },
+        gridSize(2, 3, 2),
       );
-      const s = setup(a, state([], { width: 4, height: 3, depth: 3 })),
+      const s = setup(a, state([], gridSize(4, 3, 3))),
         before = s.snapshot(),
         out = exchange(s, request({ cells: [c, [0, 0, 0]], offset: [1, 1, 1] }));
       expect(tuples(s.snapshot())).toEqual(tuples(before));
@@ -555,18 +550,8 @@ describe('atomic synchronized reactive domains', () => {
   });
   test('extracting a floor support releases the complete distant walkway on the next shared tick', () => {
     const a = state(
-      [
-        ...Array.from({ length: 5 }, (_, x) => place(x, 0, 0, MAT.STONE)),
-        ...Array.from({ length: 4 }, (_, x) => ({
-          ...p,
-          x,
-          kind: 'bond' as const,
-          direction: 1,
-          bonded: true,
-        })),
-        place(0, 1, 0, MAT.STONE),
-      ],
-      { width: 5, height: 2, depth: 1 },
+      [...fixtures.bondedStoneRow(0, 40), place(0, 1, 0, MAT.STONE)],
+      gridSize(5, 2, 1),
     );
     const s = setup(a),
       moved = exchange(s, request({ cells: [[0, 1, 0]], offset: [0, -1, 0] }));
@@ -592,7 +577,7 @@ describe('atomic synchronized reactive domains', () => {
     expect(s.domain('flask').block.structure[3]).toBe(73);
   });
   test('stored water freezes under an accounted cooling edit and returns as the same resulting ice', () => {
-    const shape = { width: 1, height: 2, depth: 1 },
+    const shape = gridSize(1, 2, 1),
       s = setup(state([place()], shape), state([], shape));
     exchange(s);
     const cooling = s.edit('flask', [{ ...p, kind: 'energy', energyQ: 0 }]);
@@ -799,7 +784,7 @@ describe('atomic synchronized reactive domains', () => {
       { ...before, reservoirs: [{ id: 'changed', world: state() }] },
       {
         ...before,
-        reservoirs: [{ id: 'flask', world: state([], { width: 1, height: 1, depth: 1 }) }],
+        reservoirs: [{ id: 'flask', world: state([], cube(1)) }],
       },
       { ...before, reservoirs: [{ id: null, world: state() }] },
       { ...before, reservoirs: [before.reservoirs[0], before.reservoirs[0]] },
@@ -813,7 +798,7 @@ describe('atomic synchronized reactive domains', () => {
     }
   });
   test('domain and combined cell bounds reject before oversized coordinate allocation', () => {
-    const small = state([], { width: 1, height: 1, depth: 1 }),
+    const small = state([], cube(1)),
       rs = Array.from({ length: 7 }, (_, i) => ({ id: 'r' + i, world: small }));
     expect(domains(r, small, rs).reservoirs).toHaveLength(7);
     expect(() => domains(r, small, [...rs, { id: 'extra', world: small }])).toThrow();
@@ -826,7 +811,7 @@ describe('atomic synchronized reactive domains', () => {
     ).toThrow(/budget/);
   });
   test('all-singleton domains share exact maximum ticks without overflow', () => {
-    const a = state([], { width: 1, height: 1, depth: 1 }, Number.MAX_SAFE_INTEGER - 1),
+    const a = state([], cube(1), Number.MAX_SAFE_INTEGER - 1),
       s = setup(a, a);
     tick(s);
     expect(s.tick).toBe(Number.MAX_SAFE_INTEGER);

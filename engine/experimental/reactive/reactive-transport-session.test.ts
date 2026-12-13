@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -145,7 +146,7 @@ function fixture(
   edits = [place()],
   seeds = [seed()],
   p = policy,
-  size = { width: 5, height: 5, depth: 5 },
+  size = cube(5),
   tick = 0,
   holds?: ReactiveHold3D[],
 ) {
@@ -606,11 +607,12 @@ describe('atomic named transport commands', () => {
     expect(f.s.snapshot()).toEqual(before);
   });
   test('accounted heat survives repeated transport staging and a complete tick', () => {
-    const f = fixture([place([0, 0, 0], MAT.SMOKE)], [seed([0, 0, 0], [Q, 0, 0])], policy, {
-        width: 3,
-        height: 1,
-        depth: 1,
-      }),
+    const f = fixture(
+        [place([0, 0, 0], MAT.SMOKE)],
+        [seed([0, 0, 0], [Q, 0, 0])],
+        policy,
+        gridSize(3, 1, 1),
+      ),
       before = f.s.energyBalance(),
       b = f.s.branch({ horizonTicks: 1, transport: {}, motion: {} });
     b.enqueue({
@@ -907,7 +909,7 @@ describe('executed transport paths and actor consequences', () => {
       [place([1, 1, 0])],
       [seed([1, 1, 0], [Q, 0, 0])],
       policy,
-      { width: 5, height: 2, depth: 1 },
+      gridSize(5, 2, 1),
       3,
     );
     const view = f.s.queries();
