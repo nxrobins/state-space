@@ -404,7 +404,11 @@ describe('bounded reactive worker authority', () => {
   test('closing during handshake waits for its acknowledgement then closes', async () => {
     const f = fixture(),
       close = f.client.close();
+    expect(f.client.close()).toBe(close);
+    expect(f.client.state.status).toBe('closing');
     await f.b.settle(close);
+    expect(f.client.close()).toBe(close);
+    expect(f.client.state.status).toBe('closed');
     expect(f.b.sent[0].map((m) => m.kind)).toEqual(['hello', 'close']);
   });
   test('unknown commands reject atomically and allow another preview', async () => {
@@ -420,6 +424,15 @@ describe('bounded reactive worker authority', () => {
   test('wrong application identity fails the handshake', async () => {
     const f = fixture(policy, initial(), { gameRulesVersion: 'other' });
     await expect(f.b.settle(f.client.ready)).rejects.toThrow(/identity/);
+    expect(f.client.state.status).toBe('failed');
+  });
+  test('a handshake failure also rejects a pending close without sending it', async () => {
+    const f = fixture(policy, initial(), { gameRulesVersion: 'other' });
+    const end = f.client.close();
+    await expect(f.b.settle(f.client.ready)).rejects.toThrow(/identity/);
+    await expect(end).rejects.toThrow(/identity/);
+    expect(f.client.close()).toBe(end);
+    expect(f.b.sent[0].map((m) => m.kind)).toEqual(['hello']);
     expect(f.client.state.status).toBe('failed');
   });
   test('wrong catalog state fails the handshake', async () => {
