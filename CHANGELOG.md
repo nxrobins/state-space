@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Define Relic Line cards, sprite keys and progression tiers through shared
+  typed catalogs while retaining the original draw order (#163).
+
 - Share material setup, world construction and bounded preview helpers in
   reactive tests. Keep the per-scene inputs and expectations in each suite (#162).
 

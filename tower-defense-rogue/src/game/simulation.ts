@@ -1,3 +1,4 @@
+import { mapCatalog, withIds, type Label } from './catalog';
 import {
   BASE_DECK,
   BUILD_PADS,
@@ -591,56 +592,44 @@ export const PACK_SYNERGY_DEFS: Record<PackSynergyId, PackSynergyDef> = {
   },
 };
 
-export const AXIS_MASTERY_DEFS: Record<AxisMasteryId, AxisMasteryDef> = {
-  fieldcraft_flowChannels: {
-    id: 'fieldcraft_flowChannels',
-    axis: 'fieldcraft',
-    name: 'Flow Channels',
-    description: 'Field cards paint wider and recover 1 charge when played.',
-  },
-  fieldcraft_combustionLens: {
-    id: 'fieldcraft_combustionLens',
-    axis: 'fieldcraft',
-    name: 'Combustion Lens',
-    description: 'Damaging terrain reactions hit 25% harder.',
-  },
-  engineering_reinforcedPads: {
-    id: 'engineering_reinforcedPads',
-    axis: 'engineering',
-    name: 'Reinforced Pads',
-    description: 'Tower builds cost 1 less scrap and start 1 level higher.',
-  },
-  engineering_machineShop: {
-    id: 'engineering_machineShop',
-    axis: 'engineering',
-    name: 'Machine Shop',
-    description: 'Aether machines produce twice as much scrap and charge after waves.',
-  },
-  command_vanguardSignal: {
-    id: 'command_vanguardSignal',
-    axis: 'command',
-    name: 'Vanguard Signal',
-    description: 'Heroes gain extra cadence and damage while acting under command.',
-  },
-  command_relayGuard: {
-    id: 'command_relayGuard',
-    axis: 'command',
-    name: 'Relay Guard',
-    description: 'Raise base relay life and strengthen defensive command play.',
-  },
-  archive_deepScry: {
-    id: 'archive_deepScry',
-    axis: 'archive',
-    name: 'Deep Scry',
-    description: 'Reward drafts include one additional choice.',
-  },
-  archive_routeLedger: {
-    id: 'archive_routeLedger',
-    axis: 'archive',
-    name: 'Route Ledger',
-    description: 'Route drafts include one additional node and routes grant setup scrap.',
-  },
-};
+function perk(axis: CoreAxisId, name: string, description: string) {
+  return { axis, name, description };
+}
+
+export const AXIS_MASTERY_DEFS: Record<AxisMasteryId, AxisMasteryDef> = withIds({
+  fieldcraft_flowChannels: perk(
+    'fieldcraft', 'Flow Channels',
+    'Field cards paint wider and recover 1 charge when played.',
+  ),
+  fieldcraft_combustionLens: perk(
+    'fieldcraft', 'Combustion Lens',
+    'Damaging terrain reactions hit 25% harder.',
+  ),
+  engineering_reinforcedPads: perk(
+    'engineering', 'Reinforced Pads',
+    'Tower builds cost 1 less scrap and start 1 level higher.',
+  ),
+  engineering_machineShop: perk(
+    'engineering', 'Machine Shop',
+    'Aether machines produce twice as much scrap and charge after waves.',
+  ),
+  command_vanguardSignal: perk(
+    'command', 'Vanguard Signal',
+    'Heroes gain extra cadence and damage while acting under command.',
+  ),
+  command_relayGuard: perk(
+    'command', 'Relay Guard',
+    'Raise base relay life and strengthen defensive command play.',
+  ),
+  archive_deepScry: perk(
+    'archive', 'Deep Scry',
+    'Reward drafts include one additional choice.',
+  ),
+  archive_routeLedger: perk(
+    'archive', 'Route Ledger',
+    'Route drafts include one additional node and routes grant setup scrap.',
+  ),
+});
 
 export const AXIS_TRIAL_DEFS: Record<AxisTrialId, AxisTrialDef> = {
   fieldcraft_volatileFront: {
@@ -677,83 +666,62 @@ export const AXIS_TRIAL_DEFS: Record<AxisTrialId, AxisTrialDef> = {
   },
 };
 
-export const AXIS_TECHNIQUE_DEFS: Record<CoreAxisId, AxisTechniqueDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Catalyze Front',
-    description: 'Spend 3 momentum to ignite and expose the lead pack while seeding volatile terrain.',
-    cost: 3,
+export const AXIS_TECHNIQUE_DEFS = mapCatalog<CoreAxisId, Label, AxisTechniqueDef>(
+  {
+    fieldcraft: [
+      'Catalyze Front',
+      'Spend 3 momentum to ignite and expose the lead pack while seeding volatile terrain.',
+    ],
+    engineering: [
+      'Emergency Fabrication',
+      'Spend 3 momentum to tune towers, overclock the relay, and recover setup scrap.',
+    ],
+    command: [
+      'Rally Standard',
+      'Spend 3 momentum to rally heroes, recruit a ranger if needed, and brace relay life.',
+    ],
+    archive: [
+      'Reindex Hand',
+      'Spend 3 momentum to draw cards, gain planning energy, and bias the next relic draft.',
+    ],
   },
-  engineering: {
-    axis: 'engineering',
-    name: 'Emergency Fabrication',
-    description: 'Spend 3 momentum to tune towers, overclock the relay, and recover setup scrap.',
-    cost: 3,
-  },
-  command: {
-    axis: 'command',
-    name: 'Rally Standard',
-    description: 'Spend 3 momentum to rally heroes, recruit a ranger if needed, and brace relay life.',
-    cost: 3,
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Reindex Hand',
-    description: 'Spend 3 momentum to draw cards, gain planning energy, and bias the next relic draft.',
-    cost: 3,
-  },
-};
+  (axis, [name, description]) => ({ axis, name, description, cost: 3 }),
+);
 
-export const AXIS_KEYSTONE_DEFS: Record<AxisKeystoneId, AxisKeystoneDef> = {
-  fieldcraft_reactionBloom: {
-    id: 'fieldcraft_reactionBloom',
-    axis: 'fieldcraft',
-    name: 'Reaction Bloom',
-    description: 'Field cards trigger an extra reaction pulse and recover charge.',
-  },
-  fieldcraft_thermalSiphon: {
-    id: 'fieldcraft_thermalSiphon',
-    axis: 'fieldcraft',
-    name: 'Thermal Siphon',
-    description: 'Field cards can convert stored charge into planning energy.',
-  },
-  engineering_autoForge: {
-    id: 'engineering_autoForge',
-    axis: 'engineering',
-    name: 'Auto Forge',
-    description: 'New towers start one level higher and branch work hits harder.',
-  },
-  engineering_millNetwork: {
-    id: 'engineering_millNetwork',
-    axis: 'engineering',
-    name: 'Mill Network',
-    description: 'Aether machines produce an extra scrap and charge cycle after waves.',
-  },
-  command_battleStandard: {
-    id: 'command_battleStandard',
-    axis: 'command',
-    name: 'Battle Standard',
-    description: 'Command cards brace relay life and refresh hero attacks.',
-  },
-  command_heroCouncil: {
-    id: 'command_heroCouncil',
-    axis: 'command',
-    name: 'Hero Council',
-    description: 'New recruits enter with a council vow and immediate action tempo.',
-  },
-  archive_fateMarket: {
-    id: 'archive_fateMarket',
-    axis: 'archive',
-    name: 'Fate Market',
-    description: 'Reward drafts gain another choice and lean toward relic scouting.',
-  },
-  archive_deckScribe: {
-    id: 'archive_deckScribe',
-    axis: 'archive',
-    name: 'Deck Scribe',
-    description: 'Card rewards add a second copy into the run deck.',
-  },
-};
+export const AXIS_KEYSTONE_DEFS: Record<AxisKeystoneId, AxisKeystoneDef> = withIds({
+  fieldcraft_reactionBloom: perk(
+    'fieldcraft', 'Reaction Bloom',
+    'Field cards trigger an extra reaction pulse and recover charge.',
+  ),
+  fieldcraft_thermalSiphon: perk(
+    'fieldcraft', 'Thermal Siphon',
+    'Field cards can convert stored charge into planning energy.',
+  ),
+  engineering_autoForge: perk(
+    'engineering', 'Auto Forge',
+    'New towers start one level higher and branch work hits harder.',
+  ),
+  engineering_millNetwork: perk(
+    'engineering', 'Mill Network',
+    'Aether machines produce an extra scrap and charge cycle after waves.',
+  ),
+  command_battleStandard: perk(
+    'command', 'Battle Standard',
+    'Command cards brace relay life and refresh hero attacks.',
+  ),
+  command_heroCouncil: perk(
+    'command', 'Hero Council',
+    'New recruits enter with a council vow and immediate action tempo.',
+  ),
+  archive_fateMarket: perk(
+    'archive', 'Fate Market',
+    'Reward drafts gain another choice and lean toward relic scouting.',
+  ),
+  archive_deckScribe: perk(
+    'archive', 'Deck Scribe',
+    'Card rewards add a second copy into the run deck.',
+  ),
+});
 
 export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = {
   fieldcraft_engineering: {
@@ -794,245 +762,111 @@ export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = {
   },
 };
 
-export const AXIS_BREAKTHROUGH_DEFS: Record<CoreAxisId, AxisBreakthroughDef[]> = {
-  fieldcraft: [
-    {
-      axis: 'fieldcraft',
-      tier: 1,
-      threshold: 2,
-      name: 'Primer Mesh',
-      description: 'Field cards paint wider and recover charge as the terrain network wakes up.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 2,
-      threshold: 4,
-      name: 'Reaction Current',
-      description: 'Terrain reactions hit harder and Catalyze Front becomes cheaper.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 3,
-      threshold: 6,
-      name: 'Living Front',
-      description: 'Field techniques and reactions seed stronger volatile zones.',
-    },
-  ],
-  engineering: [
-    {
-      axis: 'engineering',
-      tier: 1,
-      threshold: 2,
-      name: 'Fast Rigging',
-      description: 'Towers gain more range and tempo from the axis lattice.',
-    },
-    {
-      axis: 'engineering',
-      tier: 2,
-      threshold: 4,
-      name: 'Machine Rhythm',
-      description: 'Machines produce extra income and fabrication becomes cheaper.',
-    },
-    {
-      axis: 'engineering',
-      tier: 3,
-      threshold: 6,
-      name: 'Relay Foundry',
-      description: 'Tower damage and emergency fabrication spike during hard waves.',
-    },
-  ],
-  command: [
-    {
-      axis: 'command',
-      tier: 1,
-      threshold: 2,
-      name: 'Rally Cadence',
-      description: 'Hero directives brace relay life and improve hero tempo.',
-    },
-    {
-      axis: 'command',
-      tier: 2,
-      threshold: 4,
-      name: 'Vanguard Chain',
-      description: 'Hero commands last longer and Rally Standard becomes cheaper.',
-    },
-    {
-      axis: 'command',
-      tier: 3,
-      threshold: 6,
-      name: 'Dual Standard',
-      description: 'Rallies can field a defensive bulwark and push heroes harder.',
-    },
-  ],
-  archive: [
-    {
-      axis: 'archive',
-      tier: 1,
-      threshold: 2,
-      name: 'Route Index',
-      description: 'Route drafts deepen and archive gains can prime relic scouting.',
-    },
-    {
-      axis: 'archive',
-      tier: 2,
-      threshold: 4,
-      name: 'Reward Loom',
-      description: 'Reward drafts deepen and Reindex Hand becomes cheaper.',
-    },
-    {
-      axis: 'archive',
-      tier: 3,
-      threshold: 6,
-      name: 'Deep Ledger',
-      description: 'Planning draws deeper and starts with extra energy.',
-    },
-  ],
-};
+// Tier order is part of both progression tracks. Keep the rank and momentum fields distinct.
+function progression<T>(
+  levels: Record<CoreAxisId, [Label, Label, Label]>,
+  define: (axis: CoreAxisId, tier: number, name: string, description: string) => T,
+): Record<CoreAxisId, T[]> {
+  return mapCatalog(levels, (axis, rows) =>
+    rows.map(([name, description], index) => define(axis, index + 1, name, description)),
+  );
+}
 
-export const CORE_AXIS_PROTOCOL_DEFS: Record<CoreAxisId, CoreAxisProtocolDef[]> = {
-  fieldcraft: [
-    {
-      axis: 'fieldcraft',
-      tier: 1,
-      rank: 2,
-      name: 'Primer Lattice',
-      description: 'Field cards recover charge and pulse exposed terrain pressure into nearby enemies.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 2,
-      rank: 4,
-      name: 'Reaction Relay',
-      description: 'Field pulses slow and expose a wider pack when you paint the state-space field.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 3,
-      rank: 6,
-      name: 'Living Biome',
-      description: 'Field pulses deal direct reaction damage and count as extra reaction work.',
-    },
-  ],
-  engineering: [
-    {
-      axis: 'engineering',
-      tier: 1,
-      rank: 2,
-      name: 'Blueprint Ticks',
-      description: 'Towers periodically tune themselves after sustained fire.',
-    },
-    {
-      axis: 'engineering',
-      tier: 2,
-      rank: 4,
-      name: 'Auto-Assembler',
-      description: 'Blueprint ticks add tower levels and feed charge back into the relay.',
-    },
-    {
-      axis: 'engineering',
-      tier: 3,
-      rank: 6,
-      name: 'Adaptive Foundry',
-      description: 'Blueprint ticks also grow the weakest tower branch during combat.',
-    },
-  ],
-  command: [
-    {
-      axis: 'command',
-      tier: 1,
-      rank: 2,
-      name: 'Standing Orders',
-      description: 'New heroes enter ready and directives last longer.',
-    },
-    {
-      axis: 'command',
-      tier: 2,
-      rank: 4,
-      name: 'Veteran Muster',
-      description: 'New heroes start with a role power that immediately sharpens their specialty.',
-    },
-    {
-      axis: 'command',
-      tier: 3,
-      rank: 6,
-      name: 'Dual Standard',
-      description: 'Command cards can muster the missing specialist that matches the order.',
-    },
-  ],
-  archive: [
-    {
-      axis: 'archive',
-      tier: 1,
-      rank: 2,
-      name: 'Opening Index',
-      description: 'Planning starts with a wider hand and route scouting deepens.',
-    },
-    {
-      axis: 'archive',
-      tier: 2,
-      rank: 4,
-      name: 'Reward Table',
-      description: 'Reward drafts gain another slot and keep more deck-building options visible.',
-    },
-    {
-      axis: 'archive',
-      tier: 3,
-      rank: 6,
-      name: 'Deep Ledger',
-      description: 'Planning starts with extra energy and reward drafts keep relic scouting live.',
-    },
-  ],
-};
+export const AXIS_BREAKTHROUGH_DEFS = progression<AxisBreakthroughDef>(
+  {
+    fieldcraft: [
+      ['Primer Mesh', 'Field cards paint wider and recover charge as the terrain network wakes up.'],
+      ['Reaction Current', 'Terrain reactions hit harder and Catalyze Front becomes cheaper.'],
+      ['Living Front', 'Field techniques and reactions seed stronger volatile zones.'],
+    ],
+    engineering: [
+      ['Fast Rigging', 'Towers gain more range and tempo from the axis lattice.'],
+      ['Machine Rhythm', 'Machines produce extra income and fabrication becomes cheaper.'],
+      ['Relay Foundry', 'Tower damage and emergency fabrication spike during hard waves.'],
+    ],
+    command: [
+      ['Rally Cadence', 'Hero directives brace relay life and improve hero tempo.'],
+      ['Vanguard Chain', 'Hero commands last longer and Rally Standard becomes cheaper.'],
+      ['Dual Standard', 'Rallies can field a defensive bulwark and push heroes harder.'],
+    ],
+    archive: [
+      ['Route Index', 'Route drafts deepen and archive gains can prime relic scouting.'],
+      ['Reward Loom', 'Reward drafts deepen and Reindex Hand becomes cheaper.'],
+      ['Deep Ledger', 'Planning draws deeper and starts with extra energy.'],
+    ],
+  },
+  (axis, tier, name, description) => ({ axis, tier, threshold: tier * 2, name, description }),
+);
 
-export const AXIS_PROTOCOL_REWARD_DEFS: Record<CoreAxisId, AxisProtocolRewardDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Fieldcraft Infusion',
-    description: 'Bank charge, seed the lane, and pulse active Fieldcraft protocol pressure through the front.',
+export const CORE_AXIS_PROTOCOL_DEFS = progression<CoreAxisProtocolDef>(
+  {
+    fieldcraft: [
+      ['Primer Lattice', 'Field cards recover charge and pulse exposed terrain pressure into nearby enemies.'],
+      ['Reaction Relay', 'Field pulses slow and expose a wider pack when you paint the state-space field.'],
+      ['Living Biome', 'Field pulses deal direct reaction damage and count as extra reaction work.'],
+    ],
+    engineering: [
+      ['Blueprint Ticks', 'Towers periodically tune themselves after sustained fire.'],
+      ['Auto-Assembler', 'Blueprint ticks add tower levels and feed charge back into the relay.'],
+      ['Adaptive Foundry', 'Blueprint ticks also grow the weakest tower branch during combat.'],
+    ],
+    command: [
+      ['Standing Orders', 'New heroes enter ready and directives last longer.'],
+      ['Veteran Muster', 'New heroes start with a role power that immediately sharpens their specialty.'],
+      ['Dual Standard', 'Command cards can muster the missing specialist that matches the order.'],
+    ],
+    archive: [
+      ['Opening Index', 'Planning starts with a wider hand and route scouting deepens.'],
+      ['Reward Table', 'Reward drafts gain another slot and keep more deck-building options visible.'],
+      ['Deep Ledger', 'Planning starts with extra energy and reward drafts keep relic scouting live.'],
+    ],
   },
-  engineering: {
-    axis: 'engineering',
-    name: 'Engineering Infusion',
-    description: 'Recover scrap, tune the tower line, and accelerate auto-assembly pressure.',
-  },
-  command: {
-    axis: 'command',
-    name: 'Command Infusion',
-    description: 'Brace relay life, ready heroes, and muster a missing specialist when the protocol is mature.',
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Archive Infusion',
-    description: 'Index the deck with scout tools and bias the next reward toward relic knowledge.',
-  },
-};
+  (axis, tier, name, description) => ({ axis, tier, rank: tier * 2, name, description }),
+);
 
-export const AXIS_FOCUS_DEFS: Record<CoreAxisId, AxisFocusDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Fieldcraft Focus',
-    description: 'Seed volatile terrain and bank charge before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
+export const AXIS_PROTOCOL_REWARD_DEFS = mapCatalog<CoreAxisId, Label, AxisProtocolRewardDef>(
+  {
+    fieldcraft: [
+      'Fieldcraft Infusion',
+      'Bank charge, seed the lane, and pulse active Fieldcraft protocol pressure through the front.',
+    ],
+    engineering: [
+      'Engineering Infusion',
+      'Recover scrap, tune the tower line, and accelerate auto-assembly pressure.',
+    ],
+    command: [
+      'Command Infusion',
+      'Brace relay life, ready heroes, and muster a missing specialist when the protocol is mature.',
+    ],
+    archive: [
+      'Archive Infusion',
+      'Index the deck with scout tools and bias the next reward toward relic knowledge.',
+    ],
   },
-  engineering: {
-    axis: 'engineering',
-    name: 'Engineering Focus',
-    description: 'Tune towers and recover setup scrap before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
+  (axis, [name, description]) => ({ axis, name, description }),
+);
+
+export const AXIS_FOCUS_DEFS = mapCatalog<CoreAxisId, Label, AxisFocusDef>(
+  {
+    fieldcraft: [
+      'Fieldcraft Focus',
+      'Seed volatile terrain and bank charge before the wave. Adds pressure to the next director plan.',
+    ],
+    engineering: [
+      'Engineering Focus',
+      'Tune towers and recover setup scrap before the wave. Adds pressure to the next director plan.',
+    ],
+    command: [
+      'Command Focus',
+      'Brace the relay and ready heroes before the wave. Adds pressure to the next director plan.',
+    ],
+    archive: [
+      'Archive Focus',
+      'Index extra cards and bias relic scouting before the wave. Adds pressure to the next director plan.',
+    ],
   },
-  command: {
-    axis: 'command',
-    name: 'Command Focus',
-    description: 'Brace the relay and ready heroes before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Archive Focus',
-    description: 'Index extra cards and bias relic scouting before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-};
+  (axis, [name, description]) => ({ axis, name, description, pressure: 1 }),
+);
 
 export function gridToWorld(point: GridPoint): { x: number; y: number } {
   return {
