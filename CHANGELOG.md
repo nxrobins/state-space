@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share Element Fighter special move definitions, neutral action defaults and
+  test fighter setup while retaining distinct command directions (#170).
+
 - Share terrain transaction setup, fixed-point body inputs and translation
   scenes across tests while keeping each game's policy explicit (#169).
 
