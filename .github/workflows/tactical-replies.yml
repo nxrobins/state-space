@@ -1,0 +1,122 @@
+name: Tactical reply comparison
+on:
+  push:
+    branches: ['codex/tactical-replies-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired tactical replies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: a755e567e15f3497443fd6f7a931dbbb5bd52fe6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 01eac829074d572c87a0a7d8ca6a1e499446f3d7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install, build and instrument both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+          python - <<'PY'
+          from pathlib import Path
+          probe=Path('probe/.github/observations.ts').read_text()
+          controls=Path('probe/.github/controls.ts').read_text()
+          for v in ('prior','revised'):
+              p=Path(v)/'engine/test-support/microtask-transport.ts'
+              s=p.read_text()
+              watch='globalThis.__wireObservation?.'
+              for old,new in [
+                  ("events?.push(['open', id]);", "events?.push(['open', id]); "+watch+"('open',id,-1);"),
+                  ('const output = rewrite ? rewrite(message, side) : message;', """
+                  globalThis.__wireObservation?.('send',id,side,message);
+                  let output;
+                  try { output = rewrite ? rewrite(message, side) : message; }
+                  catch(e){ globalThis.__wireObservation?.('sendError',id,side,e); throw e; }
+                  globalThis.__wireObservation?.(output===null ? 'withheld':'outgoing',id,side,output??message);
+                  """),
+                  ('if (!closed[1 - side]) callbacks[1 - side](structuredClone(output));',
+                   "if (!closed[1 - side]) { "+watch+"('receive',id,1-side,output); callbacks[1 - side](structuredClone(output)); }"),
+                  ('callbacks[side] = receive;', watch+"('subscribe',id,side); callbacks[side] = receive;"),
+                  ('callbacks[side] = () => {};',watch+"('unsubscribe',id,side); callbacks[side] = () => {};"),
+                  ('closed[side] = true;', watch+"('close',id,side); closed[side] = true;"),
+                  ('=> callbacks[side](structuredClone(value)),',"=> { "+watch+"('manual',id,side,value); return callbacks[side](structuredClone(value)); },"),
+                  ("=> faults[side](Error('Disconnected')),","=> { "+watch+"('fault',id,side); return faults[side](Error('Disconnected')); },"),
+              ]:
+                  assert s.count(old)==1,old
+                  s=s.replace(old,new)
+              p.write_text(s)
+              for file in ["engine/experimental/tactical/tactical-worker-queries.test.ts","engine/experimental/tactical/tactical-worker-preview-queries.test.ts","engine/experimental/tactical/tactical-worker-journal.test.ts","engine/experimental/tactical/tactical-worker-changes.test.ts","engine/experimental/tactical/tactical-worker-motion.test.ts","engine/experimental/tactical/tactical-worker-paths.test.ts","engine/experimental/tactical/tactical-worker.test.ts","engine/test-support/tactical-capture-contract.ts","engine/test-support/tactical-worker-tests.ts","engine/test-support/tactical-worker-fixture.ts"]:
+                  p=Path(v)/file
+                  lines=p.read_text().splitlines()
+                  s='\n'.join(row.replace('expect(',f"globalThis.__observer('{file}',{i}, ") for i,row in enumerate(lines,1))
+                  if file.endswith('.test.ts'):
+                      s+='\n'+probe.replace('SUITE_FILE',p.name[:-8])
+                      if file.endswith('tactical-worker.test.ts') and v=='revised':
+                          s+='\n'+controls
+                  p.write_text(s)
+          PY
+      - name: Paired guarded CPU checks
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Pass $i $version"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/tactical/tactical-worker-queries.test.ts engine/experimental/tactical/tactical-worker-preview-queries.test.ts engine/experimental/tactical/tactical-worker-journal.test.ts engine/experimental/tactical/tactical-worker-changes.test.ts engine/experimental/tactical/tactical-worker-motion.test.ts engine/experimental/tactical/tactical-worker-paths.test.ts engine/experimental/tactical/tactical-worker.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+            for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from collections import Counter
+          files=list(Path('traces').glob('1.*.json'))
+          assert len(files)==7
+          for f in files:
+              passes=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.'+f.name[2:]))
+                  for event in events:
+                      event.pop('line',None)
+                      assert event.get('test')
+                  passes.append(events)
+              print(f.name,Counter(e['kind'] for e in events),Counter(e['name'] for e in events if e['kind']=='transport'))
+              assert all(any(e['kind']==k for e in events) for k in ('assertion','case','transport'))
+              assert passes[0]==passes[1]==passes[2]==passes[3]
+          PY
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tactical-replies
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
