@@ -12,7 +12,7 @@ from scripts.verify_volume_replay import _sources
 if sys.platform != "linux" or os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("Hosted CPU review only")
 
-traces = Path("../traces")
+traces = Path("../traces") / Path.cwd().name
 manifest = json.loads((traces / "sourceHashes.json").read_text())
 chunk = "engine/experimental/volume/chunk-operations.ts"
 world = "engine/experimental/volume/world-core.ts"

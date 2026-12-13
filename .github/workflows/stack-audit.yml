@@ -1,4 +1,4 @@
-name: M3 source binding and reciprocal CLI audit
+name: Reproduce and verify the Cavern reference fix
 on:
   push:
     branches: ['codex/stack-184-audit']
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   comparison:
-    name: Probe M3 reference hashes and cross-check Node suites
+    name: Compare the same CPU helper changes before and after the fix
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -22,12 +22,12 @@ jobs:
         with:
           persist-credentials: false
           path: prior
-          ref: db78ed63fec58226ec2f66479bc85083caa79ff1
+          ref: 305417ab07421ef01f00ef3e0aa51cceb711398d
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: revised
-          ref: 305417ab07421ef01f00ef3e0aa51cceb711398d
+          ref: 1b0fb9ac5117296bb078e1c916b58dc82cae3112
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
@@ -41,30 +41,32 @@ jobs:
           for checkout in prior revised; do
             (cd "$checkout" && uv sync --locked && npm ci && npm run build:sdk)
           done
-      - name: Probe the M3 manifest with isolated source changes
-        working-directory: revised
-        run: |
-          cp ../probe/.github/stack_source_audit.py .
-          uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- node --input-type=module -e '
-            import { sources } from "./scripts/volume_m3_evidence.mjs";
-            import { writeFileSync } from "node:fs";
-            writeFileSync("../traces/sourceHashes.json", JSON.stringify(sources(), null, 2));'
-          uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m stack_source_audit | tee ../traces/manifest.log
-        shell: bash
-      - name: Exercise each set of collision tests on the other revision and the original tooling assertions on the draft
-        if: success() || failure()
+      - name: Compare manifests, mutation controls and scripted replay receipts
         shell: bash
         run: |
-          cp prior/tests/collision_reference.test.mjs revised/tests/prior-collision.test.mjs
-          cp prior/tests/build-tooling.test.mjs revised/tests/prior-build.test.mjs
-          cp revised/tests/collision_reference.test.mjs prior/tests/revised-collision.test.mjs
-          (cd revised && uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --test --test-concurrency=1 tests/prior-build.test.mjs tests/prior-collision.test.mjs) | tee traces/revised-with-prior.log
-          (cd prior && uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --test --test-concurrency=1 tests/revised-collision.test.mjs) | tee traces/prior-with-revised.log
+          sed -e '/^        for path in sources:/i\        if stage == 3:\n            sources.append("engine/experimental/volume/chunk-operations.ts")' \
+              -e '/^        trace = /a\        (Path("../traces") / Path.cwd().name / f"volume-m{stage}-{case}.json").write_text(trace)' \
+              prior/tests/test_volume_browser_replay.py > same.py
+          for checkout in prior revised; do
+            mkdir "traces/$checkout"
+            cp same.py "$checkout/same.py"
+            cp probe/.github/stack_source_audit.py "$checkout/"
+            (
+              cd "$checkout"
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- node --input-type=module -e '
+                import { sources } from "./scripts/volume_m3_evidence.mjs";
+                import { writeFileSync } from "node:fs";
+                writeFileSync("../traces/"+process.argv[1]+"/sourceHashes.json", JSON.stringify(sources(), null, 2));' "$checkout"
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m stack_source_audit | tee "../traces/$checkout/manifest.log"
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m unittest same -v | tee "../traces/$checkout/common.log"
+            )
+          done
+          python probe/.github/compare_coverage.py
       - name: Keep comparison logs and supervisor receipts, including failures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stack-coverage
+          name: stack-repaired
           path: |
             traces/
             prior/dist/verification/*/report.json
