@@ -1,0 +1,111 @@
+name: Reactive session comparison
+on:
+  push:
+    branches: ['codex/reactive-scenarios-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired reactive sessions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 4733211c7ac11a4e844d5cab05109d3bf8ed565c
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: c87740681ddbebff7f32569b7b97e11a232366e7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install, build and instrument both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+          python - <<'PY'
+          from pathlib import Path
+          probe=Path('probe/.github/observations.ts').read_text()
+          wrap=Path('probe/.github/instrument.ts').read_text()
+          for v in ('prior','revised'):
+              directory=Path(v)/'engine/experimental/reactive'
+              p=directory/'reactive-session.ts'
+              source=p.read_text()
+              for old,new in [
+                  ('return Object.freeze({\n    get revision()', 'return tracedFreeze({\n    get revision()'),
+                  ('const branch: ReactiveBranch3D<T> = Object.freeze({','const branch: ReactiveBranch3D<T> = tracedFreeze({'),
+                  ('validate(live);', "validate(live); globalThis.__reactiveObservation?.(live, 'initial', [], live);"),
+                  ('r.commands.push(data.command);', "r.commands.push(data.command); globalThis.__reactiveObservation?.(branch, 'accepted', data.command, [data.nodes, data.characters]);"),
+                  ('active.add(r);', "active.add(r); globalThis.__reactiveObservation?.(branch, 'options', [r.horizon, r.motionOptions, r.translationOptions, r.transportOptions], r.base);"),
+              ]:
+                  assert source.count(old)==1,old
+                  source=source.replace(old,new)
+              p.write_text(source+'\n'+wrap)
+              for suite in ["session","geometry","actor-group","actors","command-actors","transport-session"]:
+                  path=directory/('reactive-'+suite+'.test.ts')
+                  lines=path.read_text().splitlines()
+                  source='\n'.join(s.replace('expect(',f'observeExpect({i}, ') for i,s in enumerate(lines,1))
+                  path.write_text(source+'\n'+probe.replace('SUITE_NAME',suite))
+          PY
+      - name: Paired guarded CPU checks
+        shell: bash
+        run: |
+          i=0
+          for version in prior revised revised prior
+          do
+            i=$((i+1))
+            echo "Pass $i $version"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 120 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/reactive/reactive-session.test.ts engine/experimental/reactive/reactive-geometry.test.ts engine/experimental/reactive/reactive-actor-group.test.ts engine/experimental/reactive/reactive-actors.test.ts engine/experimental/reactive/reactive-command-actors.test.ts engine/experimental/reactive/reactive-transport-session.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+            for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+          done
+          python - <<'PY'
+          import json
+          from collections import Counter
+          total=Counter()
+          for suite in ["session","geometry","actor-group","actors","command-actors","transport-session"]:
+              observed=[]
+              for i in range(1,5):
+                  events=json.load(open(f'traces/{i}.observed-{suite}.json'))
+                  for event in events:
+                      del event['line']
+                      assert event.get('test')
+                  observed.append(events)
+              counts=Counter(e['kind'] for e in observed[0])
+              print(suite,counts)
+              assert all(counts[x] for x in ['case','assertion','session'])
+              assert observed[0]==observed[1]==observed[2]==observed[3]
+              total.update(e['name'] for e in observed[0] if e['kind']=='session')
+          for key in ('accepted','advance','restore','discard','error:advance','commit','options','initial'):
+              assert total[key]>0
+          print(total)
+          PY
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reactive-scenarios
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
