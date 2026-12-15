@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -33,31 +34,16 @@ beforeAll(async () => {
   r = await fixtures.insulatedRegistry();
   const stone = fixtures.mechanicalStone(r);
   custom = await r.extend([
-    {
-      ...stone,
-      id: 200,
-      name: 'light_stone',
-      properties: { ...stone.properties, density: 64, cohesion: 1, softening: 0 },
-    },
-    {
-      ...stone,
-      id: 201,
-      name: 'fixed_shell',
-      properties: { ...stone.properties, density: 1, cohesion: 0, softening: 0 },
-    },
-    {
-      ...stone,
-      id: 202,
-      name: 'fixed_ice',
-      properties: {
-        ...stone.properties,
-        density: 1,
-        cohesion: 0,
-        softening: 0,
-        default_phase: PHASE.FROZEN,
-      },
-    },
+    fixtures.variant(stone, 200, 'light_stone', { density: 64, cohesion: 1, softening: 0 }),
+    fixtures.variant(stone, 201, 'fixed_shell', { density: 1, cohesion: 0, softening: 0 }),
+    fixtures.variant(stone, 202, 'fixed_ice', {
+      density: 1,
+      cohesion: 0,
+      softening: 0,
+      default_phase: PHASE.FROZEN,
+    }),
   ]);
+  recordComparison('inputs-structure', custom.toCatalog());
 });
 const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
@@ -69,11 +55,7 @@ const bond = (x: number, y = 0, z = 0, direction = 1): ReactiveMaterialEdit3D =>
   direction,
   bonded: true,
 });
-function fixture(
-  edits: ReactiveMaterialEdit3D[],
-  dimensions = { width: 3, height: 3, depth: 3 },
-  registry = r,
-) {
+function fixture(edits: ReactiveMaterialEdit3D[], dimensions = cube(3), registry = r) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
   return fixtures.editedBlock(registry, dimensions, edits);
 }
@@ -91,17 +73,16 @@ function settle(input: ReactiveMaterialBlock3D, budget = 64, registry = r) {
 function bridge(support: number = MAT.WOOD, thermal = 20) {
   return fixture(
     [
-      ...Array.from({ length: 5 }, (_, x) => place(x)),
-      ...Array.from({ length: 4 }, (_, x) => bond(x)),
+      ...fixtures.bondedStoneRow(0, 20),
       place(0, 1, 0, support, thermal),
       { ...at, y: 1, kind: 'anchor', anchored: true },
     ],
-    { width: 5, height: 3, depth: 1 },
+    gridSize(5, 3, 1),
   );
 }
 describe('reactive structural support and conservative fragments', () => {
   test('a one-cell solid rests on the closed floor with balanced load', () => {
-    const b = fixture([place(0)], { width: 1, height: 1, depth: 1 }),
+    const b = fixture([place(0)], cube(1)),
       out = settle(b);
     expect(out.block).toEqual(b);
     expect(out.report.distances).toEqual([0]);
@@ -120,7 +101,7 @@ describe('reactive structural support and conservative fragments', () => {
   test('unsupported solid falls exactly one cell with its damage and energy', () => {
     const b = fixture(
       [place(0, 0, 0, MAT.STONE, 70), { ...at, kind: 'integrity', integrity: 73 }],
-      { width: 1, height: 3, depth: 1 },
+      gridSize(1, 3, 1),
     );
     const out = settle(b);
     expect(out.block.packedCells[1]).toBe(b.packedCells[0]);
@@ -142,7 +123,7 @@ describe('reactive structural support and conservative fragments', () => {
     expect(settle(b).block).toEqual(b);
   });
   test('unbonded vertical contacts carry weight without creating bonds', () => {
-    const b = fixture([place(0), place(0, 1), place(0, 2)], { width: 1, height: 3, depth: 1 }),
+    const b = fixture([place(0), place(0, 1), place(0, 2)], gridSize(1, 3, 1)),
       out = settle(b);
     expect(out.block).toEqual(b);
     expect(out.report.distances).toEqual([2, 1, 0]);
@@ -151,11 +132,10 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.report.reactions).toEqual([0, 0, 12]);
   });
   test('touching horizontal cells do not gain implicit support or bonds', () => {
-    const b = fixture([place(0), place(1), { ...at, kind: 'anchor', anchored: true }], {
-        width: 2,
-        height: 2,
-        depth: 1,
-      }),
+    const b = fixture(
+        [place(0), place(1), { ...at, kind: 'anchor', anchored: true }],
+        gridSize(2, 2, 1),
+      ),
       out = settle(b);
     expect(out.report.distances).toEqual([0, -1, -1, -1]);
     expect(out.report.movingCells).toEqual([1]);
@@ -179,7 +159,7 @@ describe('reactive structural support and conservative fragments', () => {
           bond(0, 0, 1, 5),
           { ...at, kind: 'anchor', anchored: true },
         ],
-        { width: 1, height: 3, depth: 3 },
+        gridSize(1, 3, 3),
       ),
       out = settle(b);
     expect([0, 3, 6].map((i) => out.report.distances[i])).toEqual([0, 1, 2]);
@@ -188,7 +168,7 @@ describe('reactive structural support and conservative fragments', () => {
   test('Y bonds let an anchored upper cell suspend a lower cell', () => {
     const b = fixture(
       [place(0), place(0, 1), bond(0, 0, 0, 3), { ...at, kind: 'anchor', anchored: true }],
-      { width: 1, height: 3, depth: 1 },
+      gridSize(1, 3, 1),
     );
     const out = settle(b);
     expect(out.block).toEqual(b);
@@ -205,7 +185,7 @@ describe('reactive structural support and conservative fragments', () => {
         { ...at, kind: 'anchor', anchored: true },
         { ...at, x: 2, kind: 'anchor', anchored: true },
       ],
-      { width: 3, height: 2, depth: 1 },
+      gridSize(3, 2, 1),
       custom,
     );
     const out = settle(b, 64, custom);
@@ -214,29 +194,24 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.report.supportedWeight).toBe(3);
   });
   test('custom density and cohesion determine exact supported weight and capacity', () => {
-    const out = settle(
-      fixture([place(0, 0, 0, 200)], { width: 1, height: 1, depth: 1 }, custom),
-      1,
-      custom,
-    );
+    const out = settle(fixture([place(0, 0, 0, 200)], cube(1), custom), 1, custom);
     expect(out.report.loads).toEqual([1]);
     expect(out.report.capacities).toEqual([16]);
   });
   test('thermal weakening uses two-stage integer rounding and preserves energy', () => {
     const b = fixture(
       [place(0, 0, 0, MAT.STONE, 212), { ...at, kind: 'integrity', integrity: 73 }],
-      { width: 1, height: 1, depth: 1 },
+      cube(1),
     );
     const out = settle(b);
     expect(out.report.capacities).toEqual([458]);
     expect(out.block).toEqual(b);
   });
   test('zero thermal capacity fails integrity and retains the explicit anchor', () => {
-    const b = fixture([place(0, 0, 0, MAT.WOOD, 184), { ...at, kind: 'anchor', anchored: true }], {
-      width: 1,
-      height: 2,
-      depth: 1,
-    });
+    const b = fixture(
+      [place(0, 0, 0, MAT.WOOD, 184), { ...at, kind: 'anchor', anchored: true }],
+      gridSize(1, 2, 1),
+    );
     const out = settle(b);
     recordComparison('structure-thermal-failure', out);
     expect(out.block.structure[0]).toBe(ANCHOR_3D);
@@ -252,7 +227,7 @@ describe('reactive structural support and conservative fragments', () => {
         place(0, 2, 0, 200),
         ...[0, 1, 2].map((y) => ({ ...at, y, kind: 'integrity' as const, integrity: 16 })),
       ],
-      { width: 1, height: 3, depth: 1 },
+      gridSize(1, 3, 1),
       custom,
     );
     const out = settle(b, 64, custom);
@@ -262,11 +237,10 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.report.brokenCells).toEqual([2]);
   });
   test('a failed bonded cell prunes both ends without welding surviving neighbors', () => {
-    const b = fixture([place(0, 0, 0, MAT.WOOD, 184), place(1), place(2), bond(0), bond(1)], {
-      width: 3,
-      height: 1,
-      depth: 1,
-    });
+    const b = fixture(
+      [place(0, 0, 0, MAT.WOOD, 184), place(1), place(2), bond(0), bond(1)],
+      gridSize(3, 1, 1),
+    );
     const out = settle(b);
     expect(out.block.structure).toEqual([0, 255 | BONDS_3D[1], 255 | BONDS_3D[0]]);
     expect(out.report.changedCells).toEqual([0, 1]);
@@ -280,7 +254,7 @@ describe('reactive structural support and conservative fragments', () => {
         bond(0),
         { ...at, x: 1, kind: 'integrity', integrity: 40 },
       ],
-      { width: 2, height: 3, depth: 1 },
+      gridSize(2, 3, 1),
     );
     const out = settle(b);
     expect(out.block.structure.slice(2, 4)).toEqual(b.structure.slice(0, 2));
@@ -288,11 +262,10 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.report.componentIds.slice(0, 2)).toEqual([0, 0]);
   });
   test('unbonded falling vertical stacks form a conservative cycle, not overlapping swaps', () => {
-    const b = fixture([place(0, 0, 0, MAT.STONE, 30), place(0, 1, 0, MAT.STONE, 60)], {
-        width: 1,
-        height: 3,
-        depth: 1,
-      }),
+    const b = fixture(
+        [place(0, 0, 0, MAT.STONE, 30), place(0, 1, 0, MAT.STONE, 60)],
+        gridSize(1, 3, 1),
+      ),
       out = settle(b);
     expect(out.report.moves).toEqual([
       { from: 0, to: 1 },
@@ -302,11 +275,10 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.block.energyQ).toEqual([b.energyQ[2], b.energyQ[0], b.energyQ[1]]);
   });
   test('falling stone displaces lower-density water and transports both energy values', () => {
-    const b = fixture([place(0, 0, 0, MAT.STONE, 100), place(0, 1, 0, MAT.WATER, 40)], {
-        width: 1,
-        height: 2,
-        depth: 1,
-      }),
+    const b = fixture(
+        [place(0, 0, 0, MAT.STONE, 100), place(0, 1, 0, MAT.WATER, 40)],
+        gridSize(1, 2, 1),
+      ),
       out = settle(b);
     expect(out.block.packedCells).toEqual([b.packedCells[1], b.packedCells[0]]);
     expect(out.block.energyQ).toEqual([...b.energyQ].reverse());
@@ -314,7 +286,7 @@ describe('reactive structural support and conservative fragments', () => {
   test('lighter structures rest on denser liquid without artificial structural members', () => {
     const b = fixture(
       [place(0, 0, 0, 200), place(0, 1, 0, MAT.WATER, 40)],
-      { width: 1, height: 2, depth: 1 },
+      gridSize(1, 2, 1),
       custom,
     );
     const out = settle(b, 64, custom);
@@ -322,18 +294,18 @@ describe('reactive structural support and conservative fragments', () => {
     expect(out.report.distances).toEqual([0, -1]);
   });
   test('noncohesive solid obstacles remain fixed despite their zero structural word', () => {
-    const b = fixture([place(0), place(0, 1, 0, 201)], { width: 1, height: 2, depth: 1 }, custom);
+    const b = fixture([place(0), place(0, 1, 0, 201)], gridSize(1, 2, 1), custom);
     expect(b.structure[1]).toBe(0);
     expect(settle(b, 64, custom).block).toEqual(b);
   });
   test('noncohesive frozen obstacles remain fixed despite low density', () => {
-    const b = fixture([place(0), place(0, 1, 0, 202)], { width: 1, height: 2, depth: 1 }, custom);
+    const b = fixture([place(0), place(0, 1, 0, 202)], gridSize(1, 2, 1), custom);
     expect(settle(b, 64, custom).block).toEqual(b);
   });
   test('blocking propagates across multiple touching components and distant bonds', () => {
     const b = fixture(
       [place(0), place(1), bond(0), place(1, 1), place(2, 1), bond(1, 1), place(2, 2)],
-      { width: 3, height: 3, depth: 1 },
+      gridSize(3, 3, 1),
     );
     const out = settle(b);
     expect(out.block).toEqual(b);
@@ -382,7 +354,7 @@ describe('reactive structural support and conservative fragments', () => {
     expect(b).toEqual(bridge());
   });
   test('complete blocks restart exactly after JSON serialization and a fresh registry', async () => {
-    const b = fixture([place(0)], { width: 1, height: 4, depth: 1 }),
+    const b = fixture([place(0)], gridSize(1, 4, 1)),
       first = settle(b);
     const registry = await createReactiveMaterialRegistry3D(
       JSON.parse(JSON.stringify(r.toCatalog())),
@@ -417,7 +389,7 @@ describe('reactive structural support and conservative fragments', () => {
     expect(j.advance().lastAdvanceWork).toBe(64);
   });
   test('cancelling at every incomplete work boundary leaves committed input untouched', () => {
-    const b = fixture([place(0)], { width: 1, height: 2, depth: 1 }),
+    const b = fixture([place(0)], gridSize(1, 2, 1)),
       before = structuredClone(b),
       full = job(r, b);
     while (full.progress().status === 'running') full.advance(1);
@@ -459,7 +431,7 @@ describe('reactive structural support and conservative fragments', () => {
     expect(() => j.advance()).toThrow();
   });
   test('a dense 5 cubed fixture stays inside the linear work bound', () => {
-    const b = block(r, { width: 5, height: 5, depth: 5 }, MAT.STONE),
+    const b = block(r, cube(5), MAT.STONE),
       j = job(r, b);
     while (j.progress().status === 'running') j.advance(7);
     expect(j.progress().completedWork).toBeLessThanOrEqual(20 * 125 + 16);
@@ -469,7 +441,7 @@ describe('reactive structural support and conservative fragments', () => {
   test('all three coordinates follow the reported permutation in an odd mixed block', () => {
     const b = fixture(
       [place(0), place(1), bond(0), place(2, 0, 2), place(2, 1, 2, MAT.WATER, 50)],
-      { width: 3, height: 3, depth: 3 },
+      cube(3),
     );
     const out = settle(b),
       destination = b.packedCells.map((_, i) => i);
@@ -497,18 +469,13 @@ describe('batched structure work replays the per-step oracle', () => {
       return (error as Error).message;
     }
   };
-  function random(seed: number) {
-    return (n: number) => {
-      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-      return Math.floor((seed / 4294967296) * n);
-    };
-  }
+
   function randomBlock(
     next: (n: number) => number,
     registry: ReactiveMaterialRegistry3D,
     side = 5,
   ) {
-    const size = { width: 1 + next(side), height: 1 + next(side), depth: 1 + next(side) },
+    const size = gridSize(1 + next(side), 1 + next(side), 1 + next(side)),
       count = size.width * size.height * size.depth,
       ids = registry.materialIds,
       solids: number[] = [MAT.STONE, MAT.WOOD, MAT.ICE, MAT.METAL, MAT.GLASS],
@@ -589,8 +556,7 @@ describe('batched structure work replays the per-step oracle', () => {
       r,
       fixture(
         [
-          ...Array.from({ length: 5 }, (_, x) => place(x, 2)),
-          ...Array.from({ length: 4 }, (_, x) => bond(x, 2)),
+          ...fixtures.bondedStoneRow(2, 20),
           place(0, 1),
           place(1, 1),
           bond(0, 1),
@@ -599,17 +565,18 @@ describe('batched structure work replays the per-step oracle', () => {
           place(0, 0),
           place(3, 0),
         ],
-        { width: 5, height: 3, depth: 1 },
+        gridSize(5, 3, 1),
       ),
     );
   }
   test('random blocks match unit for unit under every budget schedule', () => {
-    const next = random(20261022);
+    const next = fixtures.randomIndex(20261022);
     let moved = 0,
       broken = 0;
     for (let c = 0; c < 20; c++) {
       const registry = c % 4 === 3 ? custom : r,
         out = expectReplay(registry, randomBlock(next, registry)).result!;
+      recordComparison(`inputs-structure-${c}`, out);
       if (out.report.moves.length) moved++;
       if (out.report.brokenCells.length) broken++;
     }
@@ -623,8 +590,8 @@ describe('batched structure work replays the per-step oracle', () => {
   test('owned geometry that outruns its arrays stops at the work bound like the per-step job', () => {
     // A 1 x 4 x 6 shape over one cell of arrays never completes. Its bound is 20 * 1 + 16 = 36 units,
     // and the unit past it is the first of a new stage, which must not become the reported stage.
-    const input = { ...read(r, fixture([place(0)], { width: 1, height: 1, depth: 1 })) };
-    Object.assign(input, { width: 1, height: 4, depth: 6 });
+    const input = { ...read(r, fixture([place(0)], cube(1))) };
+    Object.assign(input, gridSize(1, 4, 6));
     for (const budgets of [[1], [256], [36], [35, 1], [7]]) {
       const expected = replay(startPerStepOracleStructureJob3D, r, input, budgets);
       expect(expected.error).toBe('Reactive structure work bound exceeded.');
@@ -632,7 +599,7 @@ describe('batched structure work replays the per-step oracle', () => {
     }
   });
   test('malformed owned blocks throw the same error after the same work', () => {
-    const next = random(77),
+    const next = fixtures.randomIndex(77),
       errors = new Set<string>();
     for (let c = 0; c < 16; c++) {
       const registry = c % 4 === 3 ? custom : r,
@@ -648,6 +615,7 @@ describe('batched structure work replays the per-step oracle', () => {
         else bad.structure[i] ^= ANCHOR_3D;
       }
       const out = expectReplay(registry, bad);
+      recordComparison(`inputs-corrupt-${c}`, [bad, out]);
       if (out.error) errors.add(out.error);
     }
     // Random corruption rarely leaves a cell that is reached but cannot be supported. A bridge whose
@@ -662,7 +630,7 @@ describe('batched structure work replays the per-step oracle', () => {
     expect(errors).toContain('Incomplete reactive support graph.');
   });
   test('cancelling at every work boundary matches the per-step job', () => {
-    const next = random(5);
+    const next = fixtures.randomIndex(5);
     const cancelAt = (start: Start, input: ReactiveMaterialBlock3D, stop: number) => {
       const { job: j } = start(r, input);
       for (let s = 0; s < stop; s++) j.advance(1);
@@ -707,7 +675,7 @@ describe('batched structure work replays the per-step oracle', () => {
       for (let x = 0; x < size; x += 2) edits.push(place(x, size - 2, z, MAT.WATER, 25));
     for (let z = 2; z < size; z += 5)
       for (let x = 2; x < size; x += 5) edits.push(place(x, 1, z, MAT.ICE, 5));
-    const scene = edit(r, block(r, { width: size, height: size, depth: size }), edits).block,
+    const scene = edit(r, block(r, cube(size)), edits).block,
       out = expectReplay(r, read(r, scene)).result!;
     expect(out.report.moves.length).toBeGreaterThan(0);
     expect(out.report.supportedWeight).toBeGreaterThan(0);

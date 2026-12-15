@@ -4,15 +4,58 @@ import {
   createReactiveMaterialBlock3D,
   createReactiveMaterialRegistry3D,
   createReactiveWorldSnapshot3D,
+  createThermalMaterialRegistry3D,
   defaultReactiveMaterialCatalog3D,
   editReactiveMaterialBlock3D,
   MAT,
+  PHASE,
   type ReactiveBranch3D,
   type ReactiveGameValue3D,
   type ReactiveHold3D,
   type ReactiveMaterialEdit3D,
   type ReactiveMaterialRegistry3D,
 } from '../experimental/reactive-materials.js';
+
+export function variant(
+  base: ReturnType<ReactiveMaterialRegistry3D['material']>,
+  id: number,
+  name: string,
+  overrides: Record<string, number>,
+) {
+  return { ...base, id, name, properties: { ...base.properties, ...overrides } };
+}
+
+export function withResinAndSoftSolid(base: ReactiveMaterialRegistry3D) {
+  return base.extend([
+    { ...structuredClone(base.material(MAT.WOOD)), id: 200, name: 'resin' },
+    variant(structuredClone(base.material(MAT.ASH)), 201, 'soft_solid', {
+      default_phase: PHASE.SOLID,
+      cohesion: 0,
+    }),
+  ]);
+}
+
+export async function thermalProfiles(): Promise<[string, ReactiveMaterialRegistry3D][]> {
+  const base = await createReactiveMaterialRegistry3D();
+  const custom = await withResinAndSoftSolid(base);
+  return [
+    ['default', base],
+    ['thermal', await createThermalMaterialRegistry3D()],
+    ['custom', custom],
+  ];
+}
+
+// Preserve the two existing sequences. Give each scene its own private seed.
+export function randomFraction(seed: number) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+}
+
+export function randomIndex(seed: number) {
+  return (n: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return Math.floor((seed / 4294967296) * n);
+  };
+}
 
 export function insulatedRegistry() {
   const catalog = defaultReactiveMaterialCatalog3D();
@@ -46,6 +89,21 @@ export function place(
   thermal: number,
 ): ReactiveMaterialEdit3D {
   return { kind: 'place', x, y, z, material, thermal };
+}
+
+// Place the entire five-cell span before creating any of its four positive-X bonds.
+export function bondedStoneRow(y: number, thermal: number): ReactiveMaterialEdit3D[] {
+  return [
+    ...Array.from({ length: 5 }, (_, x) => place(x, y, 0, MAT.STONE, thermal)),
+    ...Array.from({ length: 4 }, (_, x): ReactiveMaterialEdit3D => ({
+      kind: 'bond',
+      x,
+      y,
+      z: 0,
+      direction: 1,
+      bonded: true,
+    })),
+  ];
 }
 
 type Cell = [number, number, number];

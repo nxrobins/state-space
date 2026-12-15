@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -34,15 +35,11 @@ beforeAll(async () => {
   const base = await fixtures.insulatedRegistry(),
     wood = base.material(MAT.WOOD),
     oil = base.material(MAT.OIL);
-  const fuel = { ...wood, properties: { ...wood.properties, fuel_energy: 120 } };
-  const sap = {
-    ...oil,
-    properties: { ...oil.properties, boils_into: 0, boil_point: 0, latent_heat_boil: 0 },
-  };
   r = await base.extend([
-    { ...fuel, id: 200, name: 'resin' },
-    { ...sap, id: 201, name: 'sap' },
+    fixtures.variant(wood, 200, 'resin', { fuel_energy: 120 }),
+    fixtures.variant(oil, 201, 'sap', { boils_into: 0, boil_point: 0, latent_heat_boil: 0 }),
   ]);
+  recordComparison('inputs-geometry', r.toCatalog());
 });
 type V = [number, number, number];
 const vec = (x: number, y: number, z: number): V => [x * S, y * S, z * S];
@@ -53,11 +50,11 @@ const place = fixtures.placement([0, 0, 0], MAT.STONE, 70);
 function initial(
   edits: ReactiveMaterialEdit3D[] = [],
   tick = 0,
-  shape = { width: 3, height: 3, depth: 3 },
+  shape = cube(3),
   stored: ReactiveMaterialEdit3D[] = [],
 ) {
   const a = fixtures.world(r, shape, edits, tick),
-    b = fixtures.world(r, { width: 2, height: 3, depth: 1 }, stored, tick);
+    b = fixtures.world(r, gridSize(2, 3, 1), stored, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
   return {
     worldId: 'query-mission',
@@ -111,7 +108,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
         game: {},
       }).queries();
     const b = {
-      ...block(r, { width: 4, height: 4, depth: 4 }),
+      ...block(r, cube(4)),
       packedCells: saved.packedCells,
       energyQ: saved.energyQ,
       structure: saved.structure,
@@ -218,7 +215,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       }
   });
   test('odd rectangular and single-cell domains use their real closed boundaries', () => {
-    const q = session(initial([], 0, { width: 5, height: 1, depth: 3 })).queries();
+    const q = session(initial([], 0, gridSize(5, 1, 3))).queries();
     expect(q.support({ box: cellBox, maxDropQ: 0 })).toMatchObject({
       bodyFits: true,
       distanceQ: 0,
@@ -227,7 +224,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(q.fit({ box: box([4, 0, 2], [5, 1, 3]) }).fits).toBe(true);
     expect(q.fit({ box: box([4, 0, 2], [5, 2, 3]) }).outside).toBe(true);
     expect(
-      session(initial([], 0, { width: 1, height: 1, depth: 1 }))
+      session(initial([], 0, cube(1)))
         .queries()
         .sweep({ box: cellBox, deltaQ: [1, 0, 0] }).contact?.time,
     ).toEqual({ numerator: 0, denominator: 1 });
@@ -316,9 +313,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(s.commit(b).snapshot.revision).toBe(1);
   });
   test('reservoir geometry cannot alias the primary world and has its own shape', () => {
-    const s = session(
-        initial([place()], 0, { width: 3, height: 3, depth: 3 }, [place(1, 2, 0, 200)]),
-      ),
+    const s = session(initial([place()], 0, cube(3), [place(1, 2, 0, 200)])),
       q = s.queries('flask');
     expect(q.stamp.domain).toBe('flask');
     expect(q.fit({ box: cellBox }).fits).toBe(true);
@@ -498,7 +493,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   test('retained reducer query access keeps its own tick and reservoir boundaries after later ticks and discard', () => {
     const kept: { before: ReactiveSessionQueryAccess3D; after: ReactiveSessionQueryAccess3D }[] =
       [];
-    const s = session(initial([place()], 3, { width: 3, height: 3, depth: 3 }, [place()]), {
+    const s = session(initial([place()], 3, cube(3), [place()]), {
         reduceTick(c) {
           kept.push({ before: c.beforeQueries, after: c.queries });
           return c.game;
@@ -566,19 +561,8 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     expect(s.snapshot()).toEqual(before);
   });
   test('queries report lost support after extraction at the far end of a bonded walkway', () => {
-    const edits: ReactiveMaterialEdit3D[] = [
-      place(0, 2, 0),
-      ...Array.from({ length: 5 }, (_, x) => place(x, 1, 0)),
-      ...Array.from({ length: 4 }, (_, x) => ({
-        kind: 'bond' as const,
-        x,
-        y: 1,
-        z: 0,
-        direction: 1,
-        bonded: true,
-      })),
-    ];
-    const s = session(initial(edits, 0, { width: 5, height: 3, depth: 1 })),
+    const edits: ReactiveMaterialEdit3D[] = [place(0, 2, 0), ...fixtures.bondedStoneRow(1, 70)];
+    const s = session(initial(edits, 0, gridSize(5, 3, 1))),
       b = s.branch({ horizonTicks: 1 }),
       far = box([4, 0, 0], [5, 1, 1]);
     expect(s.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBe(0);
@@ -589,12 +573,11 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
     finish(b);
     expect(b.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBeNull();
     expect(b.queries().support({ box: far, maxDropQ: S }).distanceQ).toBe(S);
+    recordComparison('inputs-walkway-geometry', [edits, b.inspect()]);
     expect(s.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBe(0);
   });
   test('accounted cooling previews a new supporting ice surface after exact phase evolution', () => {
-    const s = session(
-        initial([place(0, 1, 0, MAT.WATER, 40)], 0, { width: 1, height: 2, depth: 1 }),
-      ),
+    const s = session(initial([place(0, 1, 0, MAT.WATER, 40)], 0, gridSize(1, 2, 1))),
       b = s.branch({ horizonTicks: 1 });
     expect(s.queries().support({ box: cellBox, maxDropQ: 0 }).distanceQ).toBeNull();
     b.enqueue({

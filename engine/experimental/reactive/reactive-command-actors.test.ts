@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import {
@@ -41,7 +42,7 @@ type Game = { ap: number; turn: number; body: ReactiveBody3D | null };
 type Context = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceCommand']>>[0];
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
 const place = fixtures.placement([2, 2, 2], MAT.STONE, 70);
-const shape = { width: 5, height: 5, depth: 5 },
+const shape = cube(5),
   origin = 62;
 const request: ReactiveTranslationRequest3D = { cells: [[2, 2, 2]], path: [[1, 0, 0]] };
 function initial(
@@ -547,9 +548,9 @@ describe('atomic command policy and continuation', () => {
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('all command kinds invoke policy once and transfer provides no invented translation', () => {
-    const input = initial([place(1, 1, 0)], { width: 4, height: 4, depth: 1 });
+    const input = initial([place(1, 1, 0)], gridSize(4, 4, 1));
     input.domains = domains(r, input.domains.world, [
-      { id: 'flask', world: world(r, block(r, { width: 4, height: 4, depth: 1 })) },
+      { id: 'flask', world: world(r, block(r, gridSize(4, 4, 1))) },
     ]);
     const seen: string[] = [],
       s = session(r, input, {

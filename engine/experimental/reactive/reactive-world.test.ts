@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -29,11 +30,7 @@ beforeAll(async () => {
 });
 const at = { x: 0, y: 0, z: 0 };
 const place = fixtures.placeAlongX;
-function fixture(
-  edits: ReactiveMaterialEdit3D[] = [],
-  dimensions = { width: 2, height: 2, depth: 1 },
-  tick = 0,
-) {
+function fixture(edits: ReactiveMaterialEdit3D[] = [], dimensions = gridSize(2, 2, 1), tick = 0) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
   return fixtures.world(r, dimensions, edits, tick);
 }
@@ -53,18 +50,11 @@ function commit(w: ReactiveWorld3D, budget = 64) {
 function bridge(material: number = MAT.WOOD, thermal = 181, tick = 0) {
   return fixture(
     [
-      ...Array.from({ length: 5 }, (_, x) => place(x)),
-      ...Array.from({ length: 4 }, (_, x) => ({
-        ...at,
-        x,
-        kind: 'bond' as const,
-        direction: 1,
-        bonded: true,
-      })),
+      ...fixtures.bondedStoneRow(0, 20),
       place(0, 1, 0, material, thermal),
       { ...at, y: 1, kind: 'anchor', anchored: true },
     ],
-    { width: 5, height: 3, depth: 1 },
+    gridSize(5, 3, 1),
     tick,
   );
 }
@@ -111,7 +101,7 @@ describe('complete reactive world tick', () => {
     expect(out.state.block.packedCells[0] & 255).toBe(MAT.WATER);
   });
   test('movement followed by freezing publishes a supported ice cell without implicit bonds', () => {
-    const out = advance(fixture([place(0, 0, 0, MAT.WATER, 0)], { width: 1, height: 2, depth: 1 }));
+    const out = advance(fixture([place(0, 0, 0, MAT.WATER, 0)], gridSize(1, 2, 1)));
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.AIR, MAT.ICE]);
     expect(out.state.block.structure).toEqual([0, 255]);
     expect(out.report.structure.distances).toEqual([-1, 0]);
@@ -121,9 +111,7 @@ describe('complete reactive world tick', () => {
     ]);
   });
   test('smoke continues to move after combustion and structural settlement', () => {
-    const first = advance(
-        fixture([place(0, 2, 0, MAT.WOOD, 181)], { width: 1, height: 3, depth: 1 }),
-      ),
+    const first = advance(fixture([place(0, 2, 0, MAT.WOOD, 181)], gridSize(1, 3, 1))),
       second = advance(first.state);
     expect(second.state.block.packedCells.map((v) => v & 255)).toEqual([
       MAT.SMOKE,
@@ -175,7 +163,7 @@ describe('complete reactive world tick', () => {
         { ...at, kind: 'bond', direction: 1, bonded: true },
         { ...at, x: 1, kind: 'integrity', integrity: 73 },
       ],
-      { width: 2, height: 3, depth: 1 },
+      gridSize(2, 3, 1),
     );
     const first = advance(s),
       second = advance(first.state),
@@ -185,11 +173,7 @@ describe('complete reactive world tick', () => {
     expect(third.state.block).toEqual(second.state.block);
   });
   test('odd and singleton dimensions retain all coordinates and closed energy', () => {
-    for (const dimensions of [
-      { width: 1, height: 1, depth: 1 },
-      { width: 1, height: 3, depth: 5 },
-      { width: 5, height: 1, depth: 3 },
-    ]) {
+    for (const dimensions of [cube(1), gridSize(1, 3, 5), gridSize(5, 1, 3)]) {
       const s = fixture([place(0)], dimensions),
         out = advance(s);
       expect(read(r, out.state)).toEqual(out.state);
@@ -253,7 +237,7 @@ describe('complete reactive world tick', () => {
     expect(j.progress().status).toBe('complete');
   });
   test('cancel at every incomplete advance boundary preserves the entire input', () => {
-    const s = fixture([place(0)], { width: 1, height: 1, depth: 1 }),
+    const s = fixture([place(0)], cube(1)),
       before = structuredClone(s),
       full = job(r, s);
     let calls = 0;

@@ -1,3 +1,4 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -31,32 +32,22 @@ beforeAll(async () => {
   r = await fixtures.insulatedRegistry();
   custom = await r.extend([
     { ...r.material(MAT.SMOKE), id: 200, name: 'mist' },
-    {
-      ...r.material(MAT.OIL),
-      id: 201,
-      name: 'fuel',
-      properties: { ...r.material(MAT.OIL).properties, boils_into: 0 },
-    },
-    {
-      ...r.material(MAT.STONE),
-      id: 202,
-      name: 'inert',
-      properties: { ...r.material(MAT.STONE).properties, melts_into: 0, cohesion: 0, softening: 0 },
-    },
-    {
-      ...r.material(MAT.STONE),
-      id: 203,
-      name: 'debris',
-      properties: { ...r.material(MAT.STONE).properties, melts_into: 0 },
-    },
+    fixtures.variant(r.material(MAT.OIL), 201, 'fuel', { boils_into: 0 }),
+    fixtures.variant(r.material(MAT.STONE), 202, 'inert', {
+      melts_into: 0,
+      cohesion: 0,
+      softening: 0,
+    }),
+    fixtures.variant(r.material(MAT.STONE), 203, 'debris', { melts_into: 0 }),
   ]);
+  recordComparison('inputs-transport', custom.toCatalog());
 });
 type V = [number, number, number];
 type Game = { memory: ReactiveMaterialTransportMemory3D | null };
 type Tick = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceTick']>>[0];
 type Command = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceCommand']>>[0];
 const Q = LIMITS.scale,
-  shape = { width: 5, height: 5, depth: 5 },
+  shape = cube(5),
   center: V = [2, 2, 2];
 const vector = (axis: number, n: number): V => {
   const v: V = [0, 0, 0];
@@ -268,11 +259,11 @@ describe('reactive conservative material control', () => {
       }
   });
   test('single-cell and odd rectangular dimensions obey the same schedule', () => {
-    const f = fixture([place([0, 0, 0], MAT.SMOKE)], { width: 1, height: 1, depth: 1 }),
+    const f = fixture([place([0, 0, 0], MAT.SMOKE)], cube(1)),
       out = apply(r, create(r, f.view, [{ id: 'p', cell: [0, 0, 0], velocityQ: [Q, Q, Q] }]));
     expect(out.receipt.contacts.map((c) => c.axis)).toEqual([0, 2, 1]);
     expect(out.receipt.swaps).toEqual([]);
-    const room = fixture([place([1, 0, 1])], { width: 3, height: 1, depth: 3 });
+    const room = fixture([place([1, 0, 1])], gridSize(3, 1, 3));
     expect(
       apply(r, create(r, room.view, [{ id: 'p', cell: [1, 0, 1], velocityQ: [Q, 0, Q] }])).receipt
         .swaps,
@@ -539,7 +530,7 @@ describe('reactive transport follows executed material history', () => {
   test('freezing retires control when a mobile parcel becomes intact ice', () => {
     const f = observedTick(
         [place([0, 0, 0], MAT.WATER), { kind: 'energy', x: 0, y: 0, z: 0, energyQ: 0 }],
-        { width: 1, height: 1, depth: 1 },
+        cube(1),
       ),
       m = capture(r, create(r, f.before, [{ id: 'water', cell: [0, 0, 0] }]));
     expect(f.b.inspect().state.domains.world.block.packedCells[0] & 255).toBe(MAT.ICE);
@@ -549,7 +540,7 @@ describe('reactive transport follows executed material history', () => {
     });
   });
   test('fire to smoke refreshes thermal and material witnesses while preserving control', () => {
-    const f = observedTick([place([0, 0, 0], MAT.FIRE, 200)], { width: 1, height: 1, depth: 1 }),
+    const f = observedTick([place([0, 0, 0], MAT.FIRE, 200)], cube(1)),
       m = capture(r, create(r, f.before, [{ id: 'fire', cell: [0, 0, 0], velocityQ: [9, 0, 0] }])),
       out = follow(r, f.before, f.after, f.movement, m);
     expect(out.memory.parcels[0].packed & 255).toBe(MAT.SMOKE);
@@ -564,7 +555,7 @@ describe('reactive transport follows executed material history', () => {
       256;
     const f = observedTick(
         [place([0, 0, 0], MAT.STEAM), { kind: 'energy', x: 0, y: 0, z: 0, energyQ }],
-        { width: 1, height: 1, depth: 1 },
+        cube(1),
       ),
       m = capture(r, create(r, f.before, [{ id: 'steam', cell: [0, 0, 0] }])),
       out = follow(r, f.before, f.after, f.movement, m);
@@ -675,7 +666,7 @@ describe('reactive transport follows executed material history', () => {
     expect(f.s.snapshot()).toEqual(before);
   });
   test('saved game control follows odd-tick session restart exactly', () => {
-    const f = fixture([place([0, 0, 0], MAT.SMOKE)], { width: 1, height: 1, depth: 1 }, r, 3);
+    const f = fixture([place([0, 0, 0], MAT.SMOKE)], cube(1), r, 3);
     const memory = capture(
       r,
       create(r, f.view, [{ id: 'p', cell: [0, 0, 0], velocityQ: [123, -7, 9] }]),
