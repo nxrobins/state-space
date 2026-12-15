@@ -1,3 +1,4 @@
+import { expect, vi } from 'vitest';
 import type { TacticalWorkerQuery3D } from '../experimental/tactical/tactical-worker-queries.js';
 import type { GameplayGeometry3D } from '../experimental/gameplay/gameplay-geometry.js';
 
@@ -13,7 +14,13 @@ export function queryFixture(left: number, right: number) {
     { kind: 'sweep', request: { box: body, deltaQ: [0, 2048, 0] } },
     { kind: 'exposure', request: { box: { minQ: [0, 0, 0], maxQ: [4096, 4096, 4096] } } },
   ];
-  return { fit, all, body, solid };
+  const flask = () => all.map((q) => ({ ...q, domain: 'flask' }));
+  const bothDomains = () => [...all, ...flask()];
+  const badSupport = (): TacticalWorkerQuery3D => ({
+    kind: 'support',
+    request: { box: body, maxDropQ: -1 },
+  });
+  return { fit, all, solid, flask, bothDomains, badSupport };
 }
 
 export function oversizedSupport(view: GameplayGeometry3D): GameplayGeometry3D {
@@ -27,7 +34,17 @@ export function oversizedSupport(view: GameplayGeometry3D): GameplayGeometry3D {
 }
 
 // Call public geometry methods directly to check the serialized worker answers.
-export function direct(view: GameplayGeometry3D, item: TacticalWorkerQuery3D) {
+export function directResults(
+  requests: TacticalWorkerQuery3D[],
+  view: (domain: TacticalWorkerQuery3D['domain']) => GameplayGeometry3D,
+) {
+  return requests.map((q) => ({
+    kind: q.kind,
+    domain: q.domain ?? null,
+    value: direct(view(q.domain), q),
+  }));
+}
+function direct(view: GameplayGeometry3D, item: TacticalWorkerQuery3D) {
   switch (item.kind) {
     case 'fit':
       return view.fit(item.request);
@@ -40,4 +57,19 @@ export function direct(view: GameplayGeometry3D, item: TacticalWorkerQuery3D) {
     case 'exposure':
       return view.exposure(item.request);
   }
+}
+
+export function expectInvalidBatches(
+  fit: TacticalWorkerQuery3D,
+  send: (queries: TacticalWorkerQuery3D[]) => unknown,
+  extra: unknown[][] = [],
+) {
+  const getter = vi.fn();
+  const accessor = Object.defineProperty({ kind: 'fit' }, 'request', {
+    get: getter,
+    enumerable: true,
+  });
+  for (const batch of [[], Array(33).fill(fit), Array(1), ...extra, [accessor]])
+    expect(() => send(batch as TacticalWorkerQuery3D[])).toThrow();
+  expect(getter).not.toHaveBeenCalled();
 }
