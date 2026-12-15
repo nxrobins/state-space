@@ -1,5 +1,6 @@
 /** Disposable rendering data. No stepping, structural solve or authority. */
 import { checkedInteger } from '../../validation.js';
+import { freezeTarget3D } from '../gameplay/observation-target.js';
 import { fields, revisionOf, sameRevision, snapshotData } from './tactical-worker-wire.js';
 import {
   GEOMETRY_RULES_VERSION_3D,
@@ -52,9 +53,7 @@ export function sceneData(scene: TacticalScene3D): Data {
   return data;
 }
 export function copyStamp(s: Readonly<GeometryStamp3D>): Readonly<GeometryStamp3D> {
-  return s.kind === 'committed'
-    ? Object.freeze({ ...s, revision: Object.freeze({ ...s.revision }) })
-    : Object.freeze({ ...s, base: Object.freeze({ ...s.base }) });
+  return freezeTarget3D(s);
 }
 function sameStamp(raw: unknown, expected: Readonly<GeometryStamp3D>) {
   fields(raw, Object.keys(expected));

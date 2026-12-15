@@ -250,6 +250,8 @@ test('volume evidence hashes use portable paths and include moved modules', () =
       'engine/experimental/terrain/terrain-motion.ts',
       'engine/experimental/volume/chunk-operations.ts',
       'engine/experimental/gameplay/geometry-queries.ts',
+      'engine/experimental/gameplay/change-scan.ts',
+      'engine/experimental/gameplay/observation-target.ts',
       'engine/experimental/worker-message.ts',
       'scripts/verify_volume_replay.py',
     ]) {
