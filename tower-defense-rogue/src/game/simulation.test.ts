@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { recordComparison } from '../../../engine/test-support/comparison';
 import {
   AXIS_KEYSTONE_DEFS,
   AXIS_TRIAL_DEFS,
@@ -95,6 +96,45 @@ function strengthenForDirector(run: RunState): void {
 }
 
 describe('tower defense simulation', () => {
+  it('keeps menu updates silent and advances projectiles between waves and during pause', () => {
+    const model = new GameModel(new MemoryStorage());
+    let notifications = 0;
+    model.subscribe(() => notifications++);
+    model.update(16);
+    expect(model.run).toBeNull();
+    expect(notifications).toBe(1);
+
+    model.startRun('projectile-clock');
+    const run = model.run!;
+    run.projectiles.push({ id: 'bolt', fromX: 0, fromY: 0, toX: 10, toY: 0, progress: 0, speed: 10, kind: 'volt' });
+    model.update(250);
+    expect(run.projectiles[0].progress).toBe(0.25);
+    model.togglePause();
+    model.update(750);
+    expect(run.projectiles).toEqual([]);
+    expect(run.time).toBe(0);
+    expect(notifications).toBe(3);
+    run.stateSpace.close();
+  });
+
+  it('offers mastery before keystone and keeps protocol and hero choice IDs singly prefixed', () => {
+    const model = new GameModel(new MemoryStorage());
+    model.profile.coreAxes.archive = 6;
+    model.startRun('mixed-offer');
+    const run = model.run!;
+    run.axisDirectives[0].completed = true;
+    run.axisBreakthroughs.engineering = 2;
+    run.phase = 'wave';
+    model.update(16);
+
+    const choices = run.rewardChoices;
+    expect(choices.map((choice) => choice.type)).toEqual(['axisMastery', 'axisMastery', 'axisProtocol', 'relic', 'heroPower']);
+    expect(choices[2].choiceId).toBe('axisProtocol:archive:1');
+    expect(choices[4].choiceId).toMatch(/^heroPower:kiteRanger:(splitArrow|leadHunter):1$/);
+    recordComparison('mixed-offer', choices);
+    run.stateSpace.close();
+  });
+
   it('plays a tower card onto an open build pad', () => {
     const model = new GameModel(new MemoryStorage());
     model.startRun('build-test');

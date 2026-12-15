@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share Relic Line rewards, hero recruitment, enemy modifiers, path geometry
+  and catalog identifiers. Skip field creation while the menu is idle (#177).
+
 - Share session inputs, small structural worlds and main-world command
   fixtures across tactical and reactive tests (#176).
 

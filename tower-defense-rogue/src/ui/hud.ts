@@ -12,7 +12,6 @@ import {
   type CardId,
   type CoreAxisId,
   type MapId,
-  type RelicId,
 } from '../game/content';
 import {
   GameModel,
