@@ -1,3 +1,4 @@
+import { byAxis, tracks } from './axis-tracks';
 import { mapCatalog, withIds, type Label } from './catalog';
 
 export const GRID_COLUMNS = 18;
@@ -506,7 +507,8 @@ const cards = {
   relic_probe: card(
     'profile', 'Relic Probe', { type: 'machine', target: 'none', cost: 1, archetype: 'economy' },
     'Add a relic reward to the next reward draft.',
-  ),};
+  ),
+};
 
 export const CARD_DEFS: Record<CardId, CardDef> = withIds(cards);
 
@@ -667,17 +669,11 @@ export const ROUTE_NODE_DEFS: Record<RouteNodeType, RouteNodeDef> = {
   },
 };
 
-export const CORE_AXIS_IDS: CoreAxisId[] = ['fieldcraft', 'engineering', 'command', 'archive'];
+export const CORE_AXIS_IDS = Object.keys(tracks) as CoreAxisId[];
 
-export const CORE_AXIS_DEFS = mapCatalog<CoreAxisId, Label, CoreAxisDef>(
-  {
-    fieldcraft: ['Fieldcraft', 'Improves painted terrain, reactions, and starting charge.'],
-    engineering: ['Engineering', 'Improves starting scrap, towers, and machine economy.'],
-    command: ['Command', 'Improves heroes, route control, and relay durability.'],
-    archive: ['Archive', 'Improves route scouting, reward depth, and planning energy.'],
-  },
-  (id, [name, description]) => ({ id, name, description, cap: 6 }),
-);
+export const CORE_AXIS_DEFS = byAxis<CoreAxisDef>((id, { name, description }) => ({
+  id, name, description, cap: 6,
+}));
 
 export const BASE_DECK: CardId[] = [
   'build_ember',

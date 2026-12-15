@@ -1,4 +1,5 @@
-import { mapCatalog, withIds, type Label } from './catalog';
+import { byAxis, tracks, type AxisTrack } from './axis-tracks';
+import { withIds } from './catalog';
 import {
   BASE_DECK,
   BUILD_PADS,
@@ -63,13 +64,9 @@ export type RunPhase = 'planning' | 'wave' | 'reward' | 'route' | 'paused' | 'de
 export type RewardType = 'card' | 'relic' | 'heroPower' | 'axisMastery' | 'axisKeystone' | 'axisProtocol';
 export type InspectTarget = { kind: 'tower'; id: string } | { kind: 'hero'; id: string } | { kind: 'cell'; point: GridPoint } | null;
 export type HeroDirective = 'balanced' | 'attack' | 'guard' | 'service';
-export type AxisMasteryId = keyof typeof masteries;
-export type AxisTrialId =
-  | 'fieldcraft_volatileFront'
-  | 'engineering_armoredColumn'
-  | 'command_splitAssault'
-  | 'archive_relicAudit';
-export type AxisKeystoneId = keyof typeof keystones;
+export type AxisMasteryId = AxisTrack['masteries'][number][0];
+export type AxisTrialId = AxisTrack['trial']['id'];
+export type AxisKeystoneId = AxisTrack['keystones'][number][0];
 export type AxisResonanceId =
   | 'fieldcraft_engineering'
   | 'fieldcraft_command'
@@ -543,134 +540,32 @@ export const PACK_SYNERGY_DEFS: Record<PackSynergyId, PackSynergyDef> = withIds(
   },
 });
 
-function perk(axis: CoreAxisId, name: string, description: string) {
-  return { axis, name, description };
+// Keep the public catalogs independently mutable and in seeded draw order.
+function indexAxisChoices() {
+  const masteries = {} as Record<AxisMasteryId, AxisMasteryDef>;
+  const keystones = {} as Record<AxisKeystoneId, AxisKeystoneDef>;
+  const trials = {} as Record<AxisTrialId, AxisTrialDef>;
+  for (const axis of Object.keys(tracks) as CoreAxisId[]) {
+    const track = tracks[axis];
+    for (const [id, name, description] of track.masteries) {
+      masteries[id] = { id, axis, name, description };
+    }
+    for (const [id, name, description] of track.keystones) {
+      keystones[id] = { id, axis, name, description };
+    }
+    const { id, name, description, threat, reward } = track.trial;
+    trials[id] = { id, axis, name, description, threat, reward };
+  }
+  return { masteries, keystones, trials };
 }
 
-const masteries = {
-  fieldcraft_flowChannels: perk(
-    'fieldcraft', 'Flow Channels',
-    'Field cards paint wider and recover 1 charge when played.',
-  ),
-  fieldcraft_combustionLens: perk(
-    'fieldcraft', 'Combustion Lens',
-    'Damaging terrain reactions hit 25% harder.',
-  ),
-  engineering_reinforcedPads: perk(
-    'engineering', 'Reinforced Pads',
-    'Tower builds cost 1 less scrap and start 1 level higher.',
-  ),
-  engineering_machineShop: perk(
-    'engineering', 'Machine Shop',
-    'Aether machines produce twice as much scrap and charge after waves.',
-  ),
-  command_vanguardSignal: perk(
-    'command', 'Vanguard Signal',
-    'Heroes gain extra cadence and damage while acting under command.',
-  ),
-  command_relayGuard: perk(
-    'command', 'Relay Guard',
-    'Raise base relay life and strengthen defensive command play.',
-  ),
-  archive_deepScry: perk(
-    'archive', 'Deep Scry',
-    'Reward drafts include one additional choice.',
-  ),
-  archive_routeLedger: perk(
-    'archive', 'Route Ledger',
-    'Route drafts include one additional node and routes grant setup scrap.',
-  ),};
-
-export const AXIS_MASTERY_DEFS: Record<AxisMasteryId, AxisMasteryDef> = withIds(masteries);
-
-export const AXIS_TRIAL_DEFS: Record<AxisTrialId, AxisTrialDef> = withIds({
-  fieldcraft_volatileFront: {
-    axis: 'fieldcraft',
-    name: 'Volatile Front',
-    description: 'The route opens with burning oil and volatile bodies in the lane.',
-    threat: 2,
-    reward: '+2 Fieldcraft Momentum and a Fieldcraft Surge if cleared.',
-  },
-  engineering_armoredColumn: {
-    axis: 'engineering',
-    name: 'Armored Column',
-    description: 'Armored machines enter with extra plating and elite pressure.',
-    threat: 2,
-    reward: '+2 Engineering Momentum, 2 scrap, and an Engineering Surge if cleared.',
-  },
-  command_splitAssault: {
-    axis: 'command',
-    name: 'Split Assault',
-    description: 'Fast enemies arrive in staggered packs that test hero coverage.',
-    threat: 2,
-    reward: '+2 Command Momentum, 1 relay life, and a Command Surge if cleared.',
-  },
-  archive_relicAudit: {
-    axis: 'archive',
-    name: 'Relic Audit',
-    description: 'Archive phantoms and relic eaters pressure your unlocked economy.',
-    threat: 3,
-    reward: '+2 Archive Momentum, relic scouting, and an Archive Surge if cleared.',
-  },
-});
-
-export const AXIS_TECHNIQUE_DEFS = mapCatalog<CoreAxisId, Label, AxisTechniqueDef>(
-  {
-    fieldcraft: [
-      'Catalyze Front',
-      'Spend 3 momentum to ignite and expose the lead pack while seeding volatile terrain.',
-    ],
-    engineering: [
-      'Emergency Fabrication',
-      'Spend 3 momentum to tune towers, overclock the relay, and recover setup scrap.',
-    ],
-    command: [
-      'Rally Standard',
-      'Spend 3 momentum to rally heroes, recruit a ranger if needed, and brace relay life.',
-    ],
-    archive: [
-      'Reindex Hand',
-      'Spend 3 momentum to draw cards, gain planning energy, and bias the next relic draft.',
-    ],
-  },
-  (axis, [name, description]) => ({ axis, name, description, cost: 3 }),
-);
-
-const keystones = {
-  fieldcraft_reactionBloom: perk(
-    'fieldcraft', 'Reaction Bloom',
-    'Field cards trigger an extra reaction pulse and recover charge.',
-  ),
-  fieldcraft_thermalSiphon: perk(
-    'fieldcraft', 'Thermal Siphon',
-    'Field cards can convert stored charge into planning energy.',
-  ),
-  engineering_autoForge: perk(
-    'engineering', 'Auto Forge',
-    'New towers start one level higher and branch work hits harder.',
-  ),
-  engineering_millNetwork: perk(
-    'engineering', 'Mill Network',
-    'Aether machines produce an extra scrap and charge cycle after waves.',
-  ),
-  command_battleStandard: perk(
-    'command', 'Battle Standard',
-    'Command cards brace relay life and refresh hero attacks.',
-  ),
-  command_heroCouncil: perk(
-    'command', 'Hero Council',
-    'New recruits enter with a council vow and immediate action tempo.',
-  ),
-  archive_fateMarket: perk(
-    'archive', 'Fate Market',
-    'Reward drafts gain another choice and lean toward relic scouting.',
-  ),
-  archive_deckScribe: perk(
-    'archive', 'Deck Scribe',
-    'Card rewards add a second copy into the run deck.',
-  ),};
-
-export const AXIS_KEYSTONE_DEFS: Record<AxisKeystoneId, AxisKeystoneDef> = withIds(keystones);
+const choices = indexAxisChoices();
+export const AXIS_MASTERY_DEFS = choices.masteries;
+export const AXIS_TRIAL_DEFS = choices.trials;
+export const AXIS_TECHNIQUE_DEFS = byAxis<AxisTechniqueDef>((axis, { technique: [name, description] }) => ({
+  axis, name, description, cost: 3,
+}));
+export const AXIS_KEYSTONE_DEFS = choices.keystones;
 
 export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = withIds({
   fieldcraft_engineering: {
@@ -705,111 +600,25 @@ export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = wi
   },
 });
 
-// Tier order is part of both progression tracks. Keep the rank and momentum fields distinct.
-function progression<T>(
-  levels: Record<CoreAxisId, [Label, Label, Label]>,
-  define: (axis: CoreAxisId, tier: number, name: string, description: string) => T,
-): Record<CoreAxisId, T[]> {
-  return mapCatalog(levels, (axis, rows) =>
-    rows.map(([name, description], index) => define(axis, index + 1, name, description)),
-  );
-}
-
-export const AXIS_BREAKTHROUGH_DEFS = progression<AxisBreakthroughDef>(
-  {
-    fieldcraft: [
-      ['Primer Mesh', 'Field cards paint wider and recover charge as the terrain network wakes up.'],
-      ['Reaction Current', 'Terrain reactions hit harder and Catalyze Front becomes cheaper.'],
-      ['Living Front', 'Field techniques and reactions seed stronger volatile zones.'],
-    ],
-    engineering: [
-      ['Fast Rigging', 'Towers gain more range and tempo from the axis lattice.'],
-      ['Machine Rhythm', 'Machines produce extra income and fabrication becomes cheaper.'],
-      ['Relay Foundry', 'Tower damage and emergency fabrication spike during hard waves.'],
-    ],
-    command: [
-      ['Rally Cadence', 'Hero directives brace relay life and improve hero tempo.'],
-      ['Vanguard Chain', 'Hero commands last longer and Rally Standard becomes cheaper.'],
-      ['Dual Standard', 'Rallies can field a defensive bulwark and push heroes harder.'],
-    ],
-    archive: [
-      ['Route Index', 'Route drafts deepen and archive gains can prime relic scouting.'],
-      ['Reward Loom', 'Reward drafts deepen and Reindex Hand becomes cheaper.'],
-      ['Deep Ledger', 'Planning draws deeper and starts with extra energy.'],
-    ],
-  },
-  (axis, tier, name, description) => ({ axis, tier, threshold: tier * 2, name, description }),
+export const AXIS_BREAKTHROUGH_DEFS = byAxis<AxisBreakthroughDef[]>((axis, { breakthroughs }) =>
+  breakthroughs.map(([name, description], index) => ({
+    axis, tier: index + 1, threshold: (index + 1) * 2, name, description,
+  })),
 );
 
-export const CORE_AXIS_PROTOCOL_DEFS = progression<CoreAxisProtocolDef>(
-  {
-    fieldcraft: [
-      ['Primer Lattice', 'Field cards recover charge and pulse exposed terrain pressure into nearby enemies.'],
-      ['Reaction Relay', 'Field pulses slow and expose a wider pack when you paint the state-space field.'],
-      ['Living Biome', 'Field pulses deal direct reaction damage and count as extra reaction work.'],
-    ],
-    engineering: [
-      ['Blueprint Ticks', 'Towers periodically tune themselves after sustained fire.'],
-      ['Auto-Assembler', 'Blueprint ticks add tower levels and feed charge back into the relay.'],
-      ['Adaptive Foundry', 'Blueprint ticks also grow the weakest tower branch during combat.'],
-    ],
-    command: [
-      ['Standing Orders', 'New heroes enter ready and directives last longer.'],
-      ['Veteran Muster', 'New heroes start with a role power that immediately sharpens their specialty.'],
-      ['Dual Standard', 'Command cards can muster the missing specialist that matches the order.'],
-    ],
-    archive: [
-      ['Opening Index', 'Planning starts with a wider hand and route scouting deepens.'],
-      ['Reward Table', 'Reward drafts gain another slot and keep more deck-building options visible.'],
-      ['Deep Ledger', 'Planning starts with extra energy and reward drafts keep relic scouting live.'],
-    ],
-  },
-  (axis, tier, name, description) => ({ axis, tier, rank: tier * 2, name, description }),
+export const CORE_AXIS_PROTOCOL_DEFS = byAxis<CoreAxisProtocolDef[]>((axis, { protocols }) =>
+  protocols.map(([name, description], index) => ({
+    axis, tier: index + 1, rank: (index + 1) * 2, name, description,
+  })),
 );
 
-export const AXIS_PROTOCOL_REWARD_DEFS = mapCatalog<CoreAxisId, Label, AxisProtocolRewardDef>(
-  {
-    fieldcraft: [
-      'Fieldcraft Infusion',
-      'Bank charge, seed the lane, and pulse active Fieldcraft protocol pressure through the front.',
-    ],
-    engineering: [
-      'Engineering Infusion',
-      'Recover scrap, tune the tower line, and accelerate auto-assembly pressure.',
-    ],
-    command: [
-      'Command Infusion',
-      'Brace relay life, ready heroes, and muster a missing specialist when the protocol is mature.',
-    ],
-    archive: [
-      'Archive Infusion',
-      'Index the deck with scout tools and bias the next reward toward relic knowledge.',
-    ],
-  },
-  (axis, [name, description]) => ({ axis, name, description }),
-);
+export const AXIS_PROTOCOL_REWARD_DEFS = byAxis<AxisProtocolRewardDef>((axis, track) => ({
+  axis, name: `${track.name} Infusion`, description: track.infusion,
+}));
 
-export const AXIS_FOCUS_DEFS = mapCatalog<CoreAxisId, Label, AxisFocusDef>(
-  {
-    fieldcraft: [
-      'Fieldcraft Focus',
-      'Seed volatile terrain and bank charge before the wave. Adds pressure to the next director plan.',
-    ],
-    engineering: [
-      'Engineering Focus',
-      'Tune towers and recover setup scrap before the wave. Adds pressure to the next director plan.',
-    ],
-    command: [
-      'Command Focus',
-      'Brace the relay and ready heroes before the wave. Adds pressure to the next director plan.',
-    ],
-    archive: [
-      'Archive Focus',
-      'Index extra cards and bias relic scouting before the wave. Adds pressure to the next director plan.',
-    ],
-  },
-  (axis, [name, description]) => ({ axis, name, description, pressure: 1 }),
-);
+export const AXIS_FOCUS_DEFS = byAxis<AxisFocusDef>((axis, track) => ({
+  axis, name: `${track.name} Focus`, description: track.focus, pressure: 1,
+}));
 
 export function gridToWorld(point: GridPoint): { x: number; y: number } {
   return {
@@ -913,25 +722,34 @@ export function axisBreakthroughTier(run: RunState, axis: CoreAxisId): number {
   return run.axisBreakthroughs[axis] ?? 0;
 }
 
+function resonanceActive(run: RunState, resonance: AxisResonanceDef): boolean {
+  return resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2);
+}
+
 export function activeAxisResonances(run: RunState): AxisResonanceDef[] {
-  return Object.values(AXIS_RESONANCE_DEFS).filter((resonance) => resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2));
+  return Object.values(AXIS_RESONANCE_DEFS).filter((resonance) => resonanceActive(run, resonance));
 }
 
 function hasAxisResonance(run: RunState, resonanceId: AxisResonanceId): boolean {
-  const resonance = AXIS_RESONANCE_DEFS[resonanceId];
-  return resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2);
+  return resonanceActive(run, AXIS_RESONANCE_DEFS[resonanceId]);
 }
 
 export function axisTechniqueCost(run: RunState, axis: CoreAxisId): number {
   const baseCost = AXIS_TECHNIQUE_DEFS[axis].cost;
-  const discount =
-    (axis === 'fieldcraft' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'engineering' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'command' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'archive' && axisBreakthroughTier(run, axis) >= 2)
-      ? 1
-      : 0;
+  const discount = axisBreakthroughTier(run, axis) >= 2 ? 1 : 0;
   return Math.max(1, baseCost - discount);
+}
+
+function buffTowers(run: RunState, until: number): void {
+  for (const tower of run.towers) {
+    tower.buffUntil = Math.max(tower.buffUntil, until);
+  }
+}
+
+function readyHeroes(run: RunState, cooldown: number): void {
+  for (const hero of run.heroes) {
+    hero.cooldown = Math.min(hero.cooldown, cooldown);
+  }
 }
 
 function applyAxisBreakthroughImmediate(run: RunState, axis: CoreAxisId, tier: number): void {
@@ -940,9 +758,7 @@ function applyAxisBreakthroughImmediate(run: RunState, axis: CoreAxisId, tier: n
     addImpact(run, gridToWorld(CORE_CELL), 'shock', '+field');
   } else if (axis === 'engineering') {
     run.scrap += tier === 1 ? 1 : 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 3 + tier);
-    }
+    buffTowers(run, run.time + 3 + tier);
     addImpact(run, gridToWorld(CORE_CELL), 'shock', '+rig');
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 5, run.lives + 1);
@@ -1103,9 +919,7 @@ function applyAxisKeystone(run: RunState, keystoneId: AxisKeystoneId): void {
     run.charge += keystoneId === 'fieldcraft_reactionBloom' ? 2 : 1;
   } else if (keystone.axis === 'engineering') {
     run.scrap += keystoneId === 'engineering_millNetwork' ? 3 : 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5);
-    }
+    buffTowers(run, run.time + 5);
   } else if (keystone.axis === 'command') {
     run.lives = Math.min(run.baseLives + 5, run.lives + 2);
     for (const hero of run.heroes) {
@@ -1124,6 +938,36 @@ function applyAxisKeystone(run: RunState, keystoneId: AxisKeystoneId): void {
   log(run, `Axis Keystone claimed: ${CORE_AXIS_DEFS[keystone.axis].name} / ${keystone.name}.`);
 }
 
+function interiorPathIndex(rng: Rng): number {
+  return Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
+}
+
+function upgradeWeakestBranch(tower: TowerState): void {
+  const candidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
+  const branch = candidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
+  tower.branches[branch] += 1;
+}
+
+function tuneTowerLine(run: RunState, rng: Rng, core: ReturnType<typeof gridToWorld>, source: 'protocol' | 'focus', power: number): void {
+  const protocol = source === 'protocol';
+  const count = (protocol ? 2 : 1) + Math.floor(power / 2);
+  const tuned = run.towers.slice(0, count);
+  for (const tower of tuned) {
+    tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + power);
+    tower.cooldown = Math.min(tower.cooldown, 0);
+    if (power >= (protocol ? 2 : 3)) tower.level += 1;
+    if (protocol && power >= 3) upgradeWeakestBranch(tower);
+  }
+  if (tuned.length > 0) {
+    run.stats.towersUpgraded += tuned.length;
+    addImpact(run, gridToWorld(tuned[0]), 'shock', `E${power}`);
+  } else {
+    const offset = protocol ? 2000 : 4000;
+    run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + offset, rng));
+    addImpact(run, core, 'reward', '+tool');
+  }
+}
+
 function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): void {
   const tier = coreAxisProtocolTier(run, axis);
   if (tier <= 0) return;
@@ -1132,8 +976,7 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
   const core = gridToWorld(CORE_CELL);
 
   if (axis === 'fieldcraft') {
-    const point = PATH[Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))))];
-    const position = gridToWorld(point);
+    const position = gridToWorld(PATH[interiorPathIndex(rng)]);
     run.charge += 1 + tier;
     paintFieldCircle(run, position, fieldRadius(run, 0.62 + tier * 0.08), MAT.OIL, 74, FLAG.PRESSURIZED | FLAG.PLAYER_OWNED);
     if (tier >= 2) {
@@ -1143,26 +986,7 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
     run.stats.reactionsTriggered += 1;
   } else if (axis === 'engineering') {
     run.scrap += 2 + tier;
-    const tuned = run.towers.slice(0, 2 + Math.floor(tier / 2));
-    for (const tower of tuned) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + tier);
-      tower.cooldown = Math.min(tower.cooldown, 0);
-      if (tier >= 2) {
-        tower.level += 1;
-      }
-      if (tier >= 3) {
-        const branchCandidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
-        const branch = branchCandidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
-        tower.branches[branch] += 1;
-      }
-    }
-    if (tuned.length > 0) {
-      run.stats.towersUpgraded += tuned.length;
-      addImpact(run, gridToWorld(tuned[0]), 'shock', `E${tier}`);
-    } else {
-      run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + 2000, rng));
-      addImpact(run, core, 'reward', '+tool');
-    }
+    tuneTowerLine(run, rng, core, 'protocol', tier);
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 6, run.lives + 1 + tier);
     const musterKind: HeroKind =
@@ -1172,9 +996,7 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
           ? 'fieldMechanic'
           : 'kiteRanger';
     musterHero(run, musterKind, tier);
-    for (const hero of run.heroes) {
-      hero.cooldown = Math.min(hero.cooldown, -0.35);
-    }
+    readyHeroes(run, -0.35);
     run.heroDirective = 'guard';
     run.heroDirectiveUntil = Number.POSITIVE_INFINITY;
     addImpact(run, core, 'hero', `C${tier}`);
@@ -1221,8 +1043,7 @@ function applyAxisFocusWaveStart(run: RunState, rng: Rng): void {
   const core = gridToWorld(CORE_CELL);
 
   if (axis === 'fieldcraft') {
-    const pathIndex = Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
-    const position = gridToWorld(PATH[pathIndex]);
+    const position = gridToWorld(PATH[interiorPathIndex(rng)]);
     run.charge += power;
     paintFieldCircle(run, position, fieldRadius(run, 0.62 + power * 0.05), MAT.OIL, 76, FLAG.PRESSURIZED | FLAG.PLAYER_OWNED);
     if (power >= 2) {
@@ -1235,28 +1056,14 @@ function applyAxisFocusWaveStart(run: RunState, rng: Rng): void {
     logPhysics(run, `${AXIS_FOCUS_DEFS.fieldcraft.name} primed the lane before the wave.`);
   } else if (axis === 'engineering') {
     run.scrap += Math.max(1, Math.floor(power / 2));
-    const tuned = run.towers.slice(0, 1 + Math.floor(power / 2));
-    for (const tower of tuned) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + power);
-      tower.cooldown = Math.min(tower.cooldown, 0);
-      if (power >= 3) tower.level += 1;
-    }
-    if (tuned.length > 0) {
-      run.stats.towersUpgraded += tuned.length;
-      addImpact(run, gridToWorld(tuned[0]), 'shock', `E${power}`);
-    } else {
-      run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + 4000, rng));
-      addImpact(run, core, 'reward', '+tool');
-    }
+    tuneTowerLine(run, rng, core, 'focus', power);
     log(run, `${AXIS_FOCUS_DEFS.engineering.name} tuned the line before the wave.`);
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 6, run.lives + 1 + Math.floor(power / 2));
     if (power >= 3 && run.heroes.length === 0) {
       musterHero(run, 'kiteRanger', coreAxisProtocolTier(run, 'command'));
     }
-    for (const hero of run.heroes) {
-      hero.cooldown = Math.min(hero.cooldown, -0.25);
-    }
+    readyHeroes(run, -0.25);
     run.heroDirective = 'guard';
     run.heroDirectiveUntil = Math.max(run.heroDirectiveUntil, run.time + 10 + power * 2);
     addImpact(run, core, 'hero', `C${power}`);
@@ -1289,9 +1096,7 @@ function completeAxisTrial(run: RunState): void {
     run.charge += 2;
   } else if (trial.axis === 'engineering') {
     run.scrap += 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5);
-    }
+    buffTowers(run, run.time + 5);
   } else if (trial.axis === 'command') {
     run.lives = Math.min(run.baseLives + 4, run.lives + 1);
     if (run.heroes.length > 0) {
@@ -1311,7 +1116,7 @@ function completeAxisTrial(run: RunState): void {
 function applyAxisTrialWaveStart(run: RunState, rng: Rng): void {
   if (!run.activeTrial) return;
   const trial = AXIS_TRIAL_DEFS[run.activeTrial];
-  const pathIndex = Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
+  const pathIndex = interiorPathIndex(rng);
   const point = PATH[pathIndex];
   const world = gridToWorld(point);
 
@@ -1340,7 +1145,8 @@ function applyAxisTrialWaveStart(run: RunState, rng: Rng): void {
 function createAxisDirectives(coreAxes: Record<CoreAxisId, number>): AxisDirectiveState[] {
   return CORE_AXIS_IDS.map((axis) => {
     const rankPressure = Math.min(3, Math.floor((coreAxes[axis] ?? 0) / 2));
-    const directive = (base: number, name: string, description: string, reward: string): AxisDirectiveState => ({
+    const [base, name, description, reward] = tracks[axis].directive;
+    return {
       axis,
       name: `${CORE_AXIS_DEFS[axis].name}: ${name}`,
       description,
@@ -1348,18 +1154,7 @@ function createAxisDirectives(coreAxes: Record<CoreAxisId, number>): AxisDirecti
       progress: 0,
       target: base + rankPressure,
       completed: false,
-    });
-
-    switch (axis) {
-      case 'fieldcraft':
-        return directive(3, 'Shape the Field', 'Play field cards or trigger material reactions.', '+2 charge');
-      case 'engineering':
-        return directive(2, 'Build the Line', 'Build, branch, tune, or install structures.', '+3 scrap and tower tune');
-      case 'command':
-        return directive(3, 'Direct the Crew', 'Recruit heroes, issue commands, or take routes.', '+1 relay life');
-      case 'archive':
-        return directive(2, 'Read the Pattern', 'Claim rewards and choose route nodes.', '+1 energy and relic-scout');
-    }
+    };
   });
 }
 
@@ -1389,9 +1184,7 @@ function grantAxisDirectiveReward(run: RunState, directive: AxisDirectiveState, 
     addImpact(run, origin, 'shock', '+2');
   } else if (directive.axis === 'engineering') {
     run.scrap += 3;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 4);
-    }
+    buffTowers(run, run.time + 4);
     addImpact(run, origin, 'reward', '+3');
   } else if (directive.axis === 'command') {
     run.lives = Math.min(run.baseLives + 4, run.lives + 1);
@@ -2376,11 +2169,7 @@ function applyEngineeringProtocolShot(run: RunState, tower: TowerState, target: 
     run.charge += 1;
     run.stats.towersUpgraded += 1;
   }
-  if (tier >= 3) {
-    const branchCandidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
-    const branch = branchCandidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
-    tower.branches[branch] += 1;
-  }
+  if (tier >= 3) upgradeWeakestBranch(tower);
 
   addImpact(run, target, 'shock', `E${tier}`);
   logPhysics(run, `${CORE_AXIS_PROTOCOL_DEFS.engineering[tier - 1].name} tuned ${TOWER_DEFS[tower.kind].name} after sustained fire.`);
@@ -3256,9 +3045,7 @@ export class GameModel {
       if (hasAxisResonance(run, 'fieldcraft_command')) {
         run.heroDirective = 'attack';
         run.heroDirectiveUntil = run.phase === 'planning' ? Number.POSITIVE_INFINITY : Math.max(run.heroDirectiveUntil, run.time + 8 + fieldTier);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, -0.2);
-        }
+        readyHeroes(run, -0.2);
         log(run, `${AXIS_RESONANCE_DEFS.fieldcraft_command.name} rallied heroes through the burning line.`);
       }
     } else if (axis === 'engineering') {
@@ -3296,13 +3083,9 @@ export class GameModel {
       run.heroDirective = run.enemies.some((enemy) => enemy.hp > 0) ? 'attack' : 'guard';
       run.heroDirectiveUntil = run.phase === 'planning' ? Number.POSITIVE_INFINITY : Math.max(run.heroDirectiveUntil, run.time + 16 + commandTier * 2);
       run.lives = Math.min(run.baseLives + 5, run.lives + 2 + Math.floor(commandTier / 2));
-      for (const hero of run.heroes) {
-        hero.cooldown = Math.min(hero.cooldown, -0.35);
-      }
+      readyHeroes(run, -0.35);
       if (hasAxisResonance(run, 'engineering_command')) {
-        for (const tower of run.towers) {
-          tower.buffUntil = Math.max(tower.buffUntil, run.time + 8 + commandTier);
-        }
+        buffTowers(run, run.time + 8 + commandTier);
         if (run.towers.length > 0) {
           addImpact(run, gridToWorld(run.towers[0]), 'shock', 'war rig');
         }
@@ -3517,15 +3300,11 @@ export class GameModel {
         run.phase === 'planning' ? Number.POSITIVE_INFINITY : run.time + (surgedAxis === 'command' ? 18 : 12) + (relayGuard ? 4 : 0) + commandProtocol * 2;
       if (surgedAxis === 'command') {
         run.lives = Math.min(run.baseLives + 4, run.lives + 1);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, 0);
-        }
+        readyHeroes(run, 0);
       }
       if (hasAxisKeystone(run, 'command_battleStandard')) {
         run.lives = Math.min(run.baseLives + 5, run.lives + 1);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, -0.2);
-        }
+        readyHeroes(run, -0.2);
       }
       if (relayGuard && run.heroDirective === 'guard') {
         run.lives = Math.min(run.baseLives + 4, run.lives + 1);
