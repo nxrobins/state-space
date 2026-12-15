@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share multiphysics test scenes, thermal cases, finite battery inputs and
+  worker setup across the world and reference suites (#174).
+
 - Share test grid sizes, material profiles, seeded inputs and bonded stone
   rows across the reactive suites while retaining their independent physics checks (#173).
 
