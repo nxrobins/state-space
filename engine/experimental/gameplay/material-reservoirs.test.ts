@@ -1,4 +1,6 @@
-import { inertDriver } from '../../test-support/tactical-driver.js';
+import { expectRollback } from '../../test-support/transaction-checks.js';
+import { beginBranch } from '../../test-support/tactical-fixtures.js';
+import { inertDriver, pausedTick } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
@@ -44,6 +46,10 @@ const extract: MaterialTransferRequest3D = {
   cells: [[1, 1, 1]],
   offset: [2, 0, 0],
 };
+// Keep the caller's order, including duplicate and out-of-bounds coordinates.
+function extractAtX(...xs: number[]): MaterialTransferRequest3D {
+  return { ...extract, cells: xs.map((x) => [x, 1, 1]) };
+}
 function totals(s: { terrain: StructuralSnapshot3D; reservoirs: readonly MaterialReservoir3D[] }) {
   const counts: Record<number, number> = {};
   let energy = 0n,
@@ -58,29 +64,30 @@ function totals(s: { terrain: StructuralSnapshot3D; reservoirs: readonly Materia
   return { counts, energy, volume };
 }
 function mock(
-  source = initial(),
-  policy: TacticalSessionPolicy3D<Game> = {},
-  callbacks: {
+  options: {
+    source?: TacticalSessionInitial3D<Game>;
+    policy?: TacticalSessionPolicy3D<Game>;
     create?: (domain: string | null) => void;
     step?: (s: StructuralSnapshot3D, domain: string | null) => void | Promise<void>;
     close?: (domain: string | null) => void;
   } = {},
 ) {
+  const { source = initial(), policy = {} } = options;
   const steps: { domain: string | null; tick: number }[] = [],
     closed: (string | null)[] = [],
     created: (string | null)[] = [];
   const factory: TacticalSimulationFactory3D = (snapshot, domain) => {
-    callbacks.create?.(domain);
+    options.create?.(domain);
     created.push(domain);
     return inertDriver(snapshot, {
       async step(state) {
         steps.push({ domain, tick: state.tick });
-        if (callbacks.step) await callbacks.step(state, domain);
+        if (options.step) await options.step(state, domain);
         else state.tick++;
       },
       close() {
         closed.push(domain);
-        callbacks.close?.(domain);
+        options.close?.(domain);
       },
     });
   };
@@ -94,9 +101,7 @@ function mock(
 
 describe('conservative reservoirs: real edits, no physical advancement', () => {
   test('hot water and displaced air exchange exactly and return without a fresh seed', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     const receipt = branch.transfer(extract),
       preview = branch.inspect();
     expect(session.snapshot()).toEqual(before);
@@ -133,15 +138,8 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       terrain: world.snapshot(),
       reservoirs: [{ id: 'flask', terrain: flask.snapshot() }],
     });
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
-    branch.transfer({
-      ...extract,
-      cells: [
-        [2, 1, 1],
-        [1, 1, 1],
-      ],
-    });
+    const { before, branch } = beginBranch(session, 0);
+    branch.transfer(extractAtX(2, 1));
     const after = session.commit(branch).snapshot;
     expect(totals(after)).toEqual(totals(before));
     expect(after.reservoirs[0].terrain.structure[43]).toBe(37 | BONDS_3D[1]);
@@ -162,8 +160,7 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       before = session.snapshot();
     for (const request of [extract, { ...extract, anchors: 'release' as const }]) {
       const b = session.branch({ horizonTicks: 0 });
-      expect(() => b.transfer(request)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expectRollback(session, before, () => b.transfer(request));
     }
     const b = session.branch({ horizonTicks: 0 }),
       receipt = b.transfer({ ...extract, anchors: 'release', externalBonds: 'cut' });
@@ -181,9 +178,7 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       flask = volume(8);
     flask.setCell(3, 1, 1, MAT.WATER, 100);
     source.reservoirs = [{ id: 'flask', terrain: flask.snapshot() }];
-    const session = createTacticalSession3D(source),
-      before = session.snapshot(),
-      blocked = session.branch({ horizonTicks: 0 });
+    const { session, before, branch: blocked } = beginBranch(createTacticalSession3D(source), 0);
     expect(() => blocked.transfer(extract)).toThrow(/obstructed/);
     const b = session.branch({ horizonTicks: 0 });
     b.transfer({ ...extract, displacement: 'mobile' });
@@ -203,18 +198,15 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
         flask.setAnchor(3, 1, 1, true);
       }
       source.reservoirs = [{ id: 'flask', terrain: flask.snapshot() }];
-      const session = createTacticalSession3D(source),
-        before = session.snapshot(),
-        b = session.branch({ horizonTicks: 0 });
+      const { session, before, branch: b } = beginBranch(createTacticalSession3D(source), 0);
       expect(() => b.transfer({ ...extract, displacement: 'mobile' })).toThrow(/obstructed/);
       expect(session.snapshot()).toEqual(before);
     }
   });
 
   test('temporary held sources must be released and cannot be displaced as targets', () => {
-    const session = createTacticalSession3D(initial(MAT.STONE)),
-      before = session.snapshot(),
-      held = session.branch({ horizonTicks: 0 });
+    const session = createTacticalSession3D(initial(MAT.STONE));
+    const { before, branch: held } = beginBranch(session, 0);
     held.hold({ id: 'suspension', cells: [[1, 1, 1]], expiresAtTick: 2 });
     expect(() => held.transfer({ ...extract, anchors: 'release' })).toThrow(/Release held matter/);
     expect(session.snapshot()).toEqual(before);
@@ -245,9 +237,7 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       other = volume(8);
     other.setCell(2, 1, 1, MAT.WATER, 180);
     source.reservoirs = [...source.reservoirs!, { id: 'other', terrain: other.snapshot() }];
-    const session = createTacticalSession3D(source),
-      before = session.snapshot(),
-      b = session.branch({ horizonTicks: 0 });
+    const { session, before, branch: b } = beginBranch(createTacticalSession3D(source), 0);
     b.hold({ id: 'slab', cells: [[1, 1, 1]], expiresAtTick: 3 });
     b.transfer({ from: 'other', to: 'flask', cells: [[2, 1, 1]], offset: [1, 0, 0] });
     const after = session.commit(b).snapshot;
@@ -266,21 +256,9 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       { ...extract, cells: [] },
       { ...extract, cells: new Array(1) },
       { ...extract, cells: new Array(65537) },
-      {
-        ...extract,
-        cells: [
-          [1, 1, 1],
-          [1, 1, 1],
-        ],
-      },
+      extractAtX(1, 1),
       { ...extract, cells: [[0, 0, 0]] },
-      {
-        ...extract,
-        cells: [
-          [1, 1, 1],
-          [4, 1, 1],
-        ],
-      },
+      extractAtX(1, 4),
       { ...extract, offset: [7, 0, 0] },
       { ...extract, offset: [0.5, 0, 0] },
       { ...extract, offset: [0, 0] },
@@ -288,9 +266,7 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       { ...extract, extra: true },
     ];
     for (const request of requests) {
-      const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
-        b = session.branch({ horizonTicks: 0 });
+      const { session, before, branch: b } = beginBranch(createTacticalSession3D(initial()), 0);
       b.setGame({ ap: 0, turn: 0 });
       expect(() => b.transfer(request as never)).toThrow();
       expect(b.status).toBe('failed');
@@ -307,24 +283,12 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       b = createTacticalSession3D(source);
     const x = a.branch({ horizonTicks: 0 }),
       y = b.branch({ horizonTicks: 0 });
-    const first = x.transfer({
-        ...extract,
-        cells: [
-          [1, 1, 1],
-          [2, 1, 1],
-        ],
-      }),
-      second = y.transfer({
-        ...extract,
-        cells: [
-          [2, 1, 1],
-          [1, 1, 1],
-        ],
-      });
+    const first = x.transfer(extractAtX(1, 2)),
+      second = y.transfer(extractAtX(2, 1));
     expect(first).toEqual(second);
     const left = a.commit(x),
       right = b.commit(y);
-    // Retained inspection callbacks have different identities; compare their data.
+    // Retained inspection options have different identities; compare their data.
     expect(left.snapshot).toEqual(right.snapshot);
     expect(left.receipt).toEqual(right.receipt);
     expect(left.motion()).toEqual(right.motion());
@@ -390,8 +354,7 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
       { ...saved, reservoirs: [{ ...r, terrain: { ...r.terrain, rulesVersion: 'different' } }] },
     ];
     for (const value of bad) {
-      expect(() => session.restore(value as never)).toThrow();
-      expect(session.snapshot()).toEqual(saved);
+      expectRollback(session, saved, () => session.restore(value as never));
     }
   });
 
@@ -433,14 +396,12 @@ describe('conservative reservoirs: real edits, no physical advancement', () => {
 
   test('game policy and stale revisions prevent otherwise valid material transfers', () => {
     const session = createTacticalSession3D(initial(), {
-        validateGame: ({ game, reservoirs }) => game.ap >= 0 && reservoirs.length === 1,
-      }),
-      before = session.snapshot();
-    const bad = session.branch({ horizonTicks: 0 });
+      validateGame: ({ game, reservoirs }) => game.ap >= 0 && reservoirs.length === 1,
+    });
+    const { before, branch: bad } = beginBranch(session, 0);
     bad.transfer(extract);
     bad.setGame({ ap: -1, turn: 0 });
-    expect(() => session.commit(bad)).toThrow(/policy/);
-    expect(session.snapshot()).toEqual(before);
+    expectRollback(session, before, () => session.commit(bad), /policy/);
     const stale = session.branch({ horizonTicks: 0 }),
       winner = session.branch({ horizonTicks: 0 });
     stale.transfer(extract);
@@ -460,15 +421,17 @@ describe('reservoir tick protocol: inert drivers only', () => {
     second.tick = 7;
     source.reservoirs = [{ id: 'z-last', terrain: second }, ...source.reservoirs!];
     const boundaries: number[][] = [],
-      { session, steps, closed } = mock(source, {
-        reduceTick: ({ game, terrain, reservoirs, tick }) => {
-          boundaries.push([tick, terrain.tick, ...reservoirs.map((r) => r.terrain.tick)]);
-          reservoirs[0].terrain.energyQ[0] = 0;
-          return { ...game, turn: game.turn + 1 };
+      { session, steps, closed } = mock({
+        source,
+        policy: {
+          reduceTick: ({ game, terrain, reservoirs, tick }) => {
+            boundaries.push([tick, terrain.tick, ...reservoirs.map((r) => r.terrain.tick)]);
+            reservoirs[0].terrain.energyQ[0] = 0;
+            return { ...game, turn: game.turn + 1 };
+          },
         },
       });
-    const before = session.snapshot(),
-      b = session.branch({ horizonTicks: 2 });
+    const { before, branch: b } = beginBranch(session, 2);
     b.transfer(extract);
     await b.advance(2);
     expect(session.snapshot()).toEqual(before);
@@ -493,18 +456,14 @@ describe('reservoir tick protocol: inert drivers only', () => {
 
   test('a reservoir step failure cannot publish the already-advanced main world', async () => {
     const reduced = vi.fn(({ game }: { game: Game }) => game),
-      { session, closed, steps } = mock(
-        initial(),
-        { reduceTick: reduced },
-        {
-          step(s, domain) {
-            if (domain) throw Error('storage solve failure');
-            s.tick++;
-          },
+      { session, closed, steps } = mock({
+        policy: { reduceTick: reduced },
+        step(s, domain) {
+          if (domain) throw Error('storage solve failure');
+          s.tick++;
         },
-      );
-    const before = session.snapshot(),
-      b = session.branch({ horizonTicks: 1 });
+      });
+    const { before, branch: b } = beginBranch(session, 1);
     b.transfer(extract);
     b.setGame({ ap: 0, turn: 0 });
     await expect(b.advance(1)).rejects.toThrow(/storage solve/);
@@ -517,17 +476,12 @@ describe('reservoir tick protocol: inert drivers only', () => {
   });
 
   test('partial driver creation failure closes previously created domains', async () => {
-    const { session, closed, steps } = mock(
-        initial(),
-        {},
-        {
-          create(domain) {
-            if (domain) throw Error('storage creation failure');
-          },
-        },
-      ),
-      before = session.snapshot(),
-      b = session.branch({ horizonTicks: 1 });
+    const { session, closed, steps } = mock({
+      create(domain) {
+        if (domain) throw Error('storage creation failure');
+      },
+    });
+    const { before, branch: b } = beginBranch(session, 1);
     await expect(b.advance(1)).rejects.toThrow(/storage creation/);
     expect(closed).toEqual([null]);
     expect(steps).toEqual([]);
@@ -535,17 +489,12 @@ describe('reservoir tick protocol: inert drivers only', () => {
   });
 
   test('cleanup visits every driver even when a reservoir close fails', async () => {
-    const { session, closed } = mock(
-        initial(),
-        {},
-        {
-          close(domain) {
-            if (domain) throw Error('storage close failure');
-          },
-        },
-      ),
-      before = session.snapshot(),
-      b = session.branch({ horizonTicks: 1 });
+    const { session, closed } = mock({
+      close(domain) {
+        if (domain) throw Error('storage close failure');
+      },
+    });
+    const { before, branch: b } = beginBranch(session, 1);
     await expect(b.advance(1)).rejects.toThrow(/cleanup/);
     expect(closed).toEqual(['flask', null]);
     expect(session.snapshot()).toEqual(before);
@@ -554,22 +503,17 @@ describe('reservoir tick protocol: inert drivers only', () => {
   test.each(['tick', 'energy', 'geometry'] as const)(
     'invalid reservoir %s output rejects the whole tick',
     async (problem) => {
-      const { session, closed } = mock(
-          initial(),
-          {},
-          {
-            step(s, domain) {
-              s.tick++;
-              if (domain) {
-                if (problem === 'tick') s.tick++;
-                if (problem === 'energy') s.energyQ[0]++;
-                if (problem === 'geometry') s.chunkSize = 8;
-              }
-            },
-          },
-        ),
-        before = session.snapshot(),
-        b = session.branch({ horizonTicks: 1 });
+      const { session, closed } = mock({
+        step(s, domain) {
+          s.tick++;
+          if (domain) {
+            if (problem === 'tick') s.tick++;
+            if (problem === 'energy') s.energyQ[0]++;
+            if (problem === 'geometry') s.chunkSize = 8;
+          }
+        },
+      });
+      const { before, branch: b } = beginBranch(session, 1);
       await expect(b.advance(1)).rejects.toThrow();
       expect(closed).toEqual(['flask', null]);
       expect(session.snapshot()).toEqual(before);
@@ -577,43 +521,30 @@ describe('reservoir tick protocol: inert drivers only', () => {
   );
 
   test('discard during a reservoir tick waits for cleanup and publishes no partial boundary', async () => {
-    let entered!: () => void, release!: () => void;
-    const waiting = new Promise<void>((r) => {
-        entered = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
-    const { session, closed } = mock(
-      initial(),
-      {},
-      {
-        async step(s, domain) {
-          if (domain) {
-            entered();
-            await gate;
-          }
-          s.tick++;
-        },
+    const pause = pausedTick();
+    const { session, closed, steps } = mock({
+      async step(s, domain) {
+        if (domain) await pause.wait();
+        s.tick++;
       },
-    );
-    const before = session.snapshot(),
-      b = session.branch({ horizonTicks: 2 });
+    });
+    const { before, branch: b } = beginBranch(session, 2);
     b.transfer(extract);
     const pending = b.advance(2);
-    await waiting;
+    await pause.entered;
+    expect(steps.map((step) => step.domain)).toEqual([null, 'flask']);
     expect(b.progress.inFlightCompletedTicks).toBe(0);
     b.discard();
     expect(closed).toEqual([]);
-    release();
+    pause.release();
     await expect(pending).rejects.toThrow(/discarded/);
     expect(closed).toEqual(['flask', null]);
     expect(session.snapshot()).toEqual(before);
   });
 
   test('mock snapshot continuation matches uninterrupted domain state across odd ticks', async () => {
-    const a = mock(initial(), { reduceTick: ({ game }) => ({ ...game, turn: game.turn + 1 }) }),
-      b = mock(initial(), { reduceTick: ({ game }) => ({ ...game, turn: game.turn + 1 }) });
+    const a = mock({ policy: { reduceTick: ({ game }) => ({ ...game, turn: game.turn + 1 }) } }),
+      b = mock({ policy: { reduceTick: ({ game }) => ({ ...game, turn: game.turn + 1 }) } });
     for (const { session } of [a, b]) {
       const edit = session.branch({ horizonTicks: 0 });
       edit.transfer(extract);

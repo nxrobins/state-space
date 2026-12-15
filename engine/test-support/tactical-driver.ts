@@ -1,4 +1,5 @@
 /** Inert tactical drivers own their loaded state and expose the live clone to the session. */
+import { deferred } from './async-fixture.js';
 import { vi } from 'vitest';
 import type { StructuralSnapshot3D } from '../experimental/structural/structural-world-core.js';
 import type { TacticalSimulationFactory3D } from '../experimental/tactical/tactical-session-core.js';
@@ -43,4 +44,24 @@ export function previewDrivers(overrides: Hooks) {
     });
   };
   return { made, stepped, closed, factory };
+}
+
+// Signal entry synchronously and let the test decide when this tick may finish.
+// Reservoir tests wait only on the selected domain.
+export function pausedTick() {
+  const entered = deferred(),
+    gate = deferred();
+  function wait() {
+    entered.resolve();
+    return gate.promise;
+  }
+  return {
+    entered: entered.promise,
+    release: gate.resolve,
+    wait,
+    async step(state: StructuralSnapshot3D) {
+      await wait();
+      state.tick++;
+    },
+  };
 }

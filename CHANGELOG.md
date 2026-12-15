@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share tactical branch setup, paused driver steps and rollback checks in
+  gameplay and session tests (#187).
 - Share geometry batches, malformed input checks and reactive preview setup in
   worker contract tests (#186).
 
