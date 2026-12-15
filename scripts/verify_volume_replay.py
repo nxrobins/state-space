@@ -13,6 +13,11 @@ import time
 import uuid
 from pathlib import Path
 
+M3_WORLD_SOURCES = (
+    'engine/experimental/volume/world-core.ts',
+    'engine/experimental/volume/chunk-operations.ts',
+)
+
 
 def _sources(root, stage, expected):
     if stage == 'm1':
@@ -27,16 +32,28 @@ def _sources(root, stage, expected):
     if stage == 'm3':
         paths += ['scripts/verify_volume_m3.mjs', 'examples/cavern/game.js',
                   'dist/sdk/state-space-world.js', 'engine/experimental/world.ts',
-                  'engine/experimental/volume/world-core.ts', 'examples/cavern/scene.js']
+                  *M3_WORLD_SOURCES, 'examples/cavern/scene.js']
     else:
         paths += ['scripts/verify_volume_m2.mjs', 'examples/first-person/game.js',
                   'examples/volume-lab/scenes.js', 'examples/first-person/scene.js']
-    reference = {p: expected['sourceHashes'][p] for p in paths}
-    if not all(hashlib.sha256((root / p).read_bytes()).hexdigest() == h for p, h in reference.items()):
-        raise ValueError('CPU reference inputs changed; regenerate the Node reference.')
+    recorded = expected.get('sourceHashes')
+    if not isinstance(recorded, dict):
+        raise ValueError('Missing source hashes. Regenerate the Node reference.')
+    reference = {p: recorded.get(p) for p in paths}
+    for path, digest in reference.items():
+        source = root / path
+        if not digest or not source.is_file():
+            raise ValueError(f'Missing CPU reference input or hash ({path}). Regenerate the Node reference.')
+        if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+            raise ValueError('CPU reference inputs changed; regenerate the Node reference.')
+    # Keep the verified CPU hashes through both unchanged() checks. Re-reading
+    # them here could silently accept a change between validation and capture.
+    current = reference.copy()
     # Older Node receipts predate this driver. Bind it to every new browser receipt.
-    current = dict.fromkeys([*expected['sourceHashes'], 'scripts/verify_volume_replay.py'])
-    return {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in current}, reference
+    for path in [*recorded, 'scripts/verify_volume_replay.py']:
+        if path not in current:
+            current[path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
+    return current, reference
 
 
 def _compare_frames(stage, frames, expected, root):

@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-12)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-13)
 
 ### Added
 
@@ -270,6 +270,9 @@ date of the last change in the section.
   (#115, #116, #117).
 
 ### Fixed
+
+- Bind Cavern replay and edit checks to the shared chunk operations introduced
+  in #175. Reject missing or stale CPU inputs before browser startup (#185).
 
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence
