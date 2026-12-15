@@ -1,7 +1,6 @@
 /** Disposable executed-command paths. Only the session coordinator binds provenance. */
-import { reactiveFields3D, reactiveInteger3D } from './reactive-registry.js';
+import { movementBoundary3D, commandObservations3D } from './reactive-motion.js';
 import {
-  reactiveGeometrySource3D,
   type ReactiveGameplayGeometry3D,
   type ReactiveGeometryStamp3D,
 } from './reactive-geometry.js';
@@ -35,26 +34,15 @@ export type ReactiveTranslationMovement3D = {
   to: Readonly<ReactiveGeometryStamp3D>;
   paths: ReactiveTranslationPaths3D;
 };
-type Bound = {
-  before: object;
-  after: object;
-  from: Readonly<ReactiveGeometryStamp3D>;
-  to: Readonly<ReactiveGeometryStamp3D>;
-  paths: ReactiveTranslationPaths3D;
-};
-const observations = new WeakMap<ReactiveTranslationMovement3D, Bound>();
+const observations = commandObservations3D<ReactiveTranslationPaths3D>(
+  'translation',
+  REACTIVE_TRANSLATION_MOTION_LIMITS_3D,
+);
 export function reactiveTranslationMovementSource3D(value: ReactiveTranslationMovement3D) {
-  const source = observations.get(value);
-  if (!source) throw Error('Expected a live reactive translation observation.');
-  return source;
+  return observations.read(value);
 }
 export function readReactiveTranslationCapture3D(raw: ReactiveTranslationCaptureOptions3D) {
-  reactiveFields3D(raw, [], ['maxEntries']);
-  return {
-    maxEntries: Object.hasOwn(raw, 'maxEntries')
-      ? reactiveInteger3D(raw.maxEntries, 0, REACTIVE_TRANSLATION_MOTION_LIMITS_3D.entries)
-      : REACTIVE_TRANSLATION_MOTION_LIMITS_3D.defaultEntries,
-  };
+  return observations.capture(raw);
 }
 /** Internal expansion of an already executed, validated receipt, never a proposed route. */
 export function createReactiveTranslationMovementAccess3D(
@@ -63,22 +51,9 @@ export function createReactiveTranslationMovementAccess3D(
   receipt: ReactiveTranslationReceipt3D,
   options: { maxEntries: number } | null,
 ): () => ReactiveTranslationMovement3D {
-  const a = reactiveGeometrySource3D(before),
-    b = reactiveGeometrySource3D(after),
-    from = before.stamp,
-    to = after.stamp;
+  const boundary = movementBoundary3D(before, after, 'translation');
+  const { a, b, from } = boundary;
   if (
-    from.kind !== 'preview' ||
-    to.kind !== 'preview' ||
-    from.domain !== to.domain ||
-    from.tick !== to.tick ||
-    from.branchId !== to.branchId ||
-    from.completedCommands + 1 !== to.completedCommands ||
-    from.completedTicks !== to.completedTicks ||
-    from.horizonTicks !== to.horizonTicks ||
-    JSON.stringify(from.base) !== JSON.stringify(to.base) ||
-    from.worldRulesVersion !== to.worldRulesVersion ||
-    a.shape.some((v, i) => v !== b.shape[i]) ||
     receipt.rulesVersion !== REACTIVE_TRANSLATION_RULES_3D ||
     receipt.materialCatalogHash !== from.base.materialCatalogHash ||
     receipt.tick !== from.tick ||
@@ -167,16 +142,10 @@ export function createReactiveTranslationMovementAccess3D(
       }
     }
   }
-  const source: Bound = { before: a.token, after: b.token, from, to, paths };
-  return () => {
-    const value: ReactiveTranslationMovement3D = {
-      rulesVersion: REACTIVE_TRANSLATION_MOTION_RULES_3D,
-      scope: 'reactive-translation-domain',
-      from,
-      to,
-      paths: structuredClone(paths),
-    };
-    observations.set(value, source);
-    return value;
-  };
+  return observations.bind(
+    boundary,
+    REACTIVE_TRANSLATION_MOTION_RULES_3D,
+    'reactive-translation-domain',
+    paths,
+  );
 }

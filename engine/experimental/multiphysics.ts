@@ -33,13 +33,7 @@ export {
   type AssemblyMotion3D,
   type ParcelConservation3D,
 } from './multiphysics/conservation.js';
-export {
-  CIRCUIT_REFERENCE_LIMITS_3D,
-  solveReferenceCircuit3D,
-  type ResistiveConnection3D,
-  type CircuitReferenceInput3D,
-  type CircuitReferenceResult3D,
-} from './multiphysics/circuit-reference.js';
+export * from './multiphysics/circuit-reference.js';
 export {
   MULTIPHYSICS_PROFILE_VERSION_3D,
   createMultiphysicsProfiles3D,
@@ -78,15 +72,7 @@ export {
   type PhysicalBattery3D,
   type BatteryCore3D,
 } from './multiphysics/battery.js';
-export {
-  createMultiphysicsWorld3D,
-  type MultiphysicsEdit3D,
-  type MultiphysicsEditReceipt3D,
-  type MultiphysicsPreviewResult3D,
-  type MultiphysicsPreviewProgress3D,
-  type MultiphysicsPreview3D,
-  type MultiphysicsWorld3D,
-} from './multiphysics/world.js';
+export * from './multiphysics/world.js';
 export {
   MULTIPHYSICS_TICK_LIMITS_3D,
   createMultiphysicsTickJob3D,
@@ -95,12 +81,7 @@ export {
   type MultiphysicsTickResult3D,
   type MultiphysicsTickJob3D,
 } from './multiphysics/world-tick.js';
-export {
-  createMultiphysicsDemonstration3D,
-  createMultiphysicsTimedCup3D,
-  createMultiphysicsResolvedTank3D,
-  type MultiphysicsDemonstration3D,
-} from './multiphysics/demonstrations.js';
+export * from './multiphysics/demonstrations.js';
 export {
   MULTIPHYSICS_WORKER_PROTOCOL_3D,
   MULTIPHYSICS_WORKER_BOOTSTRAP_3D,
@@ -109,15 +90,5 @@ export {
   type MultiphysicsTaskScheduler3D,
 } from './multiphysics/worker-wire.js';
 export { createMultiphysicsWorkerHost3D } from './multiphysics/worker-host.js';
-export {
-  serveMultiphysicsWorker3D,
-  type MultiphysicsWorkerEndpoint3D,
-} from './multiphysics/worker-serve.js';
-export {
-  createMultiphysicsWorkerClient3D,
-  multiphysicsBrowserWorkerTransport3D,
-  startMultiphysicsWorker3D,
-  type MultiphysicsWorkerClient3D,
-  type MultiphysicsWorkerState3D,
-  type MultiphysicsWorkerPreview3D,
-} from './multiphysics/worker-client.js';
+export * from './multiphysics/worker-serve.js';
+export * from './multiphysics/worker-client.js';

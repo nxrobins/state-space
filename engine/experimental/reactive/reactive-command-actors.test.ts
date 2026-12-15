@@ -1,12 +1,19 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import {
+  liftAndTurn,
+  outAndBack,
+  turnFromXToZ,
+  twoStepsX,
+} from '../../test-support/translation-routes.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { createReactiveTranslationMovementAccess3D as expand } from './reactive-translation-motion.js';
 /** Tiny executed-command contacts. Native and old M5 stepping remain trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
@@ -28,47 +35,35 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 type V = [number, number, number];
 type Game = { ap: number; turn: number; body: ReactiveBody3D | null };
 type Context = Parameters<NonNullable<ReactiveSessionPolicy3D<Game>['reduceCommand']>>[0];
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
-const place = (
-  x = 2,
-  y = 2,
-  z = 2,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
-const shape = { width: 5, height: 5, depth: 5 },
+const place = fixtures.placement([2, 2, 2], MAT.STONE, 70);
+const shape = cube(5),
   origin = 62;
 const request: ReactiveTranslationRequest3D = { cells: [[2, 2, 2]], path: [[1, 0, 0]] };
+const along = (path: ReactiveTranslationRequest3D['path']) => ({ ...request, path });
 function initial(
   edits: ReactiveMaterialEdit3D[] = [place()],
   dimensions = shape,
 ): ReactiveSessionInitial3D<Game> {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'command-actors',
-    gameRulesVersion: 'command-actors-game-1',
-    domains: domains(r, world(r, edit(r, block(r, dimensions), edits).block)),
-    game: { ap: 2, turn: 0, body: null },
-  };
+  return fixtures.sessionInput(
+    'command-actors',
+    'command-actors-game-1',
+    domains(r, fixtures.world(r, dimensions, edits)),
+    { ap: 2, turn: 0, body: null },
+  );
 }
 function finish(b: ReactiveBranch3D<Game>) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny command bound');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny command bound');
 }
 const move = (req = request): ReactiveSessionCommand3D<Game> => {
   expect(req.path.length).toBeLessThanOrEqual(8);
-  return { kind: 'translate', domain: null, request: req };
+  return fixtures.worldTranslation(req);
 };
 function fixture(
   edits = [place()],
@@ -125,13 +120,20 @@ function gameSession(edits = [place()], custom = policy) {
   return session(r, input, custom);
 }
 
+function paidTranslation(s: ReturnType<typeof gameSession>, ap: number) {
+  const before = s.snapshot(),
+    b = s.branch({ horizonTicks: 0, translation: {} });
+  b.enqueue({ kind: 'game', game: { ...before.game, ap } });
+  return { before, b };
+}
+
 describe('reactive controlled material and actors', () => {
   test('all six cardinal directions carry grounded actors and preserve their cadence', () => {
     for (const axis of [0, 1, 2])
       for (const sign of [-1, 1]) {
         const delta: V = [0, 0, 0];
         delta[axis] = sign;
-        const f = fixture(undefined, { ...request, path: [delta] }),
+        const f = fixture(undefined, along([delta])),
           input = f.make(),
           out = f.context.resolve(input);
         expect(out.status).toBe('resolved');
@@ -152,7 +154,7 @@ describe('reactive controlled material and actors', () => {
           min = vec(2.25, 2.25, 2.25);
         delta[axis] = sign;
         min[axis] += sign * Q;
-        const f = fixture(undefined, { ...request, path: [delta] }),
+        const f = fixture(undefined, along([delta])),
           out = f.context.resolve(f.make(min));
         expect(out.status).toBe('resolved');
         expect(out.movedQ[axis]).toBe(sign * Q * 0.75);
@@ -161,28 +163,16 @@ describe('reactive controlled material and actors', () => {
       }
   });
   test('multi-axis carry tracks the original selected support across each real pass', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
-      }),
+    const f = fixture(undefined, along(liftAndTurn())),
       out = f.context.resolve(f.make());
     expect(out.status).toBe('resolved');
     expect(out.movedQ).toEqual([Q, -Q, Q]);
+    recordComparison('translation-multiple-axes', [f.movement, out]);
     expect(out.throughPass).toBe(2);
     expect(out.carries.map((c) => c.origins)).toEqual([[origin], [origin], [origin]]);
   });
   test('an out-and-back route retains transient carry and pushes despite equal terrain', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
-      }),
+    const f = fixture(undefined, along(outAndBack())),
       input = f.make(),
       out = f.context.resolve(input);
     expect(out.body).toEqual(input);
@@ -204,7 +194,7 @@ describe('reactive controlled material and actors', () => {
     expect(out.carries[0].origins).toEqual([62, 63]);
   });
   test('a stationary support vetoes carry while the surviving floor retains footing', () => {
-    const f = fixture([place(), place(3)], { ...request, path: [[-1, 0, 0]] }),
+    const f = fixture([place(), place(3)], along([[-1, 0, 0]])),
       out = f.context.resolve(f.make(vec(2.5, 1.5, 2.25), vec(1, 0.5, 0.5)));
     expect(out.movedQ).toEqual([0, 0, 0]);
     expect(out.carries).toEqual([]);
@@ -222,13 +212,7 @@ describe('reactive controlled material and actors', () => {
     }
   });
   test('support arriving underneath an actor can carry on the next complete pass', () => {
-    const f = fixture(undefined, {
-        ...request,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
-      }),
+    const f = fixture(undefined, along(twoStepsX())),
       input = f.make(vec(3.25, 1.5, 2.25)),
       out = f.context.resolve(input);
     expect(input.grounded).toBe(false);
@@ -246,7 +230,7 @@ describe('reactive controlled material and actors', () => {
     expect(out.lostFooting).toBe(true);
   });
   test('a lift beneath a fixed ceiling reports opposed constraints without changing the body', () => {
-    const f = fixture([place(), place(2, 0)], { ...request, path: [[0, -1, 0]] }),
+    const f = fixture([place(), place(2, 0)], along([[0, -1, 0]])),
       input = f.make(),
       out = f.context.resolve(input);
     expect(out.status).toBe('crushed');
@@ -322,12 +306,14 @@ describe('bounded isolated command observations', () => {
       requiresReexecution: true,
     });
     expect(a.b.inspect().state).toEqual(b.b.inspect().state);
+    recordComparison('translation-capture-limit', [a.movement, b.movement]);
     expect(b.context.resolve(b.make()).status).toBe('incomplete');
   });
   test('disabled capture is explicit and cannot masquerade as an empty safe path', () => {
     const f = fixture(undefined, undefined, {}),
       input = f.make();
     expect(f.movement.paths.status).toBe('disabled');
+    recordComparison('translation-disabled', f.movement);
     expect(f.context.resolve(input)).toMatchObject({
       status: 'incomplete',
       reason: 'missing-paths',
@@ -348,13 +334,7 @@ describe('bounded isolated command observations', () => {
       contacts: [],
       movedQ: [0, 0, 0],
     });
-    const twice = fixture(undefined, {
-        ...request,
-        path: [
-          [1, 0, 0],
-          [0, 0, 1],
-        ],
-      }),
+    const twice = fixture(undefined, along(turnFromXToZ())),
       actor = twice.make();
     expect(twice.context.resolve(actor, { maxCarryEntries: 3 })).toMatchObject({
       status: 'incomplete',
@@ -415,6 +395,21 @@ describe('bounded isolated command observations', () => {
     finish(b);
     expect(b.lastTranslation()!.paths.status).toBe('complete');
   });
+  test('translation checks boundary identity before charging for optional path detail', () => {
+    const f = fixture(),
+      { receipt } = f.c;
+    if (!('value' in receipt) || !('steps' in receipt.value)) throw Error('Missing translation');
+    const bad = receipt.value;
+    bad.steps[0].selectedSources[0]++;
+    expect(() => expand(f.before, f.after, bad, { maxEntries: 4 })).toThrow(
+      new Error('Reactive selected origin differs.'),
+    );
+    expect(expand(f.before, f.after, bad, null)().paths.status).toBe('disabled');
+    expect(expand(f.before, f.after, bad, { maxEntries: 3 })().paths.status).toBe('overflow');
+    expect(() => expand(f.before, f.after, { ...bad, tick: bad.tick + 1 }, null)).toThrow(
+      new Error('Reactive translation boundaries differ.'),
+    );
+  });
   test('clones foreign boundaries and foreign domains cannot forge observation provenance', () => {
     const a = fixture(),
       b = fixture();
@@ -445,7 +440,7 @@ describe('bounded isolated command observations', () => {
       expected = f.context.resolve(input);
     f.b.discard();
     const next = f.s.branch({ horizonTicks: 0 });
-    next.enqueue({ kind: 'edit', domain: null, edits: [place(3, 1)] });
+    next.enqueue(fixtures.worldEdit(place(3, 1)));
     finish(next);
     f.s.commit(next);
     expect(displace(f.c.beforeQueries(), f.c.queries(), f.c.translation()!).resolve(input)).toEqual(
@@ -518,6 +513,7 @@ describe('bounded isolated command observations', () => {
           dimensions,
         ),
         saved = f.b.inspect().state.domains.world.block;
+      recordComparison(`translation-cut-${axis}`, [f.movement, saved]);
       expect(f.movement.paths.status).toBe('complete');
       expect(saved.structure[0] & BONDS_3D[axis * 2 + 1]).toBe(0);
       expect(saved.structure[2] & ANCHOR_3D).toBe(0);
@@ -548,9 +544,9 @@ describe('atomic command policy and continuation', () => {
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('all command kinds invoke policy once and transfer provides no invented translation', () => {
-    const input = initial([place(1, 1, 0)], { width: 4, height: 4, depth: 1 });
+    const input = initial([place(1, 1, 0)], gridSize(4, 4, 1));
     input.domains = domains(r, input.domains.world, [
-      { id: 'flask', world: world(r, block(r, { width: 4, height: 4, depth: 1 })) },
+      { id: 'flask', world: world(r, block(r, gridSize(4, 4, 1))) },
     ]);
     const seen: string[] = [],
       s = session(r, input, {
@@ -565,24 +561,11 @@ describe('atomic command policy and continuation', () => {
       }),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 1, y: 1, z: 0, energyQ: input.domains.world.block.energyQ[5] + 256 },
-      ],
-    });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 },
-    });
+    b.enqueue(fixtures.worldEnergy(1, 1, 0, input.domains.world.block.energyQ[5] + 256));
+    b.enqueue(fixtures.worldHold({ id: 'lift', cells: [[1, 1, 0]], expiresAtTick: 3 }));
     b.enqueue({ kind: 'releaseHold', domain: null, id: 'lift' });
     b.enqueue(move({ cells: [[1, 1, 0]], path: [[1, 0, 0]] }));
-    b.enqueue({
-      kind: 'transfer',
-      request: { from: null, to: 'flask', cells: [[2, 1, 0]], offset: [0, 0, 0] },
-    });
+    b.enqueue(fixtures.storeInFlask([[2, 1, 0]]));
     finish(b);
     const out = s.commit(b);
     expect(seen).toEqual(['game', 'edit', 'hold', 'releaseHold', 'translate', 'transfer']);
@@ -614,14 +597,8 @@ describe('atomic command policy and continuation', () => {
       balance = s.energyBalance(),
       b = s.branch({ horizonTicks: 0, translation: {} });
     b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 2, y: 2, z: 2, energyQ: before.domains.world.block.energyQ[62] + 256 },
-      ],
-    });
-    b.enqueue(move({ ...request, path: [[0, -1, 0]] }));
+    b.enqueue(fixtures.worldEnergy(2, 2, 2, before.domains.world.block.energyQ[62] + 256));
+    b.enqueue(move(along([[0, -1, 0]])));
     expect(() => finish(b)).toThrow(/crushed/);
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -682,45 +659,28 @@ describe('atomic command policy and continuation', () => {
   });
   test('cancelling a partially executed path retains every committed coordinate and ledger', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue(
-      move({
-        ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
-      }),
-    );
+      { before, b } = paidTranslation(s, 1);
+    b.enqueue(move(along(outAndBack())));
     b.advance(1);
     b.advance(1);
     b.advance(1);
     expect(b.progress().completedCommands).toBe(1);
     expect(b.discard()).toBe(true);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('translation-cancel', s.snapshot());
     expect(() => b.lastTranslation()).toThrow();
   });
   test('held cells cannot translate or publish prior game costs', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 },
-    });
+      { before, b } = paidTranslation(s, 1);
+    b.enqueue(fixtures.worldHold({ id: 'pin', cells: [[2, 2, 2]], expiresAtTick: 2 }));
     b.enqueue(move());
     expect(() => finish(b)).toThrow(/release the reactive hold/);
     expect(s.snapshot()).toEqual(before);
   });
   test('final game validation and competing commits still govern publication', () => {
     const s = gameSession(),
-      before = s.snapshot(),
-      rejected = s.branch({ horizonTicks: 0, translation: {} });
-    rejected.enqueue({ kind: 'game', game: { ...before.game, ap: -1 } });
+      { before, b: rejected } = paidTranslation(s, -1);
     rejected.enqueue(move());
     expect(() => finish(rejected)).toThrow(/policy/);
     expect(s.snapshot()).toEqual(before);
@@ -739,11 +699,7 @@ describe('atomic command policy and continuation', () => {
     let energyQ = s.snapshot().domains.world.block.energyQ[62];
     for (const amount of [256, 512, -128]) {
       energyQ += amount;
-      b.enqueue({
-        kind: 'edit',
-        domain: null,
-        edits: [{ kind: 'energy', x: 2, y: 2, z: 2, energyQ }],
-      });
+      b.enqueue(fixtures.worldEnergy(2, 2, 2, energyQ));
       b.enqueue({ kind: 'game', game: { ap: 1, turn: 0, body: null } });
     }
     b.enqueue(move());
@@ -760,9 +716,7 @@ describe('atomic command policy and continuation', () => {
         place(2, 2, 2, MAT.STONE, 100),
         { kind: 'integrity', x: 2, y: 2, z: 2, integrity: 73 },
       ]),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0, translation: {} });
-    b.enqueue({ kind: 'game', game: { ...before.game, ap: 1 } });
+      { before, b } = paidTranslation(s, 1);
     b.enqueue(move());
     finish(b);
     expect(s.snapshot()).toEqual(before);
@@ -779,6 +733,7 @@ describe('atomic command policy and continuation', () => {
       owner.commit(next);
     }
     expect(resumed.snapshot()).toEqual(s.snapshot());
+    recordComparison('translation-restart', resumed.snapshot());
     expect(resumed.energyBalance()).toEqual(s.energyBalance());
     expect(s.energyBalance().driftQ).toBe(0n);
   });

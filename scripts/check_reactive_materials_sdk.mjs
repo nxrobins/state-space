@@ -45,6 +45,39 @@ import {
   ANCHOR_3D,
   MAT,
 } from 'state-space-engine/experimental/3d/reactive-materials';
+
+const jsonRoundTrip = (value) => JSON.parse(JSON.stringify(value));
+
+function stagedResult(job, advances) {
+  for (let i = 0; i < advances; i++) {
+    assert.throws(() => job.result());
+    job.advance();
+  }
+  return job.result();
+}
+
+function checkCancellation(job) {
+  assert.equal(job.cancel(), true);
+  assert.throws(() => job.result());
+}
+
+function compareContinuation(live, restored, step) {
+  const first = step(live);
+  const second = step(restored);
+  assert.deepEqual(first, second);
+  return first;
+}
+
+function commitTick(owner, maxCalls) {
+  const candidate = owner.prepareTick();
+  let calls = 0;
+  while (candidate.progress().status === 'running') {
+    if (maxCalls !== undefined) assert.ok(++calls <= maxCalls);
+    candidate.advance(7);
+  }
+  return owner.commitTick(candidate);
+}
+
 export async function checkReactiveMaterialsSdk() {
   const thermal = await createThermalMaterialRegistry3D();
   assert.equal(thermal.material(THERMAL_MAT_3D.WAX).name, 'wax');
@@ -81,13 +114,13 @@ export async function checkReactiveMaterialsSdk() {
   assert.equal(damaged.structure[0], 73 | ANCHOR_3D | BONDS_3D[1]);
   const continued = [{ ...position, kind: 'energy', energyQ: damaged.energyQ[0] + 999 }];
   const restoredRegistry = await createReactiveMaterialRegistry3D(
-    JSON.parse(JSON.stringify(registry.toCatalog())),
+    jsonRoundTrip(registry.toCatalog()),
   );
   assert.equal(restoredRegistry.hash, registry.hash);
   assert.deepEqual(
     editReactiveMaterialBlock3D(
       restoredRegistry,
-      readReactiveMaterialBlock3D(restoredRegistry, JSON.parse(JSON.stringify(damaged))),
+      readReactiveMaterialBlock3D(restoredRegistry, jsonRoundTrip(damaged)),
       continued,
     ),
     editReactiveMaterialBlock3D(registry, damaged, continued),
@@ -99,11 +132,7 @@ export async function checkReactiveMaterialsSdk() {
   assert.deepEqual(replaced.block.structure, [255, 255, 0]);
   const reactionState = createReactiveReactionState3D(registry, damaged, 3),
     reactionJob = createReactiveReactionJob3D(registry, reactionState);
-  for (let i = 0; i < 8; i++) {
-    assert.throws(() => reactionJob.result());
-    reactionJob.advance();
-  }
-  const reaction = reactionJob.result();
+  const reaction = stagedResult(reactionJob, 8);
   assert.equal(reaction.state.cycle, 4);
   assert.equal(reaction.report.reactedPairs.length, 1);
   assert.equal(reaction.report.energy.beforeQ, reaction.report.energy.afterQ);
@@ -111,33 +140,29 @@ export async function checkReactiveMaterialsSdk() {
     reaction,
     advanceReactiveReactions3D(
       restoredRegistry,
-      readReactiveReactionState3D(restoredRegistry, JSON.parse(JSON.stringify(reactionState))),
+      readReactiveReactionState3D(restoredRegistry, jsonRoundTrip(reactionState)),
     ),
   );
   const cancelled = createReactiveReactionJob3D(registry, reactionState);
   cancelled.advance();
-  assert.equal(cancelled.cancel(), true);
-  assert.throws(() => cancelled.result());
+  checkCancellation(cancelled);
   const profile = defaultReactiveMaterialCatalog3D();
   for (const m of profile.propertiesCatalog.materials) m.properties.conductivity = 0;
   const movingRegistry = await createReactiveMaterialRegistry3D(profile);
-  const chamber = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 1, height: 3, depth: 1 }),
-    [{ kind: 'place', x: 0, y: 2, z: 0, material: MAT.WOOD, thermal: 181 }],
-  ).block;
+
+  function scene(width, height, edits) {
+    const block = createReactiveMaterialBlock3D(movingRegistry, { width, height, depth: 1 });
+    return editReactiveMaterialBlock3D(movingRegistry, block, edits).block;
+  }
+
+  const chamber = scene(1, 3, [
+    { kind: 'place', x: 0, y: 2, z: 0, material: MAT.WOOD, thermal: 181 },
+  ]);
   const initial = createReactiveEvolutionState3D(movingRegistry, chamber),
     burned = advanceReactiveEvolution3D(movingRegistry, initial);
-  const restarted = readReactiveEvolutionState3D(
-      movingRegistry,
-      JSON.parse(JSON.stringify(burned.state)),
-    ),
+  const restarted = readReactiveEvolutionState3D(movingRegistry, jsonRoundTrip(burned.state)),
     movingJob = createReactiveEvolutionJob3D(movingRegistry, restarted);
-  for (let i = 0; i < 28; i++) {
-    assert.throws(() => movingJob.result());
-    movingJob.advance();
-  }
-  const smoke = movingJob.result();
+  const smoke = stagedResult(movingJob, 28);
   assert.deepEqual(smoke, advanceReactiveEvolution3D(movingRegistry, burned.state));
   assert.deepEqual(
     smoke.state.block.packedCells.map((v) => v & 255),
@@ -150,18 +175,14 @@ export async function checkReactiveMaterialsSdk() {
   assert.equal(smoke.report.reactions.energy.afterQ, burned.report.reactions.energy.beforeQ);
   const dropped = createReactiveEvolutionJob3D(movingRegistry, initial);
   for (let i = 0; i < 21; i++) dropped.advance();
-  assert.equal(dropped.cancel(), true);
-  assert.throws(() => dropped.result());
-  const slab = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 2, height: 2, depth: 1 }),
-    [
-      { kind: 'place', x: 0, y: 0, z: 0, material: MAT.STONE, thermal: 70 },
-      { kind: 'place', x: 1, y: 0, z: 0, material: MAT.STONE },
-      { kind: 'bond', x: 0, y: 0, z: 0, direction: 1, bonded: true },
-      { kind: 'integrity', x: 0, y: 0, z: 0, integrity: 73 },
-    ],
-  ).block;
+  checkCancellation(dropped);
+
+  const slab = scene(2, 2, [
+    { kind: 'place', x: 0, y: 0, z: 0, material: MAT.STONE, thermal: 70 },
+    { kind: 'place', x: 1, y: 0, z: 0, material: MAT.STONE },
+    { kind: 'bond', x: 0, y: 0, z: 0, direction: 1, bonded: true },
+    { kind: 'integrity', x: 0, y: 0, z: 0, integrity: 73 },
+  ]);
   const structureJob = createReactiveStructureJob3D(movingRegistry, slab);
   while (structureJob.progress().status === 'running') {
     assert.throws(() => structureJob.result());
@@ -171,24 +192,23 @@ export async function checkReactiveMaterialsSdk() {
   assert.deepEqual(structure.report.movingCells, [0, 1]);
   assert.deepEqual(structure.block.structure.slice(2), slab.structure.slice(0, 2));
   assert.equal(structure.report.energy.beforeQ, structure.report.energy.afterQ);
-  const structureRestart = createReactiveStructureJob3D(
-    movingRegistry,
-    JSON.parse(JSON.stringify(slab)),
-  );
+  const structureRestart = createReactiveStructureJob3D(movingRegistry, jsonRoundTrip(slab));
   while (structureRestart.progress().status === 'running') structureRestart.advance(1);
   assert.deepEqual(structureRestart.result(), structure);
   const structureCancelled = createReactiveStructureJob3D(movingRegistry, slab);
   structureCancelled.advance(1);
-  assert.equal(structureCancelled.cancel(), true);
-  assert.throws(() => structureCancelled.result());
-  const mixed = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 2, height: 2, depth: 1 }),
-    [
-      { kind: 'place', x: 0, y: 0, z: 0, material: MAT.STONE },
-      { kind: 'place', x: 1, y: 0, z: 0, material: MAT.WATER, thermal: 40 },
-    ],
-  ).block;
+  checkCancellation(structureCancelled);
+
+  function restartWorld(world, block) {
+    const restored = createReactiveWorld3D(movingRegistry, block);
+    restored.restore(jsonRoundTrip(world.snapshot()));
+    return restored;
+  }
+
+  const mixed = scene(2, 2, [
+    { kind: 'place', x: 0, y: 0, z: 0, material: MAT.STONE },
+    { kind: 'place', x: 1, y: 0, z: 0, material: MAT.WATER, thermal: 40 },
+  ]);
   const liveWorld = createReactiveWorld3D(movingRegistry, mixed),
     tickJob = liveWorld.prepareTick(),
     original = liveWorld.snapshot();
@@ -206,15 +226,8 @@ export async function checkReactiveMaterialsSdk() {
   ]);
   assert.equal(liveWorld.energyBalance().driftQ, 0n);
   assert.throws(() => liveWorld.commitTick(tickJob));
-  const continuedWorld = createReactiveWorld3D(movingRegistry, mixed);
-  continuedWorld.restore(JSON.parse(JSON.stringify(liveWorld.snapshot())));
-  const continuationReports = [];
-  for (const current of [liveWorld, continuedWorld]) {
-    const candidate = current.prepareTick();
-    while (candidate.progress().status === 'running') candidate.advance(7);
-    continuationReports.push(current.commitTick(candidate).report);
-  }
-  assert.deepEqual(continuationReports[0], continuationReports[1]);
+  const continuedWorld = restartWorld(liveWorld, mixed);
+  compareContinuation(liveWorld, continuedWorld, (owner) => commitTick(owner).report);
   assert.deepEqual(liveWorld.snapshot(), continuedWorld.snapshot());
   const stale = liveWorld.prepareTick();
   liveWorld.edit([]);
@@ -240,36 +253,21 @@ export async function checkReactiveMaterialsSdk() {
   assert.deepEqual(translatedWorld.snapshot().block.energyQ.slice(2), slab.energyQ.slice(0, 2));
   assert.throws(() => translatedWorld.commitTick(oldTick), /stale/);
   oldTick.cancel();
-  const translatedRestart = createReactiveWorld3D(movingRegistry, slab);
-  translatedRestart.restore(JSON.parse(JSON.stringify(translatedWorld.snapshot())));
-  const translatedReports = [];
-  for (const current of [translatedWorld, translatedRestart]) {
-    const candidate = current.prepareTick();
-    while (candidate.progress().status === 'running') candidate.advance(7);
-    translatedReports.push(current.commitTick(candidate).report);
-    assert.equal(current.energyBalance().driftQ, 0n);
-  }
-  assert.deepEqual(translatedReports[0], translatedReports[1]);
+  const translatedRestart = restartWorld(translatedWorld, slab);
+  compareContinuation(translatedWorld, translatedRestart, (owner) => {
+    const { report } = commitTick(owner);
+    assert.equal(owner.energyBalance().driftQ, 0n);
+    return report;
+  });
   assert.deepEqual(translatedWorld.snapshot(), translatedRestart.snapshot());
   const heldWorld = createReactiveWorld3D(movingRegistry, slab);
   heldWorld.hold({ id: 'lift', expiresAtTick: 2, cells: [[0, 0, 0]] });
-  const heldStep = (current) => {
-    const candidate = current.prepareTick();
-    let calls = 0;
-    while (candidate.progress().status === 'running') {
-      assert.ok(++calls <= 20 * 4 + 64);
-      candidate.advance(7);
-    }
-    return current.commitTick(candidate).report;
-  };
+  const heldStep = (owner) => commitTick(owner, 20 * 4 + 64).report;
   heldStep(heldWorld);
   assert.deepEqual(heldWorld.snapshot().block, slab);
-  const heldRestart = createReactiveWorld3D(movingRegistry, slab);
-  heldRestart.restore(JSON.parse(JSON.stringify(heldWorld.snapshot())));
+  const heldRestart = restartWorld(heldWorld, slab);
   for (let i = 0; i < 2; i++) {
-    const first = heldStep(heldWorld),
-      second = heldStep(heldRestart);
-    assert.deepEqual(first, second);
+    const first = compareContinuation(heldWorld, heldRestart, heldStep);
     assert.deepEqual(heldWorld.snapshot(), heldRestart.snapshot());
     assert.deepEqual(heldWorld.holds(), []);
     assert.equal(heldWorld.energyBalance().driftQ, 0n);
@@ -315,23 +313,29 @@ export async function checkReactiveMaterialsSdk() {
       savedDomains.world,
       savedDomains.reservoirs,
     );
-  resumedDomains.restore(JSON.parse(JSON.stringify(savedDomains)));
-  const domainReports = [];
-  for (const current of [stored, resumedDomains]) {
-    const candidate = current.prepareTick();
-    let calls = 0;
-    while (candidate.progress().status === 'running') {
-      assert.ok(++calls <= 20 * 8 + 128);
-      candidate.advance(7);
-    }
-    domainReports.push(current.commitTick(candidate).receipt);
-    assert.equal(current.energyBalance().driftQ, 0n);
-  }
-  assert.deepEqual(domainReports[0], domainReports[1]);
+  resumedDomains.restore(jsonRoundTrip(savedDomains));
+  compareContinuation(stored, resumedDomains, (owner) => {
+    const { receipt } = commitTick(owner, 20 * 8 + 128);
+    assert.equal(owner.energyBalance().driftQ, 0n);
+    return receipt;
+  });
   assert.deepEqual(stored.snapshot(), resumedDomains.snapshot());
   assert.equal(stored.tick, 1);
   assert.equal(stored.domain('vault').tick, 1);
   assert.deepEqual(stored.domain('vault').block.structure.slice(2), slab.structure.slice(0, 2));
+
+  function sessionState(worldId, gameRulesVersion, block, game, ...tick) {
+    const world = createReactiveWorldSnapshot3D(movingRegistry, block, ...tick);
+    const domains = createReactiveDomainsSnapshot3D(movingRegistry, world);
+    return { worldId, gameRulesVersion, domains, game };
+  }
+  const openSession = (state, ...policy) =>
+    createReactiveSession3D(movingRegistry, state, ...policy);
+  const translate = (cells, path) => ({
+    kind: 'translate',
+    domain: null,
+    request: { cells, path },
+  });
   const sessionInitial = {
     worldId: 'sdk-chamber',
     gameRulesVersion: 'sdk-ability-1',
@@ -342,7 +346,7 @@ export async function checkReactiveMaterialsSdk() {
     validateGame: (value) => value.game.ap >= 0,
     reduceTick: (value) => ({ ...value.game, turn: value.game.turn + 1 }),
   };
-  const session = createReactiveSession3D(movingRegistry, sessionInitial, policy),
+  const session = openSession(sessionInitial, policy),
     beforeAbility = session.snapshot();
   const stalePreview = session.branch({ horizonTicks: 0 }),
     ability = session.branch({ horizonTicks: 1, motion: { maxEntries: 512 } });
@@ -370,27 +374,25 @@ export async function checkReactiveMaterialsSdk() {
   const sourceQueries = session.queries('vault'),
     sourceBox = { minQ: [0, 0, 0], maxQ: [1024, 1024, 1024] };
   assert.equal(sourceQueries.fit({ box: sourceBox }).blocker.structure, slab.structure[0]);
-  const actorBlock = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 1, height: 4, depth: 1 }),
-    [
-      { kind: 'place', x: 0, y: 2, z: 0, material: MAT.STONE, thermal: 100 },
-      { kind: 'integrity', x: 0, y: 2, z: 0, integrity: 73 },
-    ],
-  ).block;
-  const actorInitial = {
-    worldId: 'sdk-actor',
-    gameRulesVersion: 'sdk-actor-1',
-    domains: createReactiveDomainsSnapshot3D(
-      movingRegistry,
-      createReactiveWorldSnapshot3D(movingRegistry, actorBlock),
-    ),
-    game: { ap: 2 },
-  };
-  const actorBody = createReactiveBody3D(
-    createReactiveSession3D(movingRegistry, actorInitial).queries(),
-    { minQ: [0, 1024, 0], sizeQ: [1024, 1024, 1024], gravityQ: 0 },
-  );
+
+  function finishCommit(owner, branch) {
+    finishPreview(branch);
+    return owner.commit(branch);
+  }
+  function halfCellBody(view, minQ) {
+    return createReactiveBody3D(view, { minQ, sizeQ: [512, 512, 512], gravityQ: 0 });
+  }
+
+  const actorBlock = scene(1, 4, [
+    { kind: 'place', x: 0, y: 2, z: 0, material: MAT.STONE, thermal: 100 },
+    { kind: 'integrity', x: 0, y: 2, z: 0, integrity: 73 },
+  ]);
+  const actorInitial = sessionState('sdk-actor', 'sdk-actor-1', actorBlock, { ap: 2 });
+  const actorBody = createReactiveBody3D(openSession(actorInitial).queries(), {
+    minQ: [0, 1024, 0],
+    sizeQ: [1024, 1024, 1024],
+    gravityQ: 0,
+  });
   const actorStart = { ...actorInitial, game: { ap: 2, body: actorBody } },
     actorPolicy = {
       reduceTick(c) {
@@ -420,66 +422,47 @@ export async function checkReactiveMaterialsSdk() {
         return { ...c.game, body: response.body };
       },
     };
-  const actorSession = createReactiveSession3D(movingRegistry, actorStart, actorPolicy),
+  const actorSession = openSession(actorStart, actorPolicy),
     actorCandidate = actorSession.branch({ horizonTicks: 1, motion: {}, translation: {} });
   actorCandidate.enqueue({ kind: 'game', game: { ...actorStart.game, ap: 1 } });
-  actorCandidate.enqueue({
-    kind: 'translate',
-    domain: null,
-    request: { cells: [[0, 2, 0]], path: [[0, 1, 0]] },
-  });
+  actorCandidate.enqueue(translate([[0, 2, 0]], [[0, 1, 0]]));
   while (actorCandidate.progress().completedCommands < 2) actorCandidate.advance(7);
   assert.deepEqual(actorSession.snapshot().game, actorStart.game);
   for (const key of ['packedCells', 'energyQ', 'structure'])
     assert.equal(actorCandidate.inspect().state.domains.world.block[key][3], actorBlock[key][2]);
   assert.deepEqual(actorCandidate.inspect().state.game.body.minQ, [0, 2048, 0]);
-  finishPreview(actorCandidate);
-  actorSession.commit(actorCandidate);
+  finishCommit(actorSession, actorCandidate);
   assert.equal(actorSession.snapshot().game.ap, 1);
   assert.deepEqual(actorSession.snapshot().game.body.minQ, [0, 2048, 0]);
   assert.equal(actorSession.snapshot().game.body.step, 1);
-  const actorRestart = createReactiveSession3D(movingRegistry, actorStart, actorPolicy);
-  actorRestart.restore(JSON.parse(JSON.stringify(actorSession.snapshot())));
-  const actorResults = [];
-  for (const current of [actorSession, actorRestart]) {
-    const b = current.branch({ horizonTicks: 1, motion: {}, translation: {} });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: { cells: [[0, 3, 0]], path: [[0, -1, 0]] },
-    });
-    finishPreview(b);
-    actorResults.push(current.commit(b));
-  }
-  assert.deepEqual(actorResults[0], actorResults[1]);
+  const actorRestart = openSession(actorStart, actorPolicy);
+  actorRestart.restore(jsonRoundTrip(actorSession.snapshot()));
+  compareContinuation(actorSession, actorRestart, (owner) => {
+    const branch = owner.branch({ horizonTicks: 1, motion: {}, translation: {} });
+    branch.enqueue(translate([[0, 3, 0]], [[0, -1, 0]]));
+    return finishCommit(owner, branch);
+  });
   assert.equal(actorSession.energyBalance().driftQ, 0n);
-  const groupBlock = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 4, height: 4, depth: 1 }),
+
+  const groupBlock = scene(
+    4,
+    4,
     [0, 3].map((x) => ({ kind: 'place', x, y: 2, z: 0, material: MAT.STONE, thermal: 70 })),
-  ).block;
-  const groupInitial = {
-    worldId: 'sdk-group',
-    gameRulesVersion: 'sdk-group-1',
-    domains: createReactiveDomainsSnapshot3D(
-      movingRegistry,
-      createReactiveWorldSnapshot3D(movingRegistry, groupBlock),
-    ),
-    game: { ap: 2, units: [] },
-  };
-  const groupView = createReactiveSession3D(movingRegistry, groupInitial).queries();
+  );
+  const groupInitial = sessionState('sdk-group', 'sdk-group-1', groupBlock, { ap: 2, units: [] });
+  const groupView = openSession(groupInitial).queries();
   groupInitial.game.units = [0, 3].map((x, i) => ({
     id: i ? 'b' : 'a',
-    body: createReactiveBody3D(groupView, {
-      minQ: [x * 1024 + 256, 1536, 256],
-      sizeQ: [512, 512, 512],
-      gravityQ: 0,
-    }),
+    body: halfCellBody(groupView, [x * 1024 + 256, 1536, 256]),
   }));
   const acceptGroup = (result) => {
     if (result.status !== 'resolved') throw Error('Unsafe SDK group: ' + result.reason);
     return result.bodies;
   };
+  function resolveGroupTick(c) {
+    const group = createReactiveActorGroup3D(c.beforeQueries(), c.queries(), c.movement());
+    return acceptGroup(group.resolve(c.game.units));
+  }
   const groupPolicy = {
     reduceCommand(c) {
       if (c.command.kind !== 'translate') return c.game;
@@ -492,32 +475,26 @@ export async function checkReactiveMaterialsSdk() {
       return { ...c.game, units: acceptGroup(result) };
     },
     reduceTick(c) {
-      const units = acceptGroup(
-        createReactiveActorGroup3D(c.beforeQueries(), c.queries(), c.movement()).resolve(
-          c.game.units,
-        ),
-      );
+      const units = resolveGroupTick(c);
       const moved = moveReactiveActors3D(c.queries(), units, [{ id: 'a', impulseQ: [7, 0, 0] }]);
       assert.equal(moved.rulesVersion, 'reactive-actor-movement-1');
       assert.equal(moved.status, 'resolved');
       return { ...c.game, units: moved.bodies };
     },
   };
-  const groupSession = createReactiveSession3D(movingRegistry, groupInitial, groupPolicy),
+  const groupSession = openSession(groupInitial, groupPolicy),
     groupBefore = groupSession.snapshot(),
     groupCandidate = groupSession.branch({ horizonTicks: 1, translation: {}, motion: {} });
   groupCandidate.enqueue({ kind: 'game', game: { ...groupBefore.game, ap: 1 } });
-  groupCandidate.enqueue({
-    kind: 'translate',
-    domain: null,
-    request: {
-      cells: [
-        [0, 2, 0],
-        [3, 2, 0],
+  const liftGroup = (y, dy) =>
+    translate(
+      [
+        [0, y, 0],
+        [3, y, 0],
       ],
-      path: [[0, 1, 0]],
-    },
-  });
+      [[0, dy, 0]],
+    );
+  groupCandidate.enqueue(liftGroup(2, 1));
   finishPreview(groupCandidate);
   assert.deepEqual(groupSession.snapshot(), groupBefore);
   groupSession.commit(groupCandidate);
@@ -529,47 +506,25 @@ export async function checkReactiveMaterialsSdk() {
       [3328, 2560, 256],
     ],
   );
-  const groupRestart = createReactiveSession3D(movingRegistry, groupInitial, groupPolicy);
-  groupRestart.restore(JSON.parse(JSON.stringify(groupSession.snapshot())));
-  const groupResults = [];
-  for (const owner of [groupSession, groupRestart]) {
-    const b = owner.branch({ horizonTicks: 1, translation: {}, motion: {} });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        cells: [
-          [0, 3, 0],
-          [3, 3, 0],
-        ],
-        path: [[0, -1, 0]],
-      },
-    });
-    finishPreview(b);
-    groupResults.push(owner.commit(b));
-  }
-  assert.deepEqual(groupResults[0], groupResults[1]);
+  const groupRestart = openSession(groupInitial, groupPolicy);
+  groupRestart.restore(jsonRoundTrip(groupSession.snapshot()));
+  compareContinuation(groupSession, groupRestart, (owner) => {
+    const branch = owner.branch({ horizonTicks: 1, translation: {}, motion: {} });
+    branch.enqueue(liftGroup(3, -1));
+    return finishCommit(owner, branch);
+  });
   assert.equal(groupSession.energyBalance().driftQ, 0n);
   const collisionGame = structuredClone(groupSession.snapshot().game);
-  collisionGame.units[1].body = createReactiveBody3D(groupSession.queries(), {
-    minQ: [1280, 2304, 256],
-    sizeQ: [512, 512, 512],
-    gravityQ: 0,
-  });
+  collisionGame.units[1].body = halfCellBody(groupSession.queries(), [1280, 2304, 256]);
   collisionGame.units[1].body.step = collisionGame.units[0].body.step;
-  const collision = createReactiveSession3D(
-      movingRegistry,
+  const collision = openSession(
       { ...groupInitial, domains: groupSession.snapshot().domains, game: collisionGame },
       groupPolicy,
     ),
     collisionBefore = collision.snapshot(),
     conflict = collision.branch({ horizonTicks: 0, translation: {} });
   conflict.enqueue({ kind: 'game', game: { ...collisionGame, ap: 0 } });
-  conflict.enqueue({
-    kind: 'translate',
-    domain: null,
-    request: { cells: [[0, 3, 0]], path: [[1, 0, 0]] },
-  });
+  conflict.enqueue(translate([[0, 3, 0]], [[1, 0, 0]]));
   assert.throws(() => finishPreview(conflict), /peer-contact/);
   assert.deepEqual(collision.snapshot(), collisionBefore);
   const preview = finishPreview(ability);
@@ -600,40 +555,35 @@ export async function checkReactiveMaterialsSdk() {
   assert.deepEqual(abilityCommit.snapshot, { ...preview.state, revision: 1 });
   assert.throws(() => session.commit(stalePreview), /stale/);
   assert.equal(session.energyBalance().driftQ, 0n);
-  const resumedSession = createReactiveSession3D(movingRegistry, sessionInitial, policy);
-  resumedSession.restore(JSON.parse(JSON.stringify(session.snapshot())));
-  const sessionResults = [];
-  for (const current of [session, resumedSession]) {
+  const resumedSession = openSession(sessionInitial, policy);
+  resumedSession.restore(jsonRoundTrip(session.snapshot()));
+  compareContinuation(session, resumedSession, (current) => {
     const candidate = current.branch({
       horizonTicks: 1,
       ...(current === session ? { motion: { maxEntries: 512 } } : {}),
     });
     finishPreview(candidate);
     assert.equal(candidate.lastMovement().status, current === session ? 'complete' : 'disabled');
-    sessionResults.push(current.commit(candidate));
-  }
-  assert.deepEqual(sessionResults[0], sessionResults[1]);
+    return current.commit(candidate);
+  });
   assert.deepEqual(session.snapshot(), resumedSession.snapshot());
   assert.deepEqual(
     session.queries().exposure({ box: landedBox }),
     resumedSession.queries().exposure({ box: landedBox }),
   );
   assert.equal(sourceQueries.fit({ box: sourceBox }).blocker.structure, slab.structure[0]);
-  const controlBlock = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 3, height: 1, depth: 1 }),
-    [{ kind: 'place', x: 0, y: 0, z: 0, material: MAT.SMOKE, thermal: 70 }],
-  ).block;
-  const controlInitial = {
-    worldId: 'reactive-control',
-    gameRulesVersion: 'control-1',
-    domains: createReactiveDomainsSnapshot3D(
-      movingRegistry,
-      createReactiveWorldSnapshot3D(movingRegistry, controlBlock, 3),
-    ),
-    game: { memory: null },
-  };
-  const controlView = createReactiveSession3D(movingRegistry, controlInitial).queries();
+
+  const controlBlock = scene(3, 1, [
+    { kind: 'place', x: 0, y: 0, z: 0, material: MAT.SMOKE, thermal: 70 },
+  ]);
+  const controlInitial = sessionState(
+    'reactive-control',
+    'control-1',
+    controlBlock,
+    { memory: null },
+    3,
+  );
+  const controlView = openSession(controlInitial).queries();
   const control = createReactiveMaterialTransport3D(movingRegistry, controlView, [
     { id: 'smoke', cell: [0, 0, 0], velocityQ: [400, 0, 0] },
   ]);
@@ -644,7 +594,7 @@ export async function checkReactiveMaterialsSdk() {
     plan3,
     applyReactiveMaterialTransport3D(
       movingRegistry,
-      readReactiveMaterialTransport3D(movingRegistry, JSON.parse(JSON.stringify(plan2))),
+      readReactiveMaterialTransport3D(movingRegistry, jsonRoundTrip(plan2)),
     ),
   );
   assert.equal(plan3.state.parcels[0].cell, 1);
@@ -659,63 +609,41 @@ export async function checkReactiveMaterialsSdk() {
     restoreReactiveMaterialTransportMemory3D(
       movingRegistry,
       controlView,
-      JSON.parse(JSON.stringify(controlMemory)),
+      jsonRoundTrip(controlMemory),
     ),
     control,
   );
+  function followMemory(c, motion) {
+    return followReactiveMaterialTransport3D(
+      movingRegistry,
+      c.beforeQueries(),
+      c.queries(),
+      motion(),
+      c.game.memory,
+    ).memory;
+  }
   const controlPolicy = {
     reduceCommand(c) {
       return c.command.kind === 'translate'
-        ? {
-            memory: followReactiveMaterialTransport3D(
-              movingRegistry,
-              c.beforeQueries(),
-              c.queries(),
-              c.translation(),
-              c.game.memory,
-            ).memory,
-          }
+        ? { memory: followMemory(c, () => c.translation()) }
         : c.game;
     },
     reduceTick(c) {
-      return {
-        memory: followReactiveMaterialTransport3D(
-          movingRegistry,
-          c.beforeQueries(),
-          c.queries(),
-          c.movement(),
-          c.game.memory,
-        ).memory,
-      };
+      return { memory: followMemory(c, () => c.movement()) };
     },
   };
-  const controlled = createReactiveSession3D(
-    movingRegistry,
-    { ...controlInitial, game: { memory: controlMemory } },
-    controlPolicy,
-  );
+  const openControl = () =>
+    openSession({ ...controlInitial, game: { memory: controlMemory } }, controlPolicy);
+  const controlled = openControl();
   const controlBranch = controlled.branch({ horizonTicks: 1, translation: {}, motion: {} });
-  controlBranch.enqueue({
-    kind: 'translate',
-    domain: null,
-    request: { cells: [[0, 0, 0]], path: [[1, 0, 0]] },
-  });
-  finishPreview(controlBranch);
-  controlled.commit(controlBranch);
-  const controlSave = controlled.snapshot(),
-    controlRestart = createReactiveSession3D(
-      movingRegistry,
-      { ...controlInitial, game: { memory: controlMemory } },
-      controlPolicy,
-    );
-  controlRestart.restore(JSON.parse(JSON.stringify(controlSave)));
-  const controlContinued = [];
-  for (const owner of [controlled, controlRestart]) {
-    const candidate = owner.branch({ horizonTicks: 1, motion: {} });
-    finishPreview(candidate);
-    controlContinued.push(owner.commit(candidate));
-  }
-  assert.deepEqual(controlContinued[0], controlContinued[1]);
+  controlBranch.enqueue(translate([[0, 0, 0]], [[1, 0, 0]]));
+  finishCommit(controlled, controlBranch);
+  const controlSave = controlled.snapshot();
+  const controlRestart = openControl();
+  controlRestart.restore(jsonRoundTrip(controlSave));
+  compareContinuation(controlled, controlRestart, (owner) =>
+    finishCommit(owner, owner.branch({ horizonTicks: 1, motion: {} })),
+  );
   assert.equal(controlled.snapshot().game.memory.cycle, 0);
   assert.equal(controlled.energyBalance().driftQ, 0n);
   const boundedTransport = createReactiveMaterialTransportJob3D(movingRegistry, control);
@@ -725,23 +653,23 @@ export async function checkReactiveMaterialsSdk() {
   assert.deepEqual(boundedTransport.result().state, plan1);
   const cancelledTransport = createReactiveMaterialTransportJob3D(movingRegistry, control);
   cancelledTransport.advance();
-  assert.equal(cancelledTransport.cancel(), true);
-  assert.throws(() => cancelledTransport.result());
-  const abilityBlock = editReactiveMaterialBlock3D(
-    movingRegistry,
-    createReactiveMaterialBlock3D(movingRegistry, { width: 4, height: 2, depth: 1 }),
-    [{ kind: 'place', x: 0, y: 1, z: 0, material: MAT.SAND, thermal: 70 }],
-  ).block;
-  const transportInitial = {
-    worldId: 'transport-ability',
-    gameRulesVersion: 'ability-1',
-    domains: createReactiveDomainsSnapshot3D(
-      movingRegistry,
-      createReactiveWorldSnapshot3D(movingRegistry, abilityBlock, 3),
-    ),
-    game: { ap: 2, memory: null, units: [] },
-  };
-  const transportView = createReactiveSession3D(movingRegistry, transportInitial).queries();
+  checkCancellation(cancelledTransport);
+
+  const abilityBlock = scene(4, 2, [
+    { kind: 'place', x: 0, y: 1, z: 0, material: MAT.SAND, thermal: 70 },
+  ]);
+  const transportInitial = sessionState(
+    'transport-ability',
+    'ability-1',
+    abilityBlock,
+    {
+      ap: 2,
+      memory: null,
+      units: [],
+    },
+    3,
+  );
+  const transportView = openSession(transportInitial).queries();
   transportInitial.game.memory = captureReactiveMaterialTransportMemory3D(
     movingRegistry,
     createReactiveMaterialTransport3D(movingRegistry, transportView, [
@@ -749,14 +677,7 @@ export async function checkReactiveMaterialsSdk() {
     ]),
   );
   transportInitial.game.units = [
-    {
-      id: 'rider',
-      body: createReactiveBody3D(transportView, {
-        minQ: [256, 512, 256],
-        sizeQ: [512, 512, 512],
-        gravityQ: 0,
-      }),
-    },
+    { id: 'rider', body: halfCellBody(transportView, [256, 512, 256]) },
   ];
   const transportPolicy = {
     readTransport(c) {
@@ -778,29 +699,21 @@ export async function checkReactiveMaterialsSdk() {
     reduceTick(c) {
       return {
         ...c.game,
-        memory: followReactiveMaterialTransport3D(
-          movingRegistry,
-          c.beforeQueries(),
-          c.queries(),
-          c.movement(),
-          c.game.memory,
-        ).memory,
-        units: acceptGroup(
-          createReactiveActorGroup3D(c.beforeQueries(), c.queries(), c.movement()).resolve(
-            c.game.units,
-          ),
-        ),
+        memory: followMemory(c, () => c.movement()),
+        units: resolveGroupTick(c),
       };
     },
   };
-  const transportSession = createReactiveSession3D(
-      movingRegistry,
-      transportInitial,
-      transportPolicy,
-    ),
-    transportBefore = transportSession.snapshot();
-  const transportAbility = transportSession.branch({ horizonTicks: 1, transport: {}, motion: {} });
-  transportAbility.enqueue({ kind: 'transport', domain: null, control: 'wind' });
+  const wind = () => ({ kind: 'transport', domain: null, control: 'wind' });
+  const windOptions = () => ({ horizonTicks: 1, transport: {}, motion: {} });
+  function windBranch(owner) {
+    const branch = owner.branch(windOptions());
+    branch.enqueue(wind());
+    return branch;
+  }
+  const transportSession = openSession(transportInitial, transportPolicy);
+  const transportBefore = transportSession.snapshot();
+  const transportAbility = windBranch(transportSession);
   transportAbility.advance();
   transportAbility.advance();
   assert.deepEqual(transportAbility.inspect().state.domains, transportBefore.domains);
@@ -811,16 +724,11 @@ export async function checkReactiveMaterialsSdk() {
   assert.equal(transportSession.snapshot().game.units[0].body.minQ[0], 1280);
   assert.equal(transportSession.snapshot().game.memory.cycle, 1);
   const transportSaved = transportSession.snapshot(),
-    transportRestart = createReactiveSession3D(movingRegistry, transportInitial, transportPolicy);
-  transportRestart.restore(JSON.parse(JSON.stringify(transportSaved)));
-  const transportResults = [];
-  for (const owner of [transportSession, transportRestart]) {
-    const b = owner.branch({ horizonTicks: 1, transport: {}, motion: {} });
-    b.enqueue({ kind: 'transport', domain: null, control: 'wind' });
-    finishPreview(b);
-    transportResults.push(owner.commit(b));
-  }
-  assert.deepEqual(transportResults[0], transportResults[1]);
+    transportRestart = openSession(transportInitial, transportPolicy);
+  transportRestart.restore(jsonRoundTrip(transportSaved));
+  const transportResult = compareContinuation(transportSession, transportRestart, (owner) =>
+    finishCommit(owner, windBranch(owner)),
+  );
   assert.equal(transportSession.snapshot().game.memory.cycle, 2);
   assert.equal(transportSession.energyBalance().driftQ, 0n);
   const blockedInitial = {
@@ -830,16 +738,12 @@ export async function checkReactiveMaterialsSdk() {
   };
   blockedInitial.game.units.push({
     id: 'peer',
-    body: createReactiveBody3D(createReactiveSession3D(movingRegistry, blockedInitial).queries(), {
-      minQ: [2304, 256, 256],
-      sizeQ: [512, 512, 512],
-      gravityQ: 0,
-    }),
+    body: halfCellBody(openSession(blockedInitial).queries(), [2304, 256, 256]),
   });
-  const blockedTransport = createReactiveSession3D(movingRegistry, blockedInitial, transportPolicy),
+  const blockedTransport = openSession(blockedInitial, transportPolicy),
     blockedBefore = blockedTransport.snapshot(),
     blockedAbility = blockedTransport.branch({ horizonTicks: 0, transport: {} });
-  blockedAbility.enqueue({ kind: 'transport', domain: null, control: 'wind' });
+  blockedAbility.enqueue(wind());
   assert.throws(() => finishPreview(blockedAbility), /peer-contact/);
   assert.deepEqual(blockedTransport.snapshot(), blockedBefore);
   // Structured-clone mock endpoints, using real task yields but no native Worker.
@@ -891,11 +795,7 @@ export async function checkReactiveMaterialsSdk() {
     await workerA.client.ready;
     await workerB.client.ready;
     const superseded = workerA.client.request([], { horizonTicks: 0 });
-    const first = workerA.client.request([{ kind: 'transport', domain: null, control: 'wind' }], {
-      horizonTicks: 1,
-      transport: {},
-      motion: {},
-    });
+    const first = workerA.client.request([wind()], windOptions());
     assert.equal((await superseded.result).status, 'superseded');
     assert.equal((await first.result).status, 'ready');
     const queries = [
@@ -911,8 +811,8 @@ export async function checkReactiveMaterialsSdk() {
       commitQueries = await workerA.client.query(queries);
     assert.deepEqual(commitChanges.channels, previewChanges.channels);
     assert.equal(commitChanges.to.kind, 'committed');
-    const beforeView = createReactiveSession3D(movingRegistry, transportInitial).queries();
-    const observedSession = createReactiveSession3D(movingRegistry, transportInitial);
+    const beforeView = openSession(transportInitial).queries();
+    const observedSession = openSession(transportInitial);
     observedSession.restore(firstCommit.snapshot);
     const directChanges = createReactiveChangeJob3D(
       movingRegistry,
@@ -928,20 +828,16 @@ export async function checkReactiveMaterialsSdk() {
       commitQueries.results[0].value,
       observedSession.queries().exposure(queries[0].request),
     );
-    await workerB.client.restore(JSON.parse(JSON.stringify(firstCommit.snapshot)));
+    await workerB.client.restore(jsonRoundTrip(firstCommit.snapshot));
     const workerResults = [];
     for (const owner of [workerA, workerB]) {
-      const ticket = owner.client.request([{ kind: 'transport', domain: null, control: 'wind' }], {
-        horizonTicks: 1,
-        transport: {},
-        motion: {},
-      });
+      const ticket = owner.client.request([wind()], windOptions());
       assert.equal((await ticket.result).status, 'ready');
       workerResults.push(await owner.client.commit(ticket));
       assert.equal(owner.maximum(), 1);
     }
     assert.deepEqual(workerResults[0], workerResults[1]);
-    assert.deepEqual(workerResults[0], transportResults[0]);
+    assert.deepEqual(workerResults[0], transportResult);
     await workerA.client.close();
     await workerB.client.close();
     assert.deepEqual(workerA.closed, [true, true]);

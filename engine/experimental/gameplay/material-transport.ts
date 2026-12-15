@@ -1,4 +1,5 @@
 /** Explicit conservative transport cycles. Never advances the M5 material clock. */
+import { assertRecordFields, assertDenseArray } from '../../portable-data.js';
 import { MAT, PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 import { structuralEligible } from '../structural-mechanics.js';
 import {
@@ -57,29 +58,15 @@ function fields(
   required: readonly string[],
   optional: readonly string[] = [],
 ): asserts raw is Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== 'object' ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    required.some((k) => !Object.hasOwn(raw, k)) ||
-    Reflect.ownKeys(raw).some(
-      (k) => typeof k !== 'string' || ![...required, ...optional].includes(k),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(raw)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid material transport record.');
+  assertRecordFields(raw, required, optional, 'Invalid material transport record.');
 }
 function dense(raw: unknown, max: number): asserts raw is unknown[] {
-  if (!Array.isArray(raw) || raw.length > max || Reflect.ownKeys(raw).length !== raw.length + 1)
-    throw Error('Invalid bounded material transport array.');
-  for (let i = 0; i < raw.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(raw, String(i));
-    if (!d || !('value' in d) || !d.enumerable)
-      throw Error('Material transport arrays require dense data.');
-  }
+  assertDenseArray(
+    raw,
+    max,
+    'Invalid bounded material transport array.',
+    'Material transport arrays require dense data.',
+  );
 }
 function integer(raw: unknown, min: number, max: number): number {
   if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < min || raw > max)

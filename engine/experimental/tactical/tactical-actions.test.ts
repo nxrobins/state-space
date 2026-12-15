@@ -1,3 +1,5 @@
+import { expectRollback } from '../../test-support/transaction-checks.js';
+import { pausedTick } from '../../test-support/tactical-driver.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT, buildColdTable, PHASE_SHIFT } from '../../generated/materials.js';
@@ -5,9 +7,11 @@ import { DEFAULT_REGISTRY } from '../../registry.js';
 import { MAX_ENERGY_Q, thermalView } from '../../thermal.js';
 import { ANCHOR_3D } from '../structural-mechanics.js';
 import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+  beginBranch,
+  structuralCube,
+  tacticalInput,
+} from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalSessionCore3D,
@@ -18,7 +22,7 @@ import type { TacticalSessionInitial3D, TacticalSessionPolicy3D } from './tactic
 holdPhysics('step');
 type Game = { ap: number; turns: number };
 function initial(tick = 0): TacticalSessionInitial3D<Game> {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const world = structuralCube(4);
   world.setCell(1, 1, 1, MAT.STONE, 160);
   world.setIntegrity(1, 1, 1, 73);
   world.setCell(2, 1, 1, MAT.STONE, 100);
@@ -26,19 +30,15 @@ function initial(tick = 0): TacticalSessionInitial3D<Game> {
   world.setAnchor(2, 1, 1, true);
   const terrain = world.snapshot();
   terrain.tick = tick;
-  return {
-    worldId: 'hold-world',
-    gameRulesVersion: 'hold-game-1',
-    terrain,
-    game: { ap: 2, turns: 0 },
-  };
+  return tacticalInput('hold-world', 'hold-game-1', terrain, { ap: 2, turns: 0 });
 }
-function mock(
-  source = initial(),
-  policy: TacticalSessionPolicy3D<Game> = {},
-  step?: (s: StructuralSnapshot3D) => void | Promise<void>,
-  failLoad = false,
-) {
+function mock(options: {
+  source?: TacticalSessionInitial3D<Game>;
+  policy?: TacticalSessionPolicy3D<Game>;
+  step?: (s: StructuralSnapshot3D) => void | Promise<void>;
+  failLoad?: boolean;
+}) {
+  const { source = initial(), policy = {}, step, failLoad } = options;
   const inputs: StructuralSnapshot3D[] = [],
     closed = vi.fn(),
     loaded = vi.fn();
@@ -75,9 +75,7 @@ const slab = [
 
 describe('saved temporary holds: edit-only and mock boundary checks', () => {
   test('a hold preserves every terrain coordinate and is owned portable state', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     const cells: [number, number, number][] = [
       [2, 1, 1],
       [1, 1, 1],
@@ -103,9 +101,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('release preserves permanent anchors, damage, bonds and energy', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     branch.releaseHold('slab');
     const result = session.commit(branch);
@@ -133,9 +129,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
         { id: 'a', cells: slab, expiresAtTick: 2, extra: true },
       ];
     for (const request of cases) {
-      const session = createTacticalSession3D(source),
-        before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 0 });
+      const { session, before, branch } = beginBranch(createTacticalSession3D(source), 0);
       branch.setGame({ ap: 0, turns: 0 });
       expect(() => branch.hold(request as never)).toThrow();
       expect(branch.status).toBe('failed');
@@ -145,9 +139,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
   test('duplicate IDs, overlapping holds and unknown release are rejected atomically', () => {
     for (const mode of ['id', 'cell', 'release']) {
-      const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 0 });
+      const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
       branch.hold({ id: 'a', cells: [slab[0]], expiresAtTick: 2 });
       expect(() =>
         mode === 'release'
@@ -180,8 +172,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
       { ...before, holds: Array(65).fill(valid) },
     ];
     for (const save of broken) {
-      expect(() => session.restore(save as never)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expectRollback(session, before, () => session.restore(save as never));
     }
     const getter = vi.fn(() => [valid]),
       save = Object.defineProperty({ ...before }, 'holds', { get: getter, enumerable: true });
@@ -190,9 +181,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('held sources require explicit release even when anchor release was requested', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     expect(() => branch.translate({ cells: slab, path: [[0, 0, 1]], anchors: 'release' })).toThrow(
       /Release held matter/,
@@ -206,9 +195,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('held broken matter blocks mobile displacement by an unheld source', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.edit([
       { kind: 'integrity', x: 2, y: 1, z: 1, integrity: 0 },
       { kind: 'anchor', x: 2, y: 1, z: 1, anchored: false },
@@ -247,14 +234,16 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
   test('absolute expiry overlays exactly the intended mock transitions, including odd ticks', async () => {
     const observed: { tick: number; holds: number; anchor: number }[] = [];
-    const { session, inputs, loaded } = mock(initial(7), {
-      reduceTick: ({ game, terrain, tick, holds }) => {
-        observed.push({ tick, holds: holds.length, anchor: terrain.structure[21] & ANCHOR_3D });
-        return { ...game, turns: game.turns + 1 };
+    const { session, inputs, loaded } = mock({
+      source: initial(7),
+      policy: {
+        reduceTick: ({ game, terrain, tick, holds }) => {
+          observed.push({ tick, holds: holds.length, anchor: terrain.structure[21] & ANCHOR_3D });
+          return { ...game, turns: game.turns + 1 };
+        },
       },
     });
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 3 });
+    const { before, branch } = beginBranch(session, 3);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 9 });
     await branch.advance(3);
     expect(
@@ -281,7 +270,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('staggered expirations do not drop another hold or leave an expired pin', async () => {
-    const { session, inputs } = mock(initial(7)),
+    const { session, inputs } = mock({ source: initial(7) }),
       branch = session.branch({ horizonTicks: 3 });
     branch.edit([{ kind: 'anchor', x: 2, y: 1, z: 1, anchored: false }]);
     branch.hold({ id: 'first', cells: [slab[0]], expiresAtTick: 8 });
@@ -305,19 +294,22 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
     source.terrain.structure[21] = 73;
     source.terrain.structure[22] = 91 | ANCHOR_3D;
     const cold = buildColdTable();
-    const { session, inputs } = mock(source, {}, (s) => {
-      if (s.tick === 0) {
-        s.packedCells[21] = thermalView(
-          MAT.LAVA | (DEFAULT_REGISTRY.material(MAT.LAVA).properties.default_phase << PHASE_SHIFT),
-          s.energyQ[21],
-          cold,
-        );
-        s.structure[21] = 0;
-      }
-      s.tick++;
+    const { session, inputs } = mock({
+      source,
+      step(s) {
+        if (s.tick === 0) {
+          s.packedCells[21] = thermalView(
+            MAT.LAVA |
+              (DEFAULT_REGISTRY.material(MAT.LAVA).properties.default_phase << PHASE_SHIFT),
+            s.energyQ[21],
+            cold,
+          );
+          s.structure[21] = 0;
+        }
+        s.tick++;
+      },
     });
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 2 });
+    const { before, branch } = beginBranch(session, 2);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 3 });
     await branch.advance(2);
     expect(inputs[1].structure[21]).toBe(0);
@@ -327,8 +319,8 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('mock continuation agrees across save/restore and split advancement at expiry', async () => {
-    const a = mock(initial(7)),
-      b = mock(initial(7));
+    const a = mock({ source: initial(7) }),
+      b = mock({ source: initial(7) });
     for (const { session } of [a, b]) {
       const h = session.branch({ horizonTicks: 0 });
       h.hold({ id: 'slab', cells: slab, expiresAtTick: 9 });
@@ -350,9 +342,8 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('driver reload failure discards all private changes and cleans up', async () => {
-    const { session, closed, inputs } = mock(initial(), {}, undefined, true),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 2 });
+    const { session, closed, inputs } = mock({ failLoad: true });
+    const { before, branch } = beginBranch(session, 2);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 1 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     branch.setGame({ ap: 0, turns: 0 });
@@ -364,27 +355,16 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
   });
 
   test('discard during a held mock tick retains the live hold lifetime and ledger', async () => {
-    let entered!: () => void, release!: () => void;
-    const waiting = new Promise<void>((r) => {
-        entered = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
-    const { session, closed } = mock(initial(), {}, async (s) => {
-      entered();
-      await gate;
-      s.tick++;
-    });
+    const pause = pausedTick();
+    const { session, closed } = mock({ step: pause.step });
     const held = session.branch({ horizonTicks: 0 });
     held.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     session.commit(held);
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 2 }),
+    const { before, branch } = beginBranch(session, 2),
       pending = branch.advance(2);
-    await waiting;
+    await pause.entered;
     branch.discard();
-    release();
+    pause.release();
     await expect(pending).rejects.toThrow(/discarded/);
     expect(closed).toHaveBeenCalledOnce();
     expect(session.snapshot()).toEqual(before);
@@ -393,9 +373,7 @@ describe('saved temporary holds: edit-only and mock boundary checks', () => {
 
 describe('accounted thermal deltas: zero physical ticks', () => {
   test('opposing heat costs remain visible with zero net energy and unchanged material history', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     const receipt = branch.addEnergy([
       { x: 2, y: 1, z: 1, deltaQ: -7 },
       { x: 1, y: 1, z: 1, deltaQ: 7 },
@@ -414,9 +392,7 @@ describe('accounted thermal deltas: zero physical ticks', () => {
   });
 
   test('positive and negative deltas retain an exact ledger across commit and restore', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     branch.addEnergy([{ x: 2, y: 1, z: 1, deltaQ: -3 }]);
     const result = session.commit(branch);
@@ -438,9 +414,7 @@ describe('accounted thermal deltas: zero physical ticks', () => {
       Infinity,
       Number.MAX_SAFE_INTEGER,
     ]) {
-      const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 0 });
+      const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
       branch.setGame({ ap: 0, turns: 0 });
       expect(() =>
         branch.addEnergy([
@@ -467,19 +441,14 @@ describe('accounted thermal deltas: zero physical ticks', () => {
       [{ ...d, extra: 1 }],
       [accessor],
     ]) {
-      const session = createTacticalSession3D(initial()),
-        before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 0 });
-      expect(() => branch.addEnergy(deltas as never)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
+      expectRollback(session, before, () => branch.addEnergy(deltas as never));
     }
     expect(getter).not.toHaveBeenCalled();
   });
 
   test('empty and zero deltas are explicit no-ops without changing history', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     expect(branch.addEnergy([])).toMatchObject({
       externalQ: '0',
       suppliedQ: '0',
@@ -492,14 +461,12 @@ describe('accounted thermal deltas: zero physical ticks', () => {
 
   test('game policy rejects a combined hold and thermal transaction atomically', () => {
     const session = createTacticalSession3D(initial(), {
-        validateGame: ({ game }) => game.ap >= 0,
-      }),
-      before = session.snapshot();
-    const branch = session.branch({ horizonTicks: 0 });
+      validateGame: ({ game }) => game.ap >= 0,
+    });
+    const { before, branch } = beginBranch(session, 0);
     branch.hold({ id: 'slab', cells: slab, expiresAtTick: 2 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     branch.setGame({ ap: -1, turns: 0 });
-    expect(() => session.commit(branch)).toThrow(/policy/);
-    expect(session.snapshot()).toEqual(before);
+    expectRollback(session, before, () => session.commit(branch), /policy/);
   });
 });

@@ -1,4 +1,6 @@
 import { beforeAll, expect, test } from 'vitest';
+import { phaseChanges, fuels } from '../../test-support/multiphysics-cases.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import {
   createMultiphysicsProfiles3D,
   type MultiphysicsProfiles3D,
@@ -67,31 +69,14 @@ test('all 22 profiles seed finite matter without modifying the legacy catalog or
   expect(profiles.byName.ceramic.electricalConductivity).toBe(0);
 });
 
-test.each([
-  ['stone', 'lava', 251],
-  ['lava', 'stone', 0],
-  ['ice', 'water', 46],
-  ['water', 'ice', 0],
-  ['water', 'steam', 141],
-  ['steam', 'water', 0],
-  ['sand', 'glass', 226],
-  ['glass', 'molten_glass', 271],
-  ['molten_glass', 'glass', 0],
-  ['metal', 'molten_metal', 266],
-  ['molten_metal', 'metal', 0],
-  ['oil', 'oil_vapor', 111],
-  ['oil_vapor', 'oil', 0],
-  ['copper', 'molten_copper', 141],
-  ['molten_copper', 'copper', 0],
-  ['wax', 'molten_wax', 51],
-  ['molten_wax', 'wax', 0],
-] as const)(
+test.each(phaseChanges)(
   '%s transitions to %s without resetting mass, geometry, stored fuel, momentum or spin',
   (from, to, temperature) => {
     const original = seed(from, temperature),
       untouched = structuredClone(original),
       result = step([original]),
       changed = result.parcels[0];
+    recordComparison(`scene-thermal-${from}-${to}`, [original, result]);
     expect(changed.material).toBe(to);
     expect(physical(changed)).toEqual(physical(original));
     expect(changed.chemicalQ).toBe(original.chemicalQ);
@@ -135,13 +120,7 @@ test('pair exchange reaches equilibrium without overshoot and preserves exact fr
   expect(stable.parcels).toEqual(result.parcels);
 });
 
-test.each([
-  ['wood', 'ash', 80],
-  ['oil', 'smoke', 150],
-  ['oil_vapor', 'smoke', 150],
-  ['wax', 'ash', 100],
-  ['molten_wax', 'ash', 100],
-] as const)(
+test.each(fuels)(
   '%s consumes finite fuel and one oxidizer parcel without reseeding products',
   (material, product, fuel) => {
     const input = [seed(material, 220, 'fuel'), seed('air', 220, 'oxidizer')],
@@ -155,6 +134,7 @@ test.each([
     expect(result.parcels.map(physical)).toEqual(input.map(physical));
     expect(result.energy.beforeSubQ).toBe(result.energy.afterSubQ);
     const continued = advanceParcelThermal3D(profiles, result.parcels, contacts, 1 / 60);
+    recordComparison(`scene-fuel-${material}`, [result, continued]);
     expect(continued.burns).toEqual([]);
     expect(continued.parcels.map((p) => p.material)).toEqual([product, 'smoke']);
     expect(continued.energy.afterSubQ).toBe(result.energy.afterSubQ);

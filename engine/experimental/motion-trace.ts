@@ -1,5 +1,6 @@
 /** Derived provenance from executed permutations. Never a physical coordinate. */
 import type { StructuralGeometry, StructuralPlan3D } from './structural-mechanics.js';
+import { assertRecordFields, denseArrayReader } from '../portable-data.js';
 import type { StructuralSnapshot3D } from './structural/structural-world-core.js';
 import type { TacticalRevision3D } from './tactical/tactical-session-view.js';
 import type { ChangeTarget3D } from './gameplay/change-reports.js';
@@ -41,41 +42,14 @@ export type ProvenancePass3D = {
   pathSwap?: (source: number, target: number, sourceOrigin: number, targetOrigin: number) => void;
 };
 function fields(value: object, names: readonly string[], optional: readonly string[] = []): void {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) ||
-    names.some((k) => !Object.hasOwn(value, k)) ||
-    Reflect.ownKeys(value).some(
-      (k) => typeof k !== 'string' || ![...names, ...optional].includes(k),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid motion record.');
+  assertRecordFields(value, names, optional, 'Invalid motion record.', 'legacy-plain');
 }
 function integer(value: number, lo: number, hi: number): number {
   if (!Number.isSafeInteger(value) || value < lo || value > hi)
     throw Error('Invalid motion integer.');
   return value === 0 ? 0 : value;
 }
-function dense<T>(value: readonly T[], maximum: number): T[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > maximum ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Invalid bounded motion array.');
-  const result: T[] = [];
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable) throw Error('Invalid motion array data.');
-    result.push(d.value);
-  }
-  return result;
-}
+const dense = denseArrayReader('Invalid bounded motion array.', 'Invalid motion array data.');
 export function motionEntryLimit3D(options: MotionTraceOptions3D = {}): number {
   fields(options, [], ['maxEntries']);
   return integer(

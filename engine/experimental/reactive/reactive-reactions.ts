@@ -1,4 +1,5 @@
 /** Bounded local reactive cycles. No movement, global support, Worker or GPU. */
+import { startReactiveJob3D } from './reactive-job.js';
 import { MAT, PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 import { MAX_ENERGY_Q, ENERGY_SCALE } from '../../thermal.js';
 import { INTEGRITY_3D, BONDS_3D } from '../structural-mechanics.js';
@@ -10,7 +11,6 @@ import {
 import {
   reactiveFields3D,
   reactiveInteger3D,
-  cloneReactiveData3D,
   type ReactiveMaterialRegistry3D,
 } from './reactive-registry.js';
 import {
@@ -446,11 +446,8 @@ function reactionJob(
   const cycle = state.cycle,
     T = reactiveThermalTables3D(registry);
   if (cycle === Number.MAX_SAFE_INTEGER) throw Error('Reactive cycle would overflow.');
-  let before: ReactiveMaterialBlock3D | null = state.block,
-    current: ReactiveMaterialBlock3D | null = before,
-    completedPasses = 0;
-  let status: ReactiveReactionProgress3D['status'] = 'running',
-    result: ReactiveReactionResult3D | null = null;
+  const before = state.block;
+  let current = before;
   const initial = totals(before, T),
     report: ReactiveReactionReport3D = {
       rulesVersion: REACTIVE_REACTION_RULES_3D,
@@ -470,65 +467,50 @@ function reactionJob(
         chemicalAfterQ: initial.chemicalQ.toString(),
       },
     };
-  const progress = (): ReactiveReactionProgress3D => ({ status, completedPasses, totalPasses: 8 });
-  const job: ReactiveReactionJob3D = Object.freeze({
-    progress,
-    advance() {
-      if (status !== 'running' || !current || !before)
-        throw Error('Reactive job is no longer running.');
-      try {
-        if (completedPasses < 6)
-          current = heat(current, T, Math.floor(completedPasses / 2), completedPasses % 2);
-        else if (completedPasses === 6) current = phase(current, T, report.phaseChangedCells);
-        else current = combustion(current, T, cycle, report);
-        observe?.(completedPasses, current);
-        completedPasses++;
-        if (completedPasses === 8) {
-          // Validate before publication; source and internal state remain isolated on failure,
-          // and the report filled so far is never published.
-          const block = checkReactiveMaterialBlock3D(registry, current),
-            final = finalTotals(before, block, T, report.changedCells);
-          if (final.energyQ !== initial.energyQ)
-            throw Error('Reactive cycle violated energy conservation.');
-          report.energy.afterQ = final.energyQ.toString();
-          report.energy.chemicalAfterQ = final.chemicalQ.toString();
-          result = {
-            state: {
-              schemaVersion: 1,
-              rulesVersion: REACTIVE_REACTION_RULES_3D,
-              cycle: cycle + 1,
-              block,
-            },
-            report,
-          };
-          current = before = null;
-          status = 'complete';
-        }
-      } catch (error) {
-        current = before = null;
-        status = 'cancelled';
-        throw error;
+  const progress: ReactiveReactionProgress3D = {
+    status: 'running',
+    completedPasses: 0,
+    totalPasses: 8,
+  };
+  return startReactiveJob3D(progress, {
+    work: 'pass',
+    copy: 'reactive',
+    stopped: 'Reactive job is no longer running.',
+    incomplete: 'Reactive result is not complete.',
+    step(): ReactiveReactionResult3D | undefined {
+      if (progress.completedPasses < 6)
+        current = heat(
+          current,
+          T,
+          Math.floor(progress.completedPasses / 2),
+          progress.completedPasses % 2,
+        );
+      else if (progress.completedPasses === 6)
+        current = phase(current, T, report.phaseChangedCells);
+      else current = combustion(current, T, cycle, report);
+      observe?.(progress.completedPasses, current);
+      progress.completedPasses++;
+      if (progress.completedPasses === 8) {
+        // Validate before publication; source and internal state remain isolated on failure,
+        // and the report filled so far is never published.
+        const block = checkReactiveMaterialBlock3D(registry, current),
+          final = finalTotals(before, block, T, report.changedCells);
+        if (final.energyQ !== initial.energyQ)
+          throw Error('Reactive cycle violated energy conservation.');
+        report.energy.afterQ = final.energyQ.toString();
+        report.energy.chemicalAfterQ = final.chemicalQ.toString();
+        return {
+          state: {
+            schemaVersion: 1,
+            rulesVersion: REACTIVE_REACTION_RULES_3D,
+            cycle: cycle + 1,
+            block,
+          },
+          report,
+        };
       }
-      return progress();
-    },
-    cancel() {
-      if (status !== 'running') return false;
-      current = before = null;
-      status = 'cancelled';
-      return true;
-    },
-    result() {
-      if (!result || status !== 'complete') throw Error('Reactive result is not complete.');
-      return cloneReactiveData3D(result);
     },
   });
-  return {
-    job,
-    output() {
-      if (!result || status !== 'complete') throw Error('Reactive result is not complete.');
-      return result;
-    },
-  };
 }
 export function createReactiveReactionJob3D(
   registry: ReactiveMaterialRegistry3D,
@@ -543,7 +525,7 @@ export function startReactiveReactionJob3D(
   registry: ReactiveMaterialRegistry3D,
   state: ReactiveReactionState3D,
   observe?: Observe,
-) {
+): { job: ReactiveReactionJob3D; output(): ReactiveReactionResult3D } {
   return reactionJob(registry, state, observe);
 }
 /** Convenience for a single bounded cycle; does not accept a tick count. */

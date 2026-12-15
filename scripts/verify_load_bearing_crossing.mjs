@@ -1,15 +1,15 @@
 /** Supervised, bounded reference fixture for the v2 world. Length, mass and force are model units. */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
-import { bundleEngine, hash, loadCatalogue } from './liquid_contact_engine.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { hash } from './liquid_contact_engine.mjs';
+import {
+  crossingBaseline,
+  crossingEngine,
+  runCrossing,
+  savePacket,
+} from './crossing_checkpoint.mjs';
 import { at, crossingSolid, crossingWater, direct, replay } from './crossing_reference.mjs';
-import { guardNode } from './verification_guard.mjs';
 
 const dt = 1 / 480,
   gravity = 9.8,
@@ -150,40 +150,13 @@ function compare(outcomes) {
   };
 }
 
-await guardNode('cpu', 600);
-const output = resolve('dist/verification/load-bearing-crossing', randomUUID());
-mkdirSync(output, { recursive: true });
-const write = (f, v) => writeFileSync(resolve(output, f), JSON.stringify(v, null, 2) + '\n');
-const source = 'engine/experimental/multiphysics/liquid-contact-freeze.json';
-const summary = {
-  schema: 'load-bearing-crossing-1',
-  status: 'started',
-  revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  runtime: {
-    node: process.version,
-    v8: process.versions.v8,
-    platform: process.platform,
-    arch: process.arch,
-  },
-  supervisor: process.env.STATE_SPACE_VERIFICATION_JOB,
-  driverSHA256: hash(readFileSync(fileURLToPath(import.meta.url))),
-  ticks,
-  dt,
-  gravity,
-  cases: [],
-};
-write('summary.json', summary);
-try {
-  assert.equal(process.versions.v8, JSON.parse(readFileSync(source)).runtime.v8);
-  const catalogue = await loadCatalogue(output),
-    bundle = await bundleEngine(process.cwd(), output, 'engine', catalogue);
-  const api = await import(pathToFileURL(bundle.path).href),
-    profiles = await api.createMultiphysicsProfiles3D();
-  summary.engineSHA256 = bundle.sourceSha256;
+async function measure({ folder, summary, save }) {
+  const { api, profiles, digest, engineSHA256 } = await crossingEngine(folder, 'engine');
+  summary.engineSHA256 = engineSHA256;
   const outcomes = {};
   for (const spec of cases) {
     const initial = initialState(api, profiles, spec),
-      initialSHA256 = catalogue.digestFrozen3D(initial);
+      initialSHA256 = digest(initial);
     assert.equal(initial.rules, 'multiphysics-world-2');
     const c = {
       ...spec,
@@ -210,7 +183,7 @@ try {
       try {
         const r = direct(api, profiles, state);
         results.push(r);
-        const row = observe(initial, r, catalogue.digestFrozen3D);
+        const row = observe(initial, r, digest);
         const beganSupported = i === 0 || c.rows[i - 1].bondIntact;
         row.abutmentReactionY = beganSupported ? -row.boundaryImpulse[1] / dt - otherWeight : null;
         if (beganSupported) {
@@ -225,21 +198,17 @@ try {
         throw Error(spec.id + ' at tick ' + (i + 1) + ': ' + e.message, { cause: e });
       }
     }
-    assert.equal(catalogue.digestFrozen3D(initial), initialSHA256);
-    c.trajectorySHA256 = catalogue.digestFrozen3D(c.rows.map((r) => r.resultSHA256));
+    assert.equal(digest(initial), initialSHA256);
+    c.trajectorySHA256 = digest(c.rows.map((r) => r.resultSHA256));
     c.restoredAt = replay(api, profiles, initial, results, [0, 1, Math.floor(ticks / 2)]);
     c.fullRecord = spec.id + '.ticks.v8.gz';
-    const packet = gzipSync(serialize({ initial, results }));
-    writeFileSync(resolve(output, c.fullRecord), packet);
-    c.packetSHA256 = hash(packet);
+    c.packetSHA256 = savePacket(folder, spec.id, { initial, results });
     console.log('Replayed', spec.id, ticks, 'ticks', c.trajectorySHA256);
-    write('summary.json', summary);
+    save();
   }
   summary.comparison = compare(outcomes);
 
-  const frozen = JSON.parse(
-    readFileSync('engine/test-support/fixtures/load-bearing-crossing-v2.json', 'utf8'),
-  );
+  const frozen = crossingBaseline('load-bearing-crossing');
   assert.equal(frozen.rules, 'multiphysics-world-2');
   assert.equal(frozen.v8, process.versions.v8);
   const measured = Object.fromEntries(
@@ -253,11 +222,22 @@ try {
     frozen.cases,
     'crossing initial state or full-result trajectory changed',
   );
-  summary.status = 'complete';
-} catch (e) {
-  summary.status = 'failed';
-  summary.error = String(e);
-  throw e;
-} finally {
-  write('summary.json', summary);
 }
+
+await runCrossing(
+  'load-bearing-crossing',
+  ({ schema, revision, runtime }) => ({
+    schema,
+    status: 'started',
+    revision,
+    runtime,
+    supervisor: process.env.STATE_SPACE_VERIFICATION_JOB,
+    driverSHA256: hash(readFileSync(fileURLToPath(import.meta.url))),
+    ticks,
+    dt,
+    gravity,
+    cases: [],
+  }),
+  measure,
+  { saveStart: true },
+);

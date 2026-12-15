@@ -1,4 +1,5 @@
 /** Finite physical storage domains and conservative cross-domain handoffs. */
+import { assertRecordFields, assertDenseArray } from '../../portable-data.js';
 import { MAT, PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 import { checkedInteger } from '../../validation.js';
 import {
@@ -52,32 +53,15 @@ function fields(
   required: readonly string[],
   optional: readonly string[] = [],
 ): void {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    required.some((k) => !Object.hasOwn(value, k)) ||
-    Reflect.ownKeys(value).some(
-      (k) => typeof k !== 'string' || ![...required, ...optional].includes(k),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid reservoir record.');
+  assertRecordFields(value, required, optional, 'Invalid reservoir record.', 'any');
 }
 function dense(value: readonly unknown[], max: number): void {
-  if (
-    !Array.isArray(value) ||
-    value.length > max ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Invalid bounded reservoir array.');
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable)
-      throw Error('Reservoir arrays must contain dense data.');
-  }
+  assertDenseArray(
+    value,
+    max,
+    'Invalid bounded reservoir array.',
+    'Reservoir arrays must contain dense data.',
+  );
 }
 function domainId(id: string): void {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(id))

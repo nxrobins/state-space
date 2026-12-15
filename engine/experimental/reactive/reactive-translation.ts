@@ -1,4 +1,5 @@
 /** Existing-matter translation for reactive worlds. No placement or time advancement. */
+import { startReactiveJob3D } from './reactive-job.js';
 import { MAT, PHASE, PHASE_SHIFT, COLD_STRIDE, COLD_COHESION } from '../../generated/materials.js';
 import { ANCHOR_3D, BONDS_3D, structuralNeighbor } from '../structural-mechanics.js';
 import {
@@ -116,24 +117,24 @@ export function createReactiveTranslationJob3D(
   raw: ReactiveWorldSnapshot3D,
   request: ReactiveTranslationRequest3D,
 ): ReactiveTranslationJob3D {
-  let before: ReactiveWorldSnapshot3D | null = readReactiveWorldSnapshot3D(registry, raw);
-  let current: ReactiveWorldSnapshot3D | null = structuredClone(before);
+  const before = readReactiveWorldSnapshot3D(registry, raw);
+  const current = structuredClone(before);
   const data = requestData(request),
     cold = reactiveRegistrySource3D(registry).cold,
     shape = [before.block.width, before.block.height, before.block.depth];
   const n = before.block.packedCells.length,
     initialQ = before.block.energyQ.reduce((sum, q) => sum + BigInt(q), 0n);
   const held = new Set(reactiveHeldCells3D(reactiveSnapshotHolds3D(before)));
-  let origins: Int32Array | null = Int32Array.from({ length: n }, (_, i) => i);
-  let touched: Uint8Array | null = new Uint8Array(n),
-    touchedOrigins: Uint8Array | null = new Uint8Array(n);
+  const origins = Int32Array.from({ length: n }, (_, i) => i);
+  const touched = new Uint8Array(n),
+    touchedOrigins = new Uint8Array(n);
   let selected: number[] = data.cells
     .map((c) => {
       if (c.some((v, axis) => v < 0 || v >= shape[axis]))
         throw Error('Selected reactive cell is outside the world.');
       const i = c[0] + shape[0] * (c[1] + shape[1] * c[2]);
       if (held.has(i)) throw Error('Explicitly release the reactive hold before translation.');
-      if ((before!.block.packedCells[i] & 255) === MAT.AIR)
+      if ((before.block.packedCells[i] & 255) === MAT.AIR)
         throw Error('Translation must select existing matter, not air.');
       return i;
     })
@@ -161,194 +162,153 @@ export function createReactiveTranslationJob3D(
       }
   }
   cutBonds.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let expectedStructure: number[] | null = current.block.structure.slice(),
-    steps: ReactiveTranslationStep3D[] | null = [];
-  let completedSteps = 0,
-    status: ReactiveTranslationProgress3D['status'] = 'running',
-    phase: ReactiveTranslationProgress3D['phase'] = 'translate';
-  let result: ReactiveTranslationResult3D | null = null;
-  const progress = (): ReactiveTranslationProgress3D => ({
-    status,
-    phase,
-    completedSteps,
+  const expectedStructure = current.block.structure.slice(),
+    steps: ReactiveTranslationStep3D[] = [];
+  const progress: ReactiveTranslationProgress3D = {
+    status: 'running',
+    phase: 'translate',
+    completedSteps: 0,
     totalSteps: data.path.length,
-  });
-  const release = () => {
-    before = current = null;
-    origins = null;
-    touched = touchedOrigins = null;
-    expectedStructure = null;
-    steps = null;
-    selected = [];
-    members.clear();
   };
-  const cancel = () => {
-    if (status !== 'running') return false;
-    release();
-    status = 'cancelled';
-    return true;
-  };
-  return Object.freeze({
-    progress,
-    cancel,
-    advance() {
-      if (
-        status !== 'running' ||
-        !before ||
-        !current ||
-        !origins ||
-        !touched ||
-        !touchedOrigins ||
-        !expectedStructure ||
-        !steps
-      )
-        throw Error('Reactive translation job is no longer running.');
-      try {
-        if (phase === 'translate') {
-          const state = current.block,
-            dir = data.directions[completedSteps],
-            neighbor = (i: number, direction: number) => structuralNeighbor(i, direction, state);
-          members.clear();
-          for (const i of selected) members.add(i);
-          const destinations = selected.map((i) => neighbor(i, dir));
-          for (const j of destinations) {
-            if (j < 0) throw Error('Reactive translation crosses a closed boundary.');
-            if (members.has(j)) continue;
-            const word = state.packedCells[j],
-              materialPhase = (word >>> PHASE_SHIFT) & 15;
-            const loose = [PHASE.GAS, PHASE.POWDER, PHASE.LIQUID, PHASE.VISCOUS, PHASE.MOLTEN].some(
-              (p) => p === materialPhase,
-            );
-            const cohesive =
-              [PHASE.SOLID, PHASE.FROZEN].some((p) => p === materialPhase) &&
-              cold[(word & 255) * COLD_STRIDE + COLD_COHESION] > 0;
-            if (
-              held.has(j) ||
-              state.structure[j] !== 0 ||
-              ((word & 255) !== MAT.AIR &&
-                (data.displacement !== 'mobile' || (!loose && !cohesive)))
-            )
-              throw Error('Reactive translation path is obstructed.');
-          }
-          // Immutable captured tuples for the entire step, including terminal occupants.
-          const carried = selected.map((i) => ({
-            word: state.packedCells[i],
-            energy: state.energyQ[i],
-            structure: state.structure[i],
-            origin: origins![i],
-          }));
-          const displaced: {
-            from: number;
-            to: number;
-            origin: number;
-            word: number;
-            energy: number;
-            structure: number;
-          }[] = [];
-          for (const head of selected) {
-            if (members.has(neighbor(head, dir ^ 1))) continue;
-            let terminal = neighbor(head, dir);
-            while (members.has(terminal)) terminal = neighbor(terminal, dir);
-            displaced.push({
-              from: terminal,
-              to: head,
-              origin: origins[terminal],
-              word: state.packedCells[terminal],
-              energy: state.energyQ[terminal],
-              structure: state.structure[terminal],
-            });
-          }
-          for (let k = 0; k < selected.length; k++) {
-            const i = destinations[k],
-              cell = carried[k];
-            state.packedCells[i] = cell.word;
-            state.energyQ[i] = cell.energy;
-            state.structure[i] = cell.structure;
-            origins[i] = cell.origin;
-            touched[selected[k]] = touched[i] = 1;
-            touchedOrigins[cell.origin] = 1;
-          }
-          for (const cell of displaced) {
-            state.packedCells[cell.to] = cell.word;
-            state.energyQ[cell.to] = cell.energy;
-            state.structure[cell.to] = cell.structure;
-            origins[cell.to] = cell.origin;
-            touched[cell.from] = touched[cell.to] = 1;
-            touchedOrigins[cell.origin] = 1;
-          }
-          steps.push({
-            selectedSources: selected.slice(),
-            selectedDestinations: destinations.slice(),
-            displaced: displaced
-              .map(({ from, to, origin }) => ({ from, to, origin }))
-              .sort((a, b) => a.from - b.from),
-          });
-          selected = destinations;
-          completedSteps++;
-          if (completedSteps === data.path.length) phase = 'publish';
-        } else {
-          const validated = readReactiveWorldSnapshot3D(registry, current),
-            destinations = new Int32Array(n),
-            visited = new Uint8Array(n);
-          const receipt: ReactiveTranslationReceipt3D = {
-            rulesVersion: REACTIVE_TRANSLATION_RULES_3D,
-            materialCatalogHash: validated.block.materialCatalogHash,
-            tick: before.tick,
-            externalEnergyQ: '0',
-            sources,
-            destinations: selected.slice(),
-            path: data.path,
-            cutBonds,
-            releasedAnchors,
-            changedCells: [],
-            steps,
-            movement: { moves: [], touchedCells: [], touchedOrigins: [] },
-            energy: { beforeQ: initialQ.toString(), afterQ: '', driftQ: '0' },
-          };
-          let finalQ = 0n;
-          for (let i = 0; i < n; i++) {
-            const origin = origins[i],
-              out = validated.block,
-              input = before.block;
-            if (
-              visited[origin] ||
-              out.packedCells[i] !== input.packedCells[origin] ||
-              out.energyQ[i] !== input.energyQ[origin] ||
-              out.structure[i] !== expectedStructure[origin]
-            )
-              throw Error('Reactive translation lost matter history.');
-            visited[origin] = 1;
-            destinations[origin] = i;
-            finalQ += BigInt(out.energyQ[i]);
-            if (
-              out.packedCells[i] !== input.packedCells[i] ||
-              out.energyQ[i] !== input.energyQ[i] ||
-              out.structure[i] !== input.structure[i]
-            )
-              receipt.changedCells.push(i);
-            if (touched[i]) receipt.movement.touchedCells.push(i);
-            if (touchedOrigins[i]) receipt.movement.touchedOrigins.push(i);
-          }
-          for (let i = 0; i < n; i++)
-            if (destinations[i] !== i)
-              receipt.movement.moves.push({ from: i, to: destinations[i] });
-          if (finalQ !== initialQ) throw Error('Reactive translation lost conserved energy.');
-          receipt.energy.afterQ = finalQ.toString();
-          result = { state: validated, receipt };
-          release();
-          status = 'complete';
-          phase = 'complete';
+  return startReactiveJob3D(progress, {
+    work: 'step',
+    copy: 'structured',
+    stopped: 'Reactive translation job is no longer running.',
+    incomplete: 'Reactive translation result is not complete.',
+
+    step(): ReactiveTranslationResult3D | undefined {
+      if (progress.phase === 'translate') {
+        const state = current.block,
+          dir = data.directions[progress.completedSteps],
+          neighbor = (i: number, direction: number) => structuralNeighbor(i, direction, state);
+        members.clear();
+        for (const i of selected) members.add(i);
+        const destinations = selected.map((i) => neighbor(i, dir));
+        for (const j of destinations) {
+          if (j < 0) throw Error('Reactive translation crosses a closed boundary.');
+          if (members.has(j)) continue;
+          const word = state.packedCells[j],
+            materialPhase = (word >>> PHASE_SHIFT) & 15;
+          const loose = [PHASE.GAS, PHASE.POWDER, PHASE.LIQUID, PHASE.VISCOUS, PHASE.MOLTEN].some(
+            (p) => p === materialPhase,
+          );
+          const cohesive =
+            [PHASE.SOLID, PHASE.FROZEN].some((p) => p === materialPhase) &&
+            cold[(word & 255) * COLD_STRIDE + COLD_COHESION] > 0;
+          if (
+            held.has(j) ||
+            state.structure[j] !== 0 ||
+            ((word & 255) !== MAT.AIR && (data.displacement !== 'mobile' || (!loose && !cohesive)))
+          )
+            throw Error('Reactive translation path is obstructed.');
         }
-      } catch (error) {
-        cancel();
-        throw error;
+        // Immutable captured tuples for the entire step, including terminal occupants.
+        const carried = selected.map((i) => ({
+          word: state.packedCells[i],
+          energy: state.energyQ[i],
+          structure: state.structure[i],
+          origin: origins[i],
+        }));
+        const displaced: {
+          from: number;
+          to: number;
+          origin: number;
+          word: number;
+          energy: number;
+          structure: number;
+        }[] = [];
+        for (const head of selected) {
+          if (members.has(neighbor(head, dir ^ 1))) continue;
+          let terminal = neighbor(head, dir);
+          while (members.has(terminal)) terminal = neighbor(terminal, dir);
+          displaced.push({
+            from: terminal,
+            to: head,
+            origin: origins[terminal],
+            word: state.packedCells[terminal],
+            energy: state.energyQ[terminal],
+            structure: state.structure[terminal],
+          });
+        }
+        for (let k = 0; k < selected.length; k++) {
+          const i = destinations[k],
+            cell = carried[k];
+          state.packedCells[i] = cell.word;
+          state.energyQ[i] = cell.energy;
+          state.structure[i] = cell.structure;
+          origins[i] = cell.origin;
+          touched[selected[k]] = touched[i] = 1;
+          touchedOrigins[cell.origin] = 1;
+        }
+        for (const cell of displaced) {
+          state.packedCells[cell.to] = cell.word;
+          state.energyQ[cell.to] = cell.energy;
+          state.structure[cell.to] = cell.structure;
+          origins[cell.to] = cell.origin;
+          touched[cell.from] = touched[cell.to] = 1;
+          touchedOrigins[cell.origin] = 1;
+        }
+        steps.push({
+          selectedSources: selected.slice(),
+          selectedDestinations: destinations.slice(),
+          displaced: displaced
+            .map(({ from, to, origin }) => ({ from, to, origin }))
+            .sort((a, b) => a.from - b.from),
+        });
+        selected = destinations;
+        progress.completedSteps++;
+        if (progress.completedSteps === data.path.length) progress.phase = 'publish';
+      } else {
+        const validated = readReactiveWorldSnapshot3D(registry, current),
+          destinations = new Int32Array(n),
+          visited = new Uint8Array(n);
+        const receipt: ReactiveTranslationReceipt3D = {
+          rulesVersion: REACTIVE_TRANSLATION_RULES_3D,
+          materialCatalogHash: validated.block.materialCatalogHash,
+          tick: before.tick,
+          externalEnergyQ: '0',
+          sources,
+          destinations: selected.slice(),
+          path: data.path,
+          cutBonds,
+          releasedAnchors,
+          changedCells: [],
+          steps,
+          movement: { moves: [], touchedCells: [], touchedOrigins: [] },
+          energy: { beforeQ: initialQ.toString(), afterQ: '', driftQ: '0' },
+        };
+        let finalQ = 0n;
+        for (let i = 0; i < n; i++) {
+          const origin = origins[i],
+            out = validated.block,
+            input = before.block;
+          if (
+            visited[origin] ||
+            out.packedCells[i] !== input.packedCells[origin] ||
+            out.energyQ[i] !== input.energyQ[origin] ||
+            out.structure[i] !== expectedStructure[origin]
+          )
+            throw Error('Reactive translation lost matter history.');
+          visited[origin] = 1;
+          destinations[origin] = i;
+          finalQ += BigInt(out.energyQ[i]);
+          if (
+            out.packedCells[i] !== input.packedCells[i] ||
+            out.energyQ[i] !== input.energyQ[i] ||
+            out.structure[i] !== input.structure[i]
+          )
+            receipt.changedCells.push(i);
+          if (touched[i]) receipt.movement.touchedCells.push(i);
+          if (touchedOrigins[i]) receipt.movement.touchedOrigins.push(i);
+        }
+        for (let i = 0; i < n; i++)
+          if (destinations[i] !== i) receipt.movement.moves.push({ from: i, to: destinations[i] });
+        if (finalQ !== initialQ) throw Error('Reactive translation lost conserved energy.');
+        receipt.energy.afterQ = finalQ.toString();
+        const result: ReactiveTranslationResult3D = { state: validated, receipt };
+        progress.phase = 'complete';
+        return result;
       }
-      return progress();
     },
-    result() {
-      if (status !== 'complete' || !result)
-        throw Error('Reactive translation result is not complete.');
-      return structuredClone(result);
-    },
-  });
+  }).job;
 }

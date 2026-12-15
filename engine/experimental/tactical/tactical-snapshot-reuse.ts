@@ -1,5 +1,6 @@
 /** Private canonical nodes are replace-only. Never expose them through the public SDK. */
 import type { TacticalSessionSnapshot3D, TacticalValue } from './tactical-session-view.js';
+import { assertRecordFields } from '../../portable-data.js';
 
 /** Internal verification seam only; the public factory uses shared storage. */
 export type TacticalSnapshotReuseOptions3D = {
@@ -24,19 +25,12 @@ export function createTacticalSnapshotReuse3D<T extends TacticalValue>(
   copy: (s: TacticalSessionSnapshot3D<T>) => TacticalSessionSnapshot3D<T>,
   options: TacticalSnapshotReuseOptions3D = {},
 ) {
-  if (
-    !options ||
-    typeof options !== 'object' ||
-    Array.isArray(options) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(options)) ||
-    Reflect.ownKeys(options).some(
-      (k) => !['mode', 'freezeForVerification', 'measureForVerification'].includes(k as string),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(options)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid private snapshot reuse options.');
+  assertRecordFields(
+    options,
+    [],
+    ['mode', 'freezeForVerification', 'measureForVerification'],
+    'Invalid private snapshot reuse options.',
+  );
   const mode = options.mode ?? 'shared',
     freeze = options.freezeForVerification ?? false,
     measure = options.measureForVerification ?? false;
