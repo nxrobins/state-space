@@ -1,0 +1,57 @@
+name: Crossing replay comparison
+on:
+  push:
+    branches: ['codex/crossing-replay-comparison']
+permissions:
+  contents: read
+jobs:
+  paired:
+    name: Paired ${{ matrix.scenario }} replay
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [team, multi, mission]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 39d996fe3ce640d78d0ce63ca7d0e59b8f4cd425
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: ac0a29559782af85f3d14065eaacb2613c4fcf1d
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22.22.3'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Prepare both checkouts
+        run: |
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci)
+          done
+      - name: Measure both versions and exercise fault checks
+        run: python -u probe/.github/check.py "${{ matrix.scenario }}"
+      - name: Archive paired results and failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay-${{ matrix.scenario }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            evidence/
+            prior/dist/verification/
+            revised/dist/verification/
