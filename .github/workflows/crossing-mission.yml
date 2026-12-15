@@ -21,6 +21,7 @@ on:
       - 'scripts/build_crossing_mission.mjs'
       - 'examples/crossing-mission/**'
       - 'examples/multiphysics-builder/**'
+      - 'examples/shared/**'
       - 'scripts/battlefield/choice-client.mjs'
       - 'scripts/battlefield/slice.mjs'
       - 'scripts/commanded_crossing_turn.mjs'
