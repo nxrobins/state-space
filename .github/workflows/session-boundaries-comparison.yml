@@ -1,0 +1,95 @@
+name: Session boundary comparison
+on:
+  push:
+    branches: ['codex/session-boundaries-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired session fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: baseline
+          ref: db78ed63fec58226ec2f66479bc85083caa79ff1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: 91c1da16a0401e009b898f26f9c6c3958486f15d
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 5f6a24cd7ffda13340aced22563a84d222bc77be
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install and build all three revisions
+        run: |
+          mkdir traces
+          for version in baseline prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+      - name: Check the SDK declarations and compare session edge cases with the original baseline
+        shell: bash
+        run: |
+          diff -qr prior/dist/sdk/types revised/dist/sdk/types
+          edge=engine/experimental/tactical/session-edge.test.ts
+          for version in baseline prior revised
+          do
+            cp probe/.github/edge.ts "$version/$edge"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot "$edge" --config engine/vitest.bounded.config.ts) | tee "traces/$version.edge.log"
+            mv "$version/edge-cases.json" "traces/$version.edge.json"
+          done
+          sha256sum traces/*.edge.json
+          cmp traces/baseline.edge.json traces/prior.edge.json
+          cmp traces/prior.edge.json traces/revised.edge.json
+      - name: Paired guarded session checks
+        if: success() || failure()
+        shell: bash
+        run: |
+          i=0
+          for source in prior revised
+          do
+            python probe/.github/instrument.py "$source"
+            for version in prior revised revised prior
+            do
+              i=$((i+1))
+              echo "Pass $i $version implementation with $source tests"
+              (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/gameplay/change-reports.test.ts engine/experimental/gameplay/material-reservoirs.test.ts engine/experimental/gameplay/material-transport-coupling.test.ts engine/experimental/gameplay/translation-paths.test.ts engine/experimental/tactical/tactical-actions.test.ts engine/experimental/tactical/tactical-session.test.ts engine/experimental/tactical/tactical-snapshot-reuse.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+              for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+            done
+          done
+          python probe/.github/check.py
+      - name: Inject faults in clean sources and check each expected failure
+        if: success() || failure()
+        run: python probe/.github/controls.py
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: session-boundaries-comparison
+          path: |
+            traces/
+            baseline/dist/verification/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
