@@ -146,10 +146,10 @@ export function createReactiveChangeJob3D(
     step(work): ReactiveChangeReport3D | undefined {
       if (progress.phase === 'scan') {
         const end = Math.min(totalCells, progress.scannedCells + work);
-        for (; progress.scannedCells < end; progress.scannedCells++)
-          scan.cell(progress.scannedCells);
+        const supportChanged = scan.cells(progress.scannedCells, end);
+        progress.scannedCells = end;
         if (progress.scannedCells === totalCells) {
-          if (scan.supportChanged) progress.phase = 'support-before';
+          if (supportChanged) progress.phase = 'support-before';
           else {
             progress.comparedSupportCells = totalCells;
             return complete();
@@ -174,8 +174,8 @@ export function createReactiveChangeJob3D(
         }
       } else if (progress.phase === 'support-compare') {
         const end = Math.min(totalCells, progress.comparedSupportCells + work);
-        for (; progress.comparedSupportCells < end; progress.comparedSupportCells++)
-          scan.support(progress.comparedSupportCells, sa!, sb!);
+        scan.support(progress.comparedSupportCells, end, sa!, sb!);
+        progress.comparedSupportCells = end;
         if (progress.comparedSupportCells === totalCells) return complete();
       }
     },

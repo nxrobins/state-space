@@ -21,6 +21,7 @@ type Hold = { id: string; expiresAtTick: number; cells: number[] };
 type Support = Record<'distances' | 'loads' | 'capacities' | 'reactions', ArrayLike<number>>;
 
 function holdCells(holds: readonly Hold[]) {
+  if (!holds.length) return null;
   const cells = new Map<number, Hold>();
   for (const hold of holds) for (const i of hold.cells) cells.set(i, hold);
   return cells;
@@ -87,39 +88,42 @@ export function createChangeScan3D(
   let supportChanged = false;
   return {
     channels,
-    get supportChanged() {
+    // Report whether any range so far changed inputs to the global solve.
+    cells(start: number, end: number) {
+      for (let i = start; i < end; i++) {
+        const va = a.packedCells[i],
+          vb = b.packedCells[i],
+          qa = a.energyQ[i],
+          qb = b.energyQ[i],
+          sa = a.structure[i],
+          sb = b.structure[i];
+        if (!h0 && !h1 && va === vb && qa === qb && sa === sb) continue;
+        if (packed && va !== vb) add(packed, i);
+        if ((va & 255) !== (vb & 255)) add(channels.material, i);
+        if (((va >>> PHASE_SHIFT) & 15) !== ((vb >>> PHASE_SHIFT) & 15)) add(channels.phase, i);
+        if (qa !== qb) add(channels.energy, i);
+        if ((va !== vb || qa !== qb) && temperatureQ(va, qa, cold) !== temperatureQ(vb, qb, cold))
+          add(channels.temperature, i);
+        if (sa !== sb) add(channels.structure, i);
+        const ha = h0?.get(i),
+          hb = h1?.get(i);
+        if (ha?.id !== hb?.id || ha?.expiresAtTick !== hb?.expiresAtTick)
+          add(channels.constraints, i);
+        const anchoredA = sa | (ha ? ANCHOR_3D : 0),
+          anchoredB = sb | (hb ? ANCHOR_3D : 0);
+        if (va !== vb || qa !== qb || anchoredA !== anchoredB) supportChanged = true;
+      }
       return supportChanged;
     },
-    cell(i: number) {
-      const va = a.packedCells[i],
-        vb = b.packedCells[i],
-        qa = a.energyQ[i],
-        qb = b.energyQ[i],
-        sa = a.structure[i],
-        sb = b.structure[i];
-      if (packed && va !== vb) add(packed, i);
-      if ((va & 255) !== (vb & 255)) add(channels.material, i);
-      if (((va >>> PHASE_SHIFT) & 15) !== ((vb >>> PHASE_SHIFT) & 15)) add(channels.phase, i);
-      if (qa !== qb) add(channels.energy, i);
-      if ((va !== vb || qa !== qb) && temperatureQ(va, qa, cold) !== temperatureQ(vb, qb, cold))
-        add(channels.temperature, i);
-      if (sa !== sb) add(channels.structure, i);
-      const ha = h0.get(i),
-        hb = h1.get(i);
-      if (ha?.id !== hb?.id || ha?.expiresAtTick !== hb?.expiresAtTick)
-        add(channels.constraints, i);
-      const anchoredA = sa | (ha ? ANCHOR_3D : 0),
-        anchoredB = sb | (hb ? ANCHOR_3D : 0);
-      if (va !== vb || qa !== qb || anchoredA !== anchoredB) supportChanged = true;
-    },
-    support(i: number, pa: Support, pb: Support) {
-      if (
-        pa.distances[i] !== pb.distances[i] ||
-        pa.loads[i] !== pb.loads[i] ||
-        pa.capacities[i] !== pb.capacities[i] ||
-        pa.reactions[i] !== pb.reactions[i]
-      )
-        add(channels.support, i);
+    support(start: number, end: number, pa: Support, pb: Support) {
+      for (let i = start; i < end; i++)
+        if (
+          pa.distances[i] !== pb.distances[i] ||
+          pa.loads[i] !== pb.loads[i] ||
+          pa.capacities[i] !== pb.capacities[i] ||
+          pa.reactions[i] !== pb.reactions[i]
+        )
+          add(channels.support, i);
     },
   };
 }

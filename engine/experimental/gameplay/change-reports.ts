@@ -136,14 +136,13 @@ export function compareGameplayChanges3D<T extends TacticalValue>(
     const beforeHolds = domain === 0 ? before.holds : [],
       afterHolds = domain === 0 ? after.holds : [];
     const scan = createChangeScan3D(a, b, beforeHolds, afterHolds, cold, budget);
-    for (let i = 0; i < n; i++) scan.cell(i);
-    if (scan.supportChanged) {
+    if (scan.cells(0, n)) {
       const pa = observe(overlayHolds3D(a, beforeHolds));
       observation(pa, n);
       const pb = observe(overlayHolds3D(b, afterHolds));
       observation(pb, n);
       // Global scan is essential: support can change far beyond edited cells.
-      for (let i = 0; i < n; i++) scan.support(i, pa, pb);
+      scan.support(0, n, pa, pb);
     }
     domains.push({
       domain: left[domain].id,
