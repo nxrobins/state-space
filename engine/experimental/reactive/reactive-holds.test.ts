@@ -1,3 +1,4 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
 import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
@@ -217,12 +218,7 @@ describe('reactive hold state and deterministic lifetime', () => {
   test('partial transformation retires only the changed members of a hold', () => {
     const s = fixture([place(0, 0, 0, MAT.ICE, 80), place(1)]),
       w = world(r, s.block);
-    w.hold(
-      hold(3, 'pair', [
-        [0, 0, 0],
-        [1, 0, 0],
-      ]),
-    );
+    w.hold(hold(3, 'pair', fixtures.cellsOnX(0, 1)));
     const result = tick(w);
     expect(w.holds()).toEqual([{ id: 'pair', expiresAtTick: 3, cells: [1] }]);
     expect(result.report.holds?.retired).toEqual([{ id: 'pair', cells: [0] }]);
@@ -239,12 +235,7 @@ describe('reactive hold state and deterministic lifetime', () => {
   test('identical placement retires held identity even when the block diff is empty', () => {
     const s = fixture([place(0), place(1)]),
       w = world(r, s.block);
-    w.hold(
-      hold(3, 'pair', [
-        [0, 0, 0],
-        [1, 0, 0],
-      ]),
-    );
+    w.hold(hold(3, 'pair', fixtures.cellsOnX(0, 1)));
     const result = w.edit([place(0)]);
     expect(result.receipt.changedCells).toEqual([]);
     expect(result.receipt.externalEnergyQ).toBe('0');
@@ -296,8 +287,7 @@ describe('reactive hold state and deterministic lifetime', () => {
     w.hold(hold(3, 'debris', [[1, 0, 0]]));
     const before = w.snapshot(),
       j = w.prepareTranslation({ cells: [[0, 0, 0]], path: [[1, 0, 0]], displacement: 'mobile' });
-    expect(() => j.advance()).toThrow(/obstructed/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => j.advance(), /obstructed/);
     expect(w.revision).toBe(1);
   });
   test('unheld translations preserve other saved hold coordinates and lifetime', () => {
@@ -417,8 +407,7 @@ describe('reactive hold state and deterministic lifetime', () => {
       const j = w.prepareTick();
       for (let i = 0; i < stop; i++) j.advance(1);
       expect(j.cancel()).toBe(true);
-      expect(() => w.commitTick(j)).toThrow();
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.commitTick(j));
       expect(w.energyBalance()).toEqual(balance);
       expect(w.revision).toBe(1);
     }
@@ -457,8 +446,7 @@ describe('reactive hold state and deterministic lifetime', () => {
       ]),
       hold(2, 'other', [[99, 0, 0]]),
     ]) {
-      expect(() => w.hold(req)).toThrow();
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.hold(req));
       expect(w.revision).toBe(1);
     }
   });
@@ -494,20 +482,8 @@ describe('reactive hold state and deterministic lifetime', () => {
     const w = world(r, fixture().block),
       before = w.snapshot(),
       j = w.prepareTick();
-    let attempted = false;
-    const req = new Proxy(hold(), {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.edit([]);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => w.hold(req)).toThrow(/reentry/);
-    expect(w.snapshot()).toEqual(before);
+    const req = reenterOnKeys(hold(), () => w.edit([]));
+    expectRollback(w, before, () => w.hold(req), /reentry/);
     expect(w.revision).toBe(0);
     finish(j);
     w.commitTick(j);
@@ -525,8 +501,7 @@ describe('reactive hold state and deterministic lifetime', () => {
       { ...before, schemaVersion: 1 },
       { ...before, rulesVersion: 'reactive-world-1' },
     ]) {
-      expect(() => w.restore(bad)).toThrow();
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.restore(bad));
       expect(w.energyBalance()).toEqual(balance);
       expect(w.revision).toBe(1);
     }
@@ -553,7 +528,6 @@ describe('reactive hold state and deterministic lifetime', () => {
     expect(w.tick).toBe(Number.MAX_SAFE_INTEGER);
     expect(w.holds()).toEqual([]);
     const before = w.snapshot();
-    expect(() => w.prepareTick()).toThrow(/overflow/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.prepareTick(), /overflow/);
   });
 });

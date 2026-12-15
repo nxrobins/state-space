@@ -1,3 +1,4 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { twoStepsX } from '../../test-support/translation-routes.js';
@@ -131,10 +132,7 @@ describe('atomic reactive ability previews', () => {
       b = fixtures.stage(s, 2, spend());
     b.enqueue(
       fixtures.worldTranslation({
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
+        cells: fixtures.cellsOnX(0, 1),
         path: [[0, 1, 0]],
       }),
     );
@@ -235,8 +233,7 @@ describe('atomic reactive ability previews', () => {
     b.enqueue(
       fixtures.worldTranslation({ cells: [[0, 0, 0]], path: twoStepsX(), anchors: 'release' }),
     );
-    expect(() => finish(b)).toThrow(/obstructed/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(b), /obstructed/);
     expect(s.snapshot().domains.world.block.structure[0] & ANCHOR_3D).toBe(ANCHOR_3D);
   });
   test('a late invalid edit batch rejects the whole paid command sequence', () => {
@@ -471,8 +468,7 @@ describe('atomic reactive ability previews', () => {
     const s = session(initial(), { reduceTick: (context) => ({ ...context.game, ap: NaN }) }),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
-    expect(() => finish(b)).toThrow(/finite/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(b), /finite/);
   });
   test('final game-policy rejection rolls back all commands and the simulated horizon', () => {
     const reducer = vi.fn(nextGame),
@@ -493,8 +489,7 @@ describe('atomic reactive ability previews', () => {
     finish(a);
     finish(b);
     accept = false;
-    expect(() => s.commit(a)).toThrow(/policy rejected/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commit(a), /policy rejected/);
     expect(b.progress().status).toBe('ready');
     accept = true;
     s.commit(b);
@@ -562,25 +557,13 @@ describe('atomic reactive ability previews', () => {
     const before = s.snapshot(),
       b = fixtures.stage(s, 0, spend());
     armed = true;
-    expect(() => finish(b)).toThrow(/reentry/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(b), /reentry/);
   });
   test('swallowed reentry while copying queued input cannot mutate the session or accept a command', () => {
     const s = session(),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
-    let tried = false;
-    const command = new Proxy(spend(), {
-      ownKeys(target) {
-        if (!tried) {
-          tried = true;
-          try {
-            s.restore(before);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
+    const command = reenterOnKeys(spend(), () => s.restore(before));
     expect(() => b.enqueue(command)).toThrow(/reentry/);
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -712,8 +695,7 @@ describe('atomic reactive ability previews', () => {
       before = s.snapshot();
     const hold = () => fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] });
     const bad = fixtures.stage(s, 0, spend(), hold(), move());
-    expect(() => finish(bad)).toThrow(/hold/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(bad), /hold/);
     const good = fixtures.stage(s, 0, spend(), hold());
     good.enqueue({ kind: 'releaseHold', domain: null, id: 'h' });
     good.enqueue(move());

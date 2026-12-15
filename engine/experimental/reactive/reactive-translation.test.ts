@@ -1,3 +1,5 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
+import { liftAndTurn, outAndBack, twoStepsX } from '../../test-support/translation-routes.js';
 import { cube, gridSize } from '../../test-support/grid-size.js';
 import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
@@ -112,13 +114,7 @@ describe('conservative reactive translation', () => {
   });
   test('overlapping runs rotate their terminal occupant without duplication or lost history', () => {
     const s = slab(),
-      out = move(
-        s,
-        request([
-          [1, 0, 0],
-          [2, 0, 0],
-        ]),
-      );
+      out = move(s, request(fixtures.cellsOnX(1, 2)));
     expect(out.state.block.structure).toEqual([0, 0, 255 | BONDS_3D[1], 73 | BONDS_3D[0], 0]);
     expect(out.state.block.energyQ.slice(2, 4)).toEqual(s.block.energyQ.slice(1, 3));
     expect(out.receipt.movement.moves).toEqual([
@@ -136,16 +132,7 @@ describe('conservative reactive translation', () => {
   });
   test('overlapping negative-axis runs rotate in the opposite direction exactly', () => {
     const s = slab(),
-      out = move(
-        s,
-        request(
-          [
-            [2, 0, 0],
-            [1, 0, 0],
-          ],
-          [[-1, 0, 0]],
-        ),
-      );
+      out = move(s, request(fixtures.cellsOnX(2, 1), [[-1, 0, 0]]));
     expect(out.receipt.sources).toEqual([1, 2]);
     expect(out.receipt.destinations).toEqual([0, 1]);
     expect(out.state.block.structure.slice(0, 2)).toEqual(s.block.structure.slice(1, 3));
@@ -153,33 +140,13 @@ describe('conservative reactive translation', () => {
   });
   test('selection ordering cannot change canonical state or receipt', () => {
     const s = slab();
-    expect(
-      move(
-        s,
-        request([
-          [2, 0, 0],
-          [1, 0, 0],
-        ]),
-      ),
-    ).toEqual(
-      move(
-        s,
-        request([
-          [1, 0, 0],
-          [2, 0, 0],
-        ]),
-      ),
+    expect(move(s, request(fixtures.cellsOnX(2, 1)))).toEqual(
+      move(s, request(fixtures.cellsOnX(1, 2))),
     );
   });
   test('disconnected runs each displace their own terminal occupant', () => {
     const s = fixture([place(1), place(3)], gridSize(7, 1, 1)),
-      out = move(
-        s,
-        request([
-          [3, 0, 0],
-          [1, 0, 0],
-        ]),
-      );
+      out = move(s, request(fixtures.cellsOnX(3, 1)));
     expect(out.receipt.steps[0].displaced).toEqual([
       { from: 2, to: 1, origin: 2 },
       { from: 4, to: 3, origin: 4 },
@@ -192,14 +159,7 @@ describe('conservative reactive translation', () => {
     const filled = { ...s, block: edit(r, s.block, [place(3, 0, 0, MAT.WATER, 80)]).block };
     const out = move(
       filled,
-      request(
-        [
-          [1, 0, 0],
-          [2, 0, 0],
-        ],
-        [[1, 0, 0]],
-        { displacement: 'mobile' },
-      ),
+      request(fixtures.cellsOnX(1, 2), [[1, 0, 0]], { displacement: 'mobile' }),
     );
     expect(out.state.block.packedCells[1]).toBe(filled.block.packedCells[3]);
     expect(out.state.block.energyQ[1]).toBe(filled.block.energyQ[3]);
@@ -311,17 +271,11 @@ describe('conservative reactive translation', () => {
       j = job(
         r,
         s,
-        request(
-          [
-            [1, 0, 0],
-            [2, 0, 0],
-          ],
-          [
-            [1, 0, 0],
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
-        ),
+        request(fixtures.cellsOnX(1, 2), [
+          [1, 0, 0],
+          [1, 0, 0],
+          [1, 0, 0],
+        ]),
       );
     j.advance();
     j.advance();
@@ -341,18 +295,7 @@ describe('conservative reactive translation', () => {
       { ...at, x: 1, kind: 'anchor', anchored: true },
     ]);
     const before = structuredClone(s),
-      j = job(
-        r,
-        s,
-        request(
-          undefined,
-          [
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
-          { externalBonds: 'cut', anchors: 'release' },
-        ),
-      );
+      j = job(r, s, request(undefined, twoStepsX(), { externalBonds: 'cut', anchors: 'release' }));
     j.advance();
     expect(() => j.advance()).toThrow(/obstructed/);
     expect(s).toEqual(before);
@@ -360,29 +303,11 @@ describe('conservative reactive translation', () => {
   });
   test('a clear endpoint does not permit tunneling through an intermediate solid', () => {
     const s = fixture([place(1), place(2)]);
-    expect(() =>
-      move(
-        s,
-        request(undefined, [
-          [1, 0, 0],
-          [1, 0, 0],
-        ]),
-      ),
-    ).toThrow(/obstructed/);
+    expect(() => move(s, request(undefined, twoStepsX()))).toThrow(/obstructed/);
   });
   test('direction changes preserve original identities and exact displaced provenance', () => {
     const s = fixture([place(1, 1, 1, MAT.WOOD, 181)], cube(3));
-    const out = move(
-      s,
-      request(
-        [[1, 1, 1]],
-        [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
-      ),
-    );
+    const out = move(s, request([[1, 1, 1]], liftAndTurn()));
     expect(out.receipt.sources).toEqual([13]);
     expect(out.receipt.destinations).toEqual([20]);
     expect(out.receipt.steps.map((step) => step.selectedSources[0])).toEqual([13, 14, 11]);
@@ -395,13 +320,7 @@ describe('conservative reactive translation', () => {
   });
   test('out-and-back motion retains touched identities and steps despite no net change', () => {
     const s = fixture([place(1, 0, 0, MAT.WOOD, 181)]),
-      out = move(
-        s,
-        request(undefined, [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ]),
-      );
+      out = move(s, request(undefined, outAndBack()));
     expect(out.state).toEqual(s);
     expect(out.receipt.changedCells).toEqual([]);
     expect(out.receipt.movement.moves).toEqual([]);
@@ -410,24 +329,8 @@ describe('conservative reactive translation', () => {
     expect(out.receipt.steps).toHaveLength(2);
   });
   test('one call executes exactly one path step then publication requires a final boundary', () => {
-    const j = job(
-      r,
-      fixture([place(1)]),
-      request(undefined, [
-        [1, 0, 0],
-        [1, 0, 0],
-      ]),
-    );
-    recordJob('translation', () =>
-      job(
-        r,
-        fixture([place(1)]),
-        request(undefined, [
-          [1, 0, 0],
-          [1, 0, 0],
-        ]),
-      ),
-    );
+    const j = job(r, fixture([place(1)]), request(undefined, twoStepsX()));
+    recordJob('translation', () => job(r, fixture([place(1)]), request(undefined, twoStepsX())));
     expect(j.progress()).toEqual({
       status: 'running',
       phase: 'translate',
@@ -446,10 +349,7 @@ describe('conservative reactive translation', () => {
   test('cancellation at every incomplete path boundary preserves input and history', () => {
     const s = fixture([place(1)]),
       before = structuredClone(s),
-      req = request(undefined, [
-        [1, 0, 0],
-        [-1, 0, 0],
-      ]);
+      req = request(undefined, outAndBack());
     for (let stop = 0; stop <= 2; stop++) {
       const j = job(r, s, req);
       for (let i = 0; i < stop; i++) j.advance();
@@ -462,10 +362,7 @@ describe('conservative reactive translation', () => {
   });
   test('source request and result mutation cannot alter captured work or retained output', () => {
     const s = slab(),
-      req = request([
-        [1, 0, 0],
-        [2, 0, 0],
-      ]),
+      req = request(fixtures.cellsOnX(1, 2)),
       expected = move(s, req),
       j = job(r, s, req);
     s.block.energyQ.fill(0);
@@ -560,16 +457,7 @@ describe('conservative reactive translation', () => {
     const s = slab(),
       bad = structuredClone(s);
     bad.block.structure[1] = 255;
-    expect(() =>
-      job(
-        r,
-        bad,
-        request([
-          [1, 0, 0],
-          [2, 0, 0],
-        ]),
-      ),
-    ).toThrow();
+    expect(() => job(r, bad, request(fixtures.cellsOnX(1, 2)))).toThrow();
     expect(() => job(custom, s, request())).toThrow();
     expect(() =>
       job(r, { ...s, rulesVersion: 'ca-3d-m5' } as unknown as ReactiveWorldSnapshot3D, request()),
@@ -582,12 +470,7 @@ describe('reactive-world translation commit and physical continuation', () => {
       w = world(r, s.block, 3),
       before = w.snapshot(),
       balance = w.energyBalance(),
-      j = w.prepareTranslation(
-        request([
-          [1, 0, 0],
-          [2, 0, 0],
-        ]),
-      );
+      j = w.prepareTranslation(request(fixtures.cellsOnX(1, 2)));
     j.advance();
     expect(w.snapshot()).toEqual(before);
     expect(() => w.commitTranslation(j)).toThrow(/complete/);
@@ -615,8 +498,7 @@ describe('reactive-world translation commit and physical continuation', () => {
     finish(j);
     a.commitTranslation(j);
     const before = a.snapshot();
-    expect(() => a.commitTranslation(j)).toThrow(/consumed/);
-    expect(a.snapshot()).toEqual(before);
+    expectRollback(a, before, () => a.commitTranslation(j), /consumed/);
   });
   test('edits restore and sibling translation commit invalidate old translation jobs', () => {
     for (const change of ['edit', 'restore', 'translation']) {
@@ -629,8 +511,7 @@ describe('reactive-world translation commit and physical continuation', () => {
       else if (change === 'restore') w.restore(w.snapshot());
       else w.commitTranslation(b);
       const before = w.snapshot();
-      expect(() => w.commitTranslation(a)).toThrow(/stale/);
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.commitTranslation(a), /stale/);
     }
   });
   test('tick and translation commits invalidate each other without crossing capability types', () => {
@@ -649,24 +530,17 @@ describe('reactive-world translation commit and physical continuation', () => {
     finish(other);
     tick(w);
     const before = w.snapshot();
-    expect(() => w.commitTranslation(other)).toThrow(/stale/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTranslation(other), /stale/);
   });
   test('late failed translation leaves revision accounting and a sibling tick usable', () => {
     const s = fixture([place(1), place(3)]),
       w = world(r, s.block),
       before = w.snapshot(),
       balance = w.energyBalance(),
-      j = w.prepareTranslation(
-        request(undefined, [
-          [1, 0, 0],
-          [1, 0, 0],
-        ]),
-      );
+      j = w.prepareTranslation(request(undefined, twoStepsX()));
     j.advance();
     expect(() => j.advance()).toThrow(/obstructed/);
-    expect(() => w.commitTranslation(j)).toThrow();
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTranslation(j));
     expect(w.energyBalance()).toEqual(balance);
     expect(w.revision).toBe(0);
     expect(tick(w).toRevision).toBe(1);
@@ -674,20 +548,8 @@ describe('reactive-world translation commit and physical continuation', () => {
   test('swallowed reentrant mutation during request validation poisons translation preparation', () => {
     const w = world(r, fixture([place(1)]).block),
       before = w.snapshot();
-    let attempted = false;
-    const req = new Proxy(request(), {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.edit([]);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => w.prepareTranslation(req)).toThrow(/reentry/);
-    expect(w.snapshot()).toEqual(before);
+    const req = reenterOnKeys(request(), () => w.edit([]));
+    expectRollback(w, before, () => w.prepareTranslation(req), /reentry/);
     expect(w.revision).toBe(0);
     const j = w.prepareTranslation(request());
     finish(j);

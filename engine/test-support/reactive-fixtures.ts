@@ -112,6 +112,12 @@ export function bondedStoneRow(y: number, thermal: number): ReactiveMaterialEdit
 }
 
 type Cell = [number, number, number];
+
+// Keep selection order and allocate a fresh coordinate for each cell.
+export function cellsOnX(...xs: number[]): Cell[] {
+  return xs.map((x) => [x, 0, 0]);
+}
+
 export const placeAlongX = (x: number, y = 0, z = 0, material: number = MAT.STONE, thermal = 20) =>
   place(x, y, z, material, thermal);
 
