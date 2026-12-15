@@ -6,7 +6,7 @@ import {
   validateStructuralSnapshot3D,
   type StructuralSnapshot3D,
 } from '../structural/structural-world-core.js';
-import type { TacticalRevision3D } from '../tactical/tactical-session-view.js';
+import { freezeTarget3D, type ChangeTarget3D } from './observation-target.js';
 import {
   createGeometryKernel3D,
   type GeometryKernel3D,
@@ -31,17 +31,7 @@ export type GeometryStamp3D = {
   rulesVersion: typeof GEOMETRY_RULES_VERSION_3D;
   domain: string | null;
   tick: number;
-} & (
-  | { kind: 'committed'; revision: Readonly<TacticalRevision3D> }
-  | {
-      kind: 'preview';
-      base: Readonly<TacticalRevision3D>;
-      branchId: number;
-      operation: number;
-      horizonTicks: number;
-      completedTicks: number;
-    }
-);
+} & ChangeTarget3D;
 export type GeometryExposure3D = KernelExposure3D<Readonly<GeometryStamp3D>>;
 export type GameplayGeometry3D = GeometryKernel3D<Readonly<GeometryStamp3D>>;
 
@@ -67,11 +57,6 @@ export function gameplayGeometrySource3D(view: GameplayGeometry3D) {
 export function assertGameplayGeometry3D(view: GameplayGeometry3D): void {
   if (!view || !views.has(view)) throw Error('Expected an isolated gameplay geometry view.');
 }
-function freezeStamp(stamp: GeometryStamp3D): Readonly<GeometryStamp3D> {
-  return stamp.kind === 'committed'
-    ? Object.freeze({ ...stamp, revision: Object.freeze({ ...stamp.revision }) })
-    : Object.freeze({ ...stamp, base: Object.freeze({ ...stamp.base }) });
-}
 
 /** Internal factory: sessions stamp committed or preview state before calling. */
 export function createGameplayGeometry3D(
@@ -80,7 +65,7 @@ export function createGameplayGeometry3D(
 ): GameplayGeometry3D {
   const state = validateStructuralSnapshot3D(snapshot),
     shape: V = [snapshot.width, snapshot.height, snapshot.depth],
-    stamp = freezeStamp(identity);
+    stamp = freezeTarget3D(identity);
   if (stamp.tick !== snapshot.tick || stamp.rulesVersion !== GEOMETRY_RULES_VERSION_3D)
     throw Error('Geometry identity differs from its snapshot.');
   const view = createGeometryKernel3D(
