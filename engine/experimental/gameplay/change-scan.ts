@@ -84,12 +84,9 @@ export function createChangeScan3D(
     result.mode = 'runs';
     result.runs.push([i, 1]);
   }
-  let supportChanged = false;
-  return {
+  const scan = {
     channels,
-    get supportChanged() {
-      return supportChanged;
-    },
+    supportChanged: false,
     cell(i: number) {
       const va = a.packedCells[i],
         vb = b.packedCells[i],
@@ -110,7 +107,7 @@ export function createChangeScan3D(
         add(channels.constraints, i);
       const anchoredA = sa | (ha ? ANCHOR_3D : 0),
         anchoredB = sb | (hb ? ANCHOR_3D : 0);
-      if (va !== vb || qa !== qb || anchoredA !== anchoredB) supportChanged = true;
+      if (va !== vb || qa !== qb || anchoredA !== anchoredB) scan.supportChanged = true;
     },
     support(i: number, pa: Support, pb: Support) {
       if (
@@ -122,4 +119,5 @@ export function createChangeScan3D(
         add(channels.support, i);
     },
   };
+  return scan;
 }
