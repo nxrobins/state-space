@@ -1,14 +1,16 @@
-import { workerTests } from '../../test-support/tactical-worker-tests.js';
+import {
+  workerTests,
+  workerTransport,
+  stoneWorld,
+} from '../../test-support/tactical-worker-tests.js';
 import { previewDrivers } from '../../test-support/tactical-driver.js';
 import { recordComparison } from '../../test-support/comparison.js';
 import { deferred } from '../../test-support/async-fixture.js';
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
 import { afterEach, describe, expect, vi } from 'vitest';
 import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
-import { MAT } from '../3d.js';
 import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
 import {
@@ -29,9 +31,7 @@ const options = {
   gameRulesVersion: 'transport-game',
 };
 function initial() {
-  const w = structuralCube(4);
-  w.setCell(1, 1, 1, MAT.STONE, 160);
-  w.setIntegrity(1, 1, 1, 73);
+  const w = stoneWorld(160, 73);
   return tacticalInput(options.worldId, options.gameRulesVersion, w.snapshot(), {
     ap: 2,
     label: '',
@@ -52,7 +52,7 @@ function fixture(
     hostCleanupThrows?: boolean;
   } = {},
 ) {
-  const messages = { ...createMicrotaskTransport<Wire>(), held: [] as Wire[] };
+  const messages = { ...workerTransport(), held: [] as Wire[] };
   const { stepped, made, closed: cleaned, factory } = previewDrivers(overrides);
   const seed = initial();
   const start = overrides.reservoir
@@ -282,7 +282,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     const before = f.client.snapshot(),
       ticket = f.client.request({ label: 'committed' }, 0);
     await ticket.result;
-    f.messages.setRewrite((m, side) => (side === 1 && m.kind === 'commit' ? null : m));
+    f.messages.dropReply('commit');
     const pending = f.client.commit(ticket),
       rejected = expect(pending).rejects.toThrow(/timed out/);
     await vi.advanceTimersByTimeAsync(41);
@@ -326,10 +326,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     const before = f.client.snapshot(),
       t = f.client.request({ label: 'wall' }, 0);
     await t.result;
-    f.messages.setRewrite((m, side) => {
-      if (side === 1 && m.kind === 'commit')
-        (m.payload as { receipt: { revision: number } }).receipt.revision += 1;
-      return m;
+    f.messages.changeReply<{ receipt: { revision: number } }>('commit', (p) => {
+      p.receipt.revision += 1;
     });
     await expect(f.client.commit(t)).rejects.toThrow(/receipt/);
     expect(f.client.snapshot()).toEqual(before);
@@ -339,12 +337,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     const f = fixture({ reservoir: true });
     await f.client.ready;
     const before = f.client.snapshot();
-    f.messages.setRewrite((m, side) => {
-      if (side === 1 && m.kind === 'preview') {
-        const result = m.payload as TacticalPreviewOutcome3D<Game>;
-        if (result.status === 'ready') result.preview.reservoirs[0].id = 'other';
-      }
-      return m;
+    f.messages.changeReply<TacticalPreviewOutcome3D<Game>>('preview', (result) => {
+      if (result.status === 'ready') result.preview.reservoirs[0].id = 'other';
     });
     const ticket = f.client.request({ label: 'bad-domain' }, 0);
     expect((await ticket.result).status).toBe('failed');
@@ -359,11 +353,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     const before = f.client.snapshot();
     const ticket = f.client.request({ label: 'bad-domain' }, 0);
     await ticket.result;
-    f.messages.setRewrite((m, side) => {
-      if (side === 1 && m.kind === 'commit')
-        (m.payload as { snapshot: TacticalSessionSnapshot3D<Game> }).snapshot.reservoirs[0].id =
-          'other';
-      return m;
+    f.messages.changeReply<{ snapshot: TacticalSessionSnapshot3D<Game> }>('commit', (p) => {
+      p.snapshot.reservoirs[0].id = 'other';
     });
     await expect(f.client.commit(ticket)).rejects.toThrow(/[Rr]eservoir/);
     expect(f.client.snapshot()).toEqual(before);
@@ -427,10 +418,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     }
   });
   test('incomplete preview metadata fails without making a ticket committable', async ({ f }) => {
-    f.messages.setRewrite((m, side) => {
-      if (side === 1 && m.kind === 'preview')
-        (m.payload as { horizonTicks: number }).horizonTicks += 1;
-      return m;
+    f.messages.changeReply<{ horizonTicks: number }>('preview', (p) => {
+      p.horizonTicks += 1;
     });
     const t = f.client.request({ label: 'bad' }, 0);
     expect((await t.result).status).toBe('failed');
@@ -449,10 +438,8 @@ describe('worker framing with mock transport and inert simulation', () => {
     f,
   }) => {
     const before = f.client.snapshot();
-    f.messages.setRewrite((message, side) => {
-      if (side === 1 && message.kind === 'restore')
-        (message.payload as TacticalSessionSnapshot3D<Game>).game.label = 'unexpected';
-      return message;
+    f.messages.changeReply<TacticalSessionSnapshot3D<Game>>('restore', (s) => {
+      s.game.label = 'unexpected';
     });
     await expect(f.client.restore(before)).rejects.toThrow(/restore differs/);
     expect(f.client.snapshot()).toEqual(before);
@@ -568,11 +555,9 @@ describe('worker framing with mock transport and inert simulation', () => {
     await finish(f);
   });
   test('handshake identity mismatch is rejected before exposing a snapshot', async () => {
-    const messages = createMicrotaskTransport<Wire>();
-    messages.setRewrite((m, side) => {
-      if (side === 1 && m.kind === 'hello')
-        (m.payload as { worldId: string }).worldId = 'wrong-world';
-      return m;
+    const messages = workerTransport();
+    messages.changeReply<{ worldId: string }>('hello', (p) => {
+      p.worldId = 'wrong-world';
     });
     const session = createTacticalSessionCore3D(initial(), () => {
         throw Error('No ticks');
@@ -589,7 +574,7 @@ describe('worker framing with mock transport and inert simulation', () => {
   });
   test('handshake timeout terminates its owned endpoint', async () => {
     vi.useFakeTimers();
-    const messages = createMicrotaskTransport<Wire>(),
+    const messages = workerTransport(),
       client = createTacticalWorkerClient3D<Game, Command>(messages.ports[0], {
         ...options,
         timeoutMs: 20,
@@ -692,7 +677,7 @@ describe('worker framing with mock transport and inert simulation', () => {
     expect(terminate).toHaveBeenCalledTimes(1);
   });
   test('subscription cleanup failure still disposes the endpoint and rejects close', async () => {
-    const messages = createMicrotaskTransport<Wire>(),
+    const messages = workerTransport(),
       subscribe = messages.ports[0].subscribe;
     messages.ports[0].subscribe = (receive, failed) => {
       const remove = subscribe(receive, failed);

@@ -1,5 +1,8 @@
 /** Test-only wiring for a real tactical host and client on clone-isolated ports. */
 import { test } from 'vitest';
+import { MAT } from '../experimental/3d.js';
+import type { StructuralSnapshot3D } from '../experimental/structural/structural-world-core.js';
+import { structuralCube } from './tactical-fixtures.js';
 import { compareWorkerMessages, createMicrotaskTransport } from './microtask-transport.js';
 import { createTacticalWorkerHost3D } from '../experimental/tactical/tactical-worker-host.js';
 import { createTacticalWorkerClient3D } from '../experimental/tactical/tactical-worker-client.js';
@@ -10,22 +13,96 @@ import type {
   TacticalValue,
 } from '../experimental/tactical/tactical-session-view.js';
 
+export function stoneWorld(thermal: number, integrity?: number) {
+  const world = structuralCube(4);
+  world.setCell(1, 1, 1, MAT.STONE, thermal);
+  if (integrity !== undefined) world.setIntegrity(1, 1, 1, integrity);
+  return world;
+}
+
+export function reportInput(
+  name: string,
+  terrain: StructuralSnapshot3D,
+  flask?: StructuralSnapshot3D,
+) {
+  return {
+    worldId: name + '-world',
+    gameRulesVersion: name + '-game',
+    terrain,
+    game: { ap: 2 },
+    reservoirs: flask ? [{ id: 'flask', terrain: flask }] : [],
+  };
+}
+
+// Interceptors run on a cloned wire message, after recording the original send.
+// Installing one replaces the previous interceptor. Tests choose the delivery order.
+export function workerTransport() {
+  const transport = createMicrotaskTransport<Wire>();
+  function reply(kind: string, change: (message: Wire) => Wire | null) {
+    transport.setRewrite((m, side) => (side === 1 && m.kind === kind ? change(m) : m));
+  }
+  return {
+    ...transport,
+    holdReplies(...kinds: string[]) {
+      const held = new Map<string, Wire>();
+      transport.setRewrite((m, side) => {
+        if (side !== 1 || !kinds.includes(m.kind)) return m;
+        held.set(m.kind, m);
+        return null;
+      });
+      return held;
+    },
+    dropReply(kind: string) {
+      reply(kind, () => null);
+    },
+    replyWithProtocol(kind: string, protocol: string) {
+      reply(kind, (m) => ({ ...m, protocol }) as Wire);
+    },
+    changeReply<T>(kind: string, change: (payload: T) => void) {
+      reply(kind, (m) => {
+        change(m.payload as T);
+        return m;
+      });
+    },
+  };
+}
+
 export function workerPair<Game extends TacticalValue, Command extends TacticalValue>(
   name: string,
   session: TacticalSession3D<Game>,
+  overrides: Partial<Pick<TacticalSession3D<Game>, 'queries' | 'branch' | 'commit'>>,
   stage: (editor: TacticalPreviewEditor3D<Game>, command: Command) => void,
   timeoutMs?: number,
 ) {
-  const { ports, sent, closed, setRewrite: intercept, deliver } = createMicrotaskTransport<Wire>();
+  const transport = workerTransport();
+  const { ports } = transport;
   const channel = name + '-channel';
-  const host = createTacticalWorkerHost3D(ports[1], session, stage, channel);
+  const host = createTacticalWorkerHost3D(
+    ports[1],
+    {
+      ...session,
+      get revision() {
+        return session.revision;
+      },
+      ...overrides,
+    },
+    stage,
+    channel,
+  );
   const client = createTacticalWorkerClient3D<Game, Command>(ports[0], {
     channel,
     worldId: name + '-world',
     gameRulesVersion: name + '-game',
     timeoutMs,
   });
-  return { host, client, sent, closed, intercept, deliver };
+  return {
+    ...transport,
+    host,
+    client,
+    session,
+    intercept: transport.setRewrite,
+    deliver: (message: Wire | undefined) => transport.deliver(0, message),
+  };
 }
 
 type WorkerFixture = {

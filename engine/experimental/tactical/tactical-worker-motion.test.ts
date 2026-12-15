@@ -7,7 +7,6 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
-import type { Wire } from './tactical-worker-wire.js';
 import type { TacticalSessionPolicy3D } from './tactical-session-view.js';
 import type { Game } from '../../test-support/tactical-worker-fixture.js';
 import { motionJournalData } from './tactical-worker-motion.js';
@@ -76,14 +75,7 @@ describe('worker captured motion reports', () => {
   });
   test('touched identities retain out-and-back motion without inventing net moves or paths', async () => {
     const a = index(1, 0, 1),
-      f = fixture({
-        spec: {
-          swaps: new Map([
-            [1, [[a, a + 4]]],
-            [15, [[a, a + 4]]],
-          ]),
-        },
-      });
+      f = fixture({ spec: contract.roundTrip(a) });
     await f.client.ready;
     const c = await commit(f),
       r = await f.client.motion(c);
@@ -298,10 +290,7 @@ describe('worker captured motion reports', () => {
       const f = fixture({ terrain: seed([[1, 2, 1, MAT.STONE]]), spec: { falls: [[a]] } });
       await f.client.ready;
       const c = await commit(f);
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'motion') mutate(m.payload as MotionJournal3D);
-        return m;
-      });
+      f.changeReply('motion', mutate);
       await expect(f.client.motion(c)).rejects.toThrow();
       expect(f.client.state.uncertain).toBe(false);
       await finish(f);
@@ -342,19 +331,14 @@ describe('worker captured motion reports', () => {
     f,
   }) => {
     const c = await commit(f, 33);
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'motion') (m.payload as MotionJournal3D).frames[32].operation--;
-      return m;
+    f.changeReply<MotionJournal3D>('motion', (r) => {
+      r.frames[32].operation--;
     });
     await expect(f.client.motion(c)).rejects.toThrow(/order/);
   });
   test('version three peers cannot supply version four motion reports', async ({ f }) => {
     const c = await commit(f, 0);
-    f.intercept((m, side) =>
-      side === 1 && m.kind === 'motion'
-        ? ({ ...m, protocol: 'tactical-worker-3' } as unknown as Wire)
-        : m,
-    );
+    f.replyWithProtocol('motion', 'tactical-worker-3');
     await expect(f.client.motion(c)).rejects.toThrow(/Incompatible/);
   });
 });
