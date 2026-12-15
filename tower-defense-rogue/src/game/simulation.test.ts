@@ -12,6 +12,7 @@ import {
   type CardInstance,
   type EnemyState,
   type RunState,
+  type RouteChoice,
 } from './simulation';
 import {
   BUILD_PADS,
@@ -24,23 +25,73 @@ import {
   isBuildPad,
   type EnemyKind,
   type GridPoint,
+  type MapId,
 } from './content';
 import { type StorageLike } from './profile';
+import { MemoryStorage } from '../test-support/memory-storage';
 
-class MemoryStorage implements StorageLike {
-  private values = new Map<string, string>();
+interface ScenarioOptions {
+  storage?: StorageLike;
+  map?: MapId;
+  unlock?: boolean;
+  ranks?: Partial<RunState['coreAxes']>;
+}
 
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
+function startScenario(seed: string, { storage = new MemoryStorage(), map, unlock, ranks }: ScenarioOptions = {}) {
+  const model = new GameModel(storage);
+  if (unlock && map) model.profile.unlockedMaps.push(map);
+  if (ranks) Object.assign(model.profile.coreAxes, ranks);
 
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
+  if (map === undefined) model.startRun(seed);
+  else model.startRun(seed, map);
+  const run = model.run;
+  if (!run) throw new Error('run was not created');
+  return { model, run };
+}
 
-  removeItem(key: string): void {
-    this.values.delete(key);
-  }
+function targetEnemy(id: string, kind: EnemyKind, hp: number, distance: number): EnemyState {
+  return {
+    id,
+    kind,
+    hp,
+    maxHp: hp,
+    distance,
+    slowUntil: 0,
+    pinUntil: 0,
+    exposedUntil: 0,
+    elite: false,
+    bountyPaid: false,
+  };
+}
+
+function giveCard(run: RunState, id: CardInstance['cardId'], { energy, scrap }: { energy: number; scrap?: number }) {
+  run.hand = [oneCard(id)];
+  run.energy = energy;
+  if (scrap !== undefined) run.scrap = scrap;
+}
+
+function emptyWave(run: RunState) {
+  run.phase = 'wave';
+  run.spawnQueue = [];
+  run.enemies = [];
+}
+
+function offerOverclock(run: RunState) {
+  run.phase = 'reward';
+  run.wave = 1;
+  run.rewardChoices = [
+    {
+      choiceId: 'card:overclock:1',
+      type: 'card',
+      rewardId: 'overclock',
+      name: 'Overclock Relay',
+      description: 'Add this card.',
+    },
+  ];
+}
+
+function standardRoute(choiceId: string, description: string): RouteChoice {
+  return { choiceId, type: 'standard', name: 'Stable Line', description, threat: 1 };
 }
 
 function oneCard(cardId: CardInstance['cardId'], instanceId = `${cardId}-test`): CardInstance {
@@ -136,13 +187,8 @@ describe('tower defense simulation', () => {
   });
 
   it('plays a tower card onto an open build pad', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('build-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.hand = [oneCard('build_ember')];
-    run.energy = 3;
-    run.scrap = 8;
+    const { model, run } = startScenario('build-test');
+    giveCard(run, 'build_ember', { energy: 3, scrap: 8 });
 
     const played = model.playCard('build_ember-test', { x: 1, y: 3 });
 
@@ -154,13 +200,8 @@ describe('tower defense simulation', () => {
   });
 
   it('keeps targeted cards selected until a valid target is supplied', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('target-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.hand = [oneCard('build_bloom')];
-    run.energy = 2;
-    run.scrap = 10;
+    const { model, run } = startScenario('target-test');
+    giveCard(run, 'build_bloom', { energy: 2, scrap: 10 });
 
     const played = model.playCard('build_bloom-test');
 
@@ -170,29 +211,13 @@ describe('tower defense simulation', () => {
   });
 
   it('lets towers damage enemies through the renderer-independent update loop', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('combat-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.hand = [oneCard('build_ember')];
-    run.energy = 3;
-    run.scrap = 8;
+    const { model, run } = startScenario('combat-test');
+    giveCard(run, 'build_ember', { energy: 3, scrap: 8 });
     model.playCard('build_ember-test', { x: 3, y: 6 });
     run.phase = 'wave';
     run.spawnQueue = [];
     const maxHp = ENEMY_DEFS.siltling.hp;
-    const enemy: EnemyState = {
-      id: 'enemy-test',
-      kind: 'siltling',
-      hp: maxHp,
-      maxHp,
-      distance: 92,
-      slowUntil: 0,
-      pinUntil: 0,
-      exposedUntil: 0,
-      elite: false,
-      bountyPaid: false,
-    };
+    const enemy = targetEnemy('enemy-test', 'siltling', maxHp, 92);
     run.enemies = [enemy];
 
     model.update(100);
@@ -201,21 +226,8 @@ describe('tower defense simulation', () => {
   });
 
   it('adds reward cards into the run deck and advances into route choice', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('reward-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.phase = 'reward';
-    run.wave = 1;
-    run.rewardChoices = [
-      {
-        choiceId: 'card:overclock:1',
-        type: 'card',
-        rewardId: 'overclock',
-        name: 'Overclock Relay',
-        description: 'Add this card.',
-      },
-    ];
+    const { model, run } = startScenario('reward-test');
+    offerOverclock(run);
 
     model.chooseReward('card:overclock:1');
 
@@ -227,10 +239,7 @@ describe('tower defense simulation', () => {
   });
 
   it('applies route choices before the next planning phase', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('route-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('route-test');
     run.phase = 'route';
     run.wave = 2;
     run.scrap = 0;
@@ -253,14 +262,11 @@ describe('tower defense simulation', () => {
   });
 
   it('starts on a selected unlocked map and applies persistent core axis bonuses', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.profile.unlockedMaps.push('oilworks');
-    model.profile.coreAxes.engineering = 2;
-    model.profile.coreAxes.command = 2;
-    model.profile.coreAxes.fieldcraft = 2;
-    model.startRun('map-axis-test', 'oilworks');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { run } = startScenario('map-axis-test', {
+      map: 'oilworks',
+      unlock: true,
+      ranks: { engineering: 2, command: 2, fieldcraft: 2 },
+    });
 
     expect(run.mapId).toBe('oilworks');
     expect(run.scrap).toBeGreaterThanOrEqual(12);
@@ -270,17 +276,9 @@ describe('tower defense simulation', () => {
   });
 
   it('generates deterministic seeded starting terrain and paints it into state-space', () => {
-    const first = new GameModel(new MemoryStorage());
-    first.profile.unlockedMaps.push('floodedBasin');
-    first.startRun('terrain-seed-test', 'floodedBasin');
-    const firstRun = first.run;
-    if (!firstRun) throw new Error('run was not created');
+    const { run: firstRun } = startScenario('terrain-seed-test', { map: 'floodedBasin', unlock: true });
 
-    const second = new GameModel(new MemoryStorage());
-    second.profile.unlockedMaps.push('floodedBasin');
-    second.startRun('terrain-seed-test', 'floodedBasin');
-    const secondRun = second.run;
-    if (!secondRun) throw new Error('run was not created');
+    const { run: secondRun } = startScenario('terrain-seed-test', { map: 'floodedBasin', unlock: true });
 
     expect(firstRun.terrainProfile).toEqual(secondRun.terrainProfile);
     expect(firstRun.physicsEvents[0]).toContain(firstRun.terrainProfile.name);
@@ -296,10 +294,7 @@ describe('tower defense simulation', () => {
   it('rolls diverse starting terrain layouts from the same map pool', () => {
     const fingerprints = new Set<string>();
     for (const seed of ['terrain-a', 'terrain-b', 'terrain-c', 'terrain-d', 'terrain-e']) {
-      const model = new GameModel(new MemoryStorage());
-      model.startRun(seed, 'woodlandRelay');
-      const run = model.run;
-      if (!run) throw new Error('run was not created');
+      const { run } = startScenario(seed, { map: 'woodlandRelay' });
       fingerprints.add(`${run.terrainProfile.heuristicId}:${terrainFingerprint(run)}`);
     }
 
@@ -307,11 +302,7 @@ describe('tower defense simulation', () => {
   });
 
   it('keeps generated terrain inside map bounds and selected heuristic constraints', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.profile.unlockedMaps.push('glassFoundry');
-    model.startRun('terrain-constraint-test', 'glassFoundry');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { run } = startScenario('terrain-constraint-test', { map: 'glassFoundry', unlock: true });
 
     const heuristic = TERRAIN_HEURISTIC_DEFS[run.terrainProfile.heuristicId];
     const generated = run.terrainProfile.pockets.filter((pocket) => pocket.source === 'heuristic');
@@ -335,28 +326,10 @@ describe('tower defense simulation', () => {
   });
 
   it('activates rank-gated Core Axis Protocols across all four axes', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.profile.coreAxes.fieldcraft = 6;
-    fieldcraft.startRun('fieldcraft-protocol-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-protocol-test', { ranks: { fieldcraft: 6 } });
     const fieldHp = ENEMY_DEFS.thornback.hp;
-    fieldRun.hand = [oneCard('spill_water')];
-    fieldRun.energy = 1;
-    fieldRun.enemies = [
-      {
-        id: 'field-protocol-target',
-        kind: 'thornback',
-        hp: fieldHp,
-        maxHp: fieldHp,
-        distance: 480,
-        slowUntil: 0,
-        pinUntil: 0,
-        exposedUntil: 0,
-        elite: false,
-        bountyPaid: false,
-      },
-    ];
+    giveCard(fieldRun, 'spill_water', { energy: 1 });
+    fieldRun.enemies = [targetEnemy('field-protocol-target', 'thornback', fieldHp, 480)];
     const chargeBefore = fieldRun.charge;
 
     expect(coreAxisProtocolTier(fieldRun, 'fieldcraft')).toBe(3);
@@ -365,34 +338,15 @@ describe('tower defense simulation', () => {
     expect(fieldRun.enemies[0].exposedUntil).toBeGreaterThan(fieldRun.time);
     expect(fieldRun.enemies[0].hp).toBeLessThan(fieldHp);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.profile.coreAxes.engineering = 6;
-    engineering.startRun('engineering-protocol-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 8;
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-protocol-test', { ranks: { engineering: 6 } });
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 8 });
     expect(engineering.playCard('build_ember-test', { x: 3, y: 6 })).toBe(true);
     const tower = engineeringRun.towers[0];
     tower.shots = 3;
     const towerLevel = tower.level;
     engineeringRun.phase = 'wave';
     engineeringRun.spawnQueue = [];
-    engineeringRun.enemies = [
-      {
-        id: 'engineering-protocol-target',
-        kind: 'thornback',
-        hp: ENEMY_DEFS.thornback.hp,
-        maxHp: ENEMY_DEFS.thornback.hp,
-        distance: 92,
-        slowUntil: 0,
-        pinUntil: 0,
-        exposedUntil: 0,
-        elite: false,
-        bountyPaid: false,
-      },
-    ];
+    engineeringRun.enemies = [targetEnemy('engineering-protocol-target', 'thornback', ENEMY_DEFS.thornback.hp, 92)];
 
     expect(coreAxisProtocolTier(engineeringRun, 'engineering')).toBe(3);
     engineering.update(100);
@@ -400,38 +354,26 @@ describe('tower defense simulation', () => {
     expect(tower.branches.damage + tower.branches.range + tower.branches.tempo).toBeGreaterThan(0);
     expect(engineeringRun.charge).toBeGreaterThan(0);
 
-    const command = new GameModel(new MemoryStorage());
-    command.profile.coreAxes.command = 6;
-    command.startRun('command-protocol-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
-    commandRun.hand = [oneCard('recruit_ranger')];
-    commandRun.energy = 2;
+    const { model: command, run: commandRun } = startScenario('command-protocol-test', { ranks: { command: 6 } });
+    giveCard(commandRun, 'recruit_ranger', { energy: 2 });
 
     expect(coreAxisProtocolTier(commandRun, 'command')).toBe(3);
     expect(command.playCard('recruit_ranger-test')).toBe(true);
     expect(commandRun.heroes[0].powerups).toContain('splitArrow');
     expect(commandRun.heroes[0].cooldown).toBeLessThan(0);
 
-    commandRun.hand = [oneCard('command_guard')];
-    commandRun.energy = 1;
+    giveCard(commandRun, 'command_guard', { energy: 1 });
     expect(command.playCard('command_guard-test')).toBe(true);
     expect(commandRun.heroes.map((hero) => hero.kind)).toContain('bulwark');
     expect(commandRun.heroes.find((hero) => hero.kind === 'bulwark')?.powerups).toContain('rootStance');
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.profile.coreAxes.archive = 6;
-    archive.startRun('archive-protocol-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-protocol-test', { ranks: { archive: 6 } });
 
     expect(coreAxisProtocolTier(archiveRun, 'archive')).toBe(3);
     expect(archiveRun.energy).toBeGreaterThanOrEqual(5);
     expect(archiveRun.hand.length).toBeGreaterThanOrEqual(7);
 
-    archiveRun.phase = 'wave';
-    archiveRun.spawnQueue = [];
-    archiveRun.enemies = [];
+    emptyWave(archiveRun);
     archive.update(16);
 
     expect(archiveRun.phase).toBe('reward');
@@ -440,17 +382,10 @@ describe('tower defense simulation', () => {
   });
 
   it('offers and applies Core Axis Protocol reward infusions', () => {
-    const offerModel = new GameModel(new MemoryStorage());
-    offerModel.profile.coreAxes.fieldcraft = 6;
-    offerModel.profile.coreAxes.engineering = 6;
-    offerModel.profile.coreAxes.command = 6;
-    offerModel.profile.coreAxes.archive = 6;
-    offerModel.startRun('protocol-infusion-offer-test');
-    const offerRun = offerModel.run;
-    if (!offerRun) throw new Error('run was not created');
-    offerRun.phase = 'wave';
-    offerRun.spawnQueue = [];
-    offerRun.enemies = [];
+    const { model: offerModel, run: offerRun } = startScenario('protocol-infusion-offer-test', {
+      ranks: { fieldcraft: 6, engineering: 6, command: 6, archive: 6 },
+    });
+    emptyWave(offerRun);
 
     offerModel.update(16);
 
@@ -459,11 +394,7 @@ describe('tower defense simulation', () => {
     expect(protocolChoices.every((choice) => `${choice.rewardId}`.startsWith('axisProtocol:'))).toBe(true);
 
     const applyProtocol = (axis: 'fieldcraft' | 'engineering' | 'command' | 'archive') => {
-      const model = new GameModel(new MemoryStorage());
-      model.profile.coreAxes[axis] = 6;
-      model.startRun(`protocol-infusion-${axis}`);
-      const run = model.run;
-      if (!run) throw new Error('run was not created');
+      const { model, run } = startScenario(`protocol-infusion-${axis}`, { ranks: { [axis]: 6 } });
       run.phase = 'reward';
       run.wave = 1;
       run.rewardChoices = [
@@ -510,11 +441,7 @@ describe('tower defense simulation', () => {
   });
 
   it('arms active Axis Focus choices with bonuses and director pressure', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.profile.coreAxes.fieldcraft = 4;
-    fieldcraft.startRun('fieldcraft-focus-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-focus-test', { ranks: { fieldcraft: 4 } });
     const fieldCharge = fieldRun.charge;
 
     expect(fieldcraft.setAxisFocus('fieldcraft')).toBe(true);
@@ -526,14 +453,8 @@ describe('tower defense simulation', () => {
     expect(fieldRun.difficultyDirector.focusAxis).toBe('fieldcraft');
     expect(fieldRun.difficultyDirector.focusPressure).toBeGreaterThan(0);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.profile.coreAxes.engineering = 6;
-    engineering.startRun('engineering-focus-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 6;
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-focus-test', { ranks: { engineering: 6 } });
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 6 });
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     const towerLevel = engineeringRun.towers[0].level;
 
@@ -545,11 +466,7 @@ describe('tower defense simulation', () => {
     expect(engineeringRun.axisMomentum.engineering).toBeGreaterThan(0);
     expect(engineeringRun.difficultyDirector.focusAxis).toBe('engineering');
 
-    const command = new GameModel(new MemoryStorage());
-    command.profile.coreAxes.command = 6;
-    command.startRun('command-focus-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: command, run: commandRun } = startScenario('command-focus-test', { ranks: { command: 6 } });
     const livesBefore = commandRun.lives;
 
     expect(command.setAxisFocus('command')).toBe(true);
@@ -561,11 +478,7 @@ describe('tower defense simulation', () => {
     expect(commandRun.axisMomentum.command).toBeGreaterThan(0);
     expect(commandRun.difficultyDirector.focusAxis).toBe('command');
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.profile.coreAxes.archive = 6;
-    archive.startRun('archive-focus-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-focus-test', { ranks: { archive: 6 } });
     const handBefore = archiveRun.hand.length;
 
     expect(archive.setAxisFocus('archive')).toBe(true);
@@ -581,10 +494,7 @@ describe('tower defense simulation', () => {
   });
 
   it('completes active axis directives and grants run rewards', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('directive-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('directive-test');
     run.hand = [oneCard('spill_water', 'spill-1'), oneCard('spill_water', 'spill-2')];
     run.energy = 3;
     run.charge = 0;
@@ -610,13 +520,8 @@ describe('tower defense simulation', () => {
   });
 
   it('spends engineering surges on stronger discounted builds', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('engineering-surge-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.hand = [oneCard('build_ember')];
-    run.energy = 0;
-    run.scrap = 1;
+    const { model, run } = startScenario('engineering-surge-test');
+    giveCard(run, 'build_ember', { energy: 0, scrap: 1 });
     run.axisSurges.engineering = 1;
 
     expect(model.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
@@ -630,13 +535,9 @@ describe('tower defense simulation', () => {
   });
 
   it('spends command and archive surges on matching deck plays', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('command-archive-surge-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('command-archive-surge-test');
 
-    run.hand = [oneCard('recruit_ranger')];
-    run.energy = 0;
+    giveCard(run, 'recruit_ranger', { energy: 0 });
     run.axisSurges.command = 1;
     const livesBefore = run.lives;
 
@@ -660,19 +561,14 @@ describe('tower defense simulation', () => {
   });
 
   it('offers axis mastery branches after completed directives', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('mastery-reward-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('mastery-reward-test');
     run.hand = [oneCard('spill_water', 'spill-1'), oneCard('ignite_patch', 'ignite-1')];
     run.energy = 3;
     run.charge = 0;
 
     expect(model.playCard('spill-1', { x: 5, y: 5 })).toBe(true);
     expect(model.playCard('ignite-1', { x: 6, y: 5 })).toBe(true);
-    run.phase = 'wave';
-    run.spawnQueue = [];
-    run.enemies = [];
+    emptyWave(run);
 
     model.update(16);
 
@@ -693,23 +589,15 @@ describe('tower defense simulation', () => {
   });
 
   it('axis mastery branches change engineering, command, and archive systems', () => {
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.startRun('engineering-mastery-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-mastery-test');
     engineeringRun.axisMasteries.push('engineering_reinforcedPads');
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 2;
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 2 });
 
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     expect(engineeringRun.scrap).toBeGreaterThanOrEqual(0);
     expect(engineeringRun.towers[0].level).toBe(2);
 
-    const command = new GameModel(new MemoryStorage());
-    command.startRun('command-mastery-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: command, run: commandRun } = startScenario('command-mastery-test');
     commandRun.phase = 'reward';
     commandRun.rewardChoices = [
       {
@@ -729,14 +617,9 @@ describe('tower defense simulation', () => {
     expect(commandRun.baseLives).toBe(baseLives + 1);
     expect(commandRun.lives).toBeGreaterThan(lives);
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.startRun('archive-mastery-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-mastery-test');
     archiveRun.axisMasteries.push('archive_deepScry');
-    archiveRun.phase = 'wave';
-    archiveRun.spawnQueue = [];
-    archiveRun.enemies = [];
+    emptyWave(archiveRun);
 
     archive.update(16);
 
@@ -745,59 +628,34 @@ describe('tower defense simulation', () => {
   });
 
   it('builds axis momentum and feeds it back into all core systems', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.startRun('fieldcraft-momentum-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
-    fieldRun.hand = [oneCard('spill_water')];
-    fieldRun.energy = 1;
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-momentum-test');
+    giveCard(fieldRun, 'spill_water', { energy: 1 });
 
     expect(fieldcraft.playCard('spill_water-test', { x: 5, y: 5 })).toBe(true);
     expect(fieldRun.axisMomentum.fieldcraft).toBe(1);
     expect(fieldRun.stats.axisMomentumGained).toBe(1);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.startRun('engineering-momentum-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-momentum-test');
     engineeringRun.axisMomentum.engineering = 3;
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 2;
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 2 });
 
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     expect(engineeringRun.scrap).toBeGreaterThanOrEqual(0);
     expect(engineeringRun.axisMomentum.engineering).toBe(4);
 
-    const route = new GameModel(new MemoryStorage());
-    route.startRun('route-momentum-test');
-    const routeRun = route.run;
-    if (!routeRun) throw new Error('run was not created');
+    const { model: route, run: routeRun } = startScenario('route-momentum-test');
     routeRun.phase = 'route';
     routeRun.wave = 2;
-    routeRun.routeChoices = [
-      {
-        choiceId: 'route:standard:2:0',
-        type: 'standard',
-        name: 'Stable Line',
-        description: 'Momentum route test.',
-        threat: 1,
-      },
-    ];
+    routeRun.routeChoices = [standardRoute('route:standard:2:0', 'Momentum route test.')];
 
     route.chooseRoute('route:standard:2:0');
 
     expect(routeRun.axisMomentum.archive).toBe(1);
     expect(routeRun.axisMomentum.command).toBe(1);
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.startRun('archive-momentum-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-momentum-test');
     archiveRun.axisMomentum.archive = 4;
-    archiveRun.phase = 'wave';
-    archiveRun.spawnQueue = [];
-    archiveRun.enemies = [];
+    emptyWave(archiveRun);
 
     archive.update(16);
 
@@ -806,27 +664,11 @@ describe('tower defense simulation', () => {
   });
 
   it('spends axis momentum on active techniques for each core axis', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.startRun('fieldcraft-technique-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-technique-test');
     fieldRun.phase = 'wave';
     fieldRun.axisMomentum.fieldcraft = 3;
     const maxHp = ENEMY_DEFS.thornback.hp;
-    fieldRun.enemies = [
-      {
-        id: 'fieldcraft-target',
-        kind: 'thornback',
-        hp: maxHp,
-        maxHp,
-        distance: 140,
-        slowUntil: 0,
-        pinUntil: 0,
-        exposedUntil: 0,
-        elite: false,
-        bountyPaid: false,
-      },
-    ];
+    fieldRun.enemies = [targetEnemy('fieldcraft-target', 'thornback', maxHp, 140)];
 
     expect(canUseAxisTechnique(fieldRun, 'fieldcraft')).toBe(true);
     expect(fieldcraft.useAxisTechnique('fieldcraft')).toBe(true);
@@ -837,13 +679,8 @@ describe('tower defense simulation', () => {
     expect(fieldRun.stats.axisTechniquesUsed).toBe(1);
     expect(fieldcraft.useAxisTechnique('fieldcraft')).toBe(false);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.startRun('engineering-technique-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 5;
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-technique-test');
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 5 });
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     engineeringRun.axisMomentum.engineering = 3;
     const towerLevel = engineeringRun.towers[0].level;
@@ -856,10 +693,7 @@ describe('tower defense simulation', () => {
     expect(engineeringRun.scrap).toBeGreaterThanOrEqual(scrapBefore + 1);
     expect(engineeringRun.overclockUntil).toBeGreaterThan(engineeringRun.time);
 
-    const command = new GameModel(new MemoryStorage());
-    command.startRun('command-technique-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: command, run: commandRun } = startScenario('command-technique-test');
     commandRun.axisMomentum.command = 3;
     const livesBefore = commandRun.lives;
 
@@ -870,10 +704,7 @@ describe('tower defense simulation', () => {
     expect(commandRun.lives).toBeGreaterThan(livesBefore);
     expect(commandRun.stats.commandsIssued).toBe(1);
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.startRun('archive-technique-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-technique-test');
     archiveRun.axisMomentum.archive = 3;
     archiveRun.energy = 0;
     archiveRun.hand = [];
@@ -887,13 +718,9 @@ describe('tower defense simulation', () => {
   });
 
   it('unlocks axis breakthrough tiers and feeds later systems', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.startRun('fieldcraft-breakthrough-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-breakthrough-test');
     fieldRun.axisMomentum.fieldcraft = 1;
-    fieldRun.hand = [oneCard('spill_water')];
-    fieldRun.energy = 1;
+    giveCard(fieldRun, 'spill_water', { energy: 1 });
     fieldRun.charge = 0;
 
     expect(fieldcraft.playCard('spill_water-test', { x: 5, y: 5 })).toBe(true);
@@ -903,43 +730,26 @@ describe('tower defense simulation', () => {
 
     fieldRun.axisMomentum.fieldcraft = 3;
     fieldRun.axisBreakthroughs.fieldcraft = 1;
-    fieldRun.hand = [oneCard('oil_slick')];
-    fieldRun.energy = 1;
+    giveCard(fieldRun, 'oil_slick', { energy: 1 });
 
     expect(fieldcraft.playCard('oil_slick-test', { x: 6, y: 5 })).toBe(true);
     expect(axisBreakthroughTier(fieldRun, 'fieldcraft')).toBeGreaterThanOrEqual(2);
     expect(canUseAxisTechnique(fieldRun, 'fieldcraft')).toBe(true);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.startRun('engineering-breakthrough-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-breakthrough-test');
     engineeringRun.axisMomentum.engineering = 1;
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 4;
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 4 });
 
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     expect(axisBreakthroughTier(engineeringRun, 'engineering')).toBe(1);
     expect(engineeringRun.towers[0].buffUntil).toBeGreaterThan(engineeringRun.time);
 
-    const command = new GameModel(new MemoryStorage());
-    command.startRun('command-breakthrough-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: command, run: commandRun } = startScenario('command-breakthrough-test');
     commandRun.phase = 'route';
     commandRun.wave = 2;
     commandRun.axisMomentum.command = 1;
     const commandLives = commandRun.lives;
-    commandRun.routeChoices = [
-      {
-        choiceId: 'route:standard:command-breakthrough',
-        type: 'standard',
-        name: 'Stable Line',
-        description: 'Command breakthrough route.',
-        threat: 1,
-      },
-    ];
+    commandRun.routeChoices = [standardRoute('route:standard:command-breakthrough', 'Command breakthrough route.')];
 
     command.chooseRoute('route:standard:command-breakthrough');
     expect(axisBreakthroughTier(commandRun, 'command')).toBe(1);
@@ -950,22 +760,11 @@ describe('tower defense simulation', () => {
     expect(command.useAxisTechnique('command')).toBe(true);
     expect(commandRun.heroes.map((hero) => hero.kind)).toEqual(expect.arrayContaining(['kiteRanger', 'bulwark']));
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.startRun('archive-breakthrough-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-breakthrough-test');
     archiveRun.phase = 'route';
     archiveRun.wave = 2;
     archiveRun.axisMomentum.archive = 1;
-    archiveRun.routeChoices = [
-      {
-        choiceId: 'route:standard:archive-breakthrough',
-        type: 'standard',
-        name: 'Stable Line',
-        description: 'Archive breakthrough route.',
-        threat: 1,
-      },
-    ];
+    archiveRun.routeChoices = [standardRoute('route:standard:archive-breakthrough', 'Archive breakthrough route.')];
 
     archive.chooseRoute('route:standard:archive-breakthrough');
     expect(axisBreakthroughTier(archiveRun, 'archive')).toBe(1);
@@ -978,14 +777,9 @@ describe('tower defense simulation', () => {
   });
 
   it('offers axis keystone branches from breakthrough progress', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('axis-keystone-offer-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('axis-keystone-offer-test');
     run.axisBreakthroughs.fieldcraft = 2;
-    run.phase = 'wave';
-    run.spawnQueue = [];
-    run.enemies = [];
+    emptyWave(run);
 
     model.update(16);
 
@@ -1006,62 +800,36 @@ describe('tower defense simulation', () => {
   });
 
   it('axis keystones change field, tower, command, and archive systems', () => {
-    const fieldcraft = new GameModel(new MemoryStorage());
-    fieldcraft.startRun('fieldcraft-keystone-test');
-    const fieldRun = fieldcraft.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldcraft, run: fieldRun } = startScenario('fieldcraft-keystone-test');
     fieldRun.axisKeystones.push('fieldcraft_reactionBloom');
-    fieldRun.hand = [oneCard('spill_water')];
-    fieldRun.energy = 1;
+    giveCard(fieldRun, 'spill_water', { energy: 1 });
     fieldRun.charge = 0;
 
     expect(fieldcraft.playCard('spill_water-test', { x: 5, y: 5 })).toBe(true);
     expect(fieldRun.charge).toBeGreaterThanOrEqual(1);
     expect(fieldRun.stats.reactionsTriggered).toBeGreaterThanOrEqual(2);
 
-    const engineering = new GameModel(new MemoryStorage());
-    engineering.startRun('engineering-keystone-test');
-    const engineeringRun = engineering.run;
-    if (!engineeringRun) throw new Error('run was not created');
+    const { model: engineering, run: engineeringRun } = startScenario('engineering-keystone-test');
     engineeringRun.axisKeystones.push('engineering_autoForge');
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 5;
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 5 });
 
     expect(engineering.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     expect(engineeringRun.towers[0].level).toBe(2);
     expect(engineeringRun.towers[0].buffUntil).toBeGreaterThan(engineeringRun.time);
 
-    const command = new GameModel(new MemoryStorage());
-    command.startRun('command-keystone-test');
-    const commandRun = command.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: command, run: commandRun } = startScenario('command-keystone-test');
     commandRun.axisKeystones.push('command_battleStandard');
     commandRun.heroes = [{ id: 'hero-test', kind: 'kiteRanger', x: 0, y: 0, cooldown: 2, powerups: [] }];
-    commandRun.hand = [oneCard('command_guard')];
-    commandRun.energy = 1;
+    giveCard(commandRun, 'command_guard', { energy: 1 });
     const commandLives = commandRun.lives;
 
     expect(command.playCard('command_guard-test')).toBe(true);
     expect(commandRun.lives).toBeGreaterThan(commandLives);
     expect(commandRun.heroes[0].cooldown).toBeLessThan(0);
 
-    const archive = new GameModel(new MemoryStorage());
-    archive.startRun('archive-keystone-test');
-    const archiveRun = archive.run;
-    if (!archiveRun) throw new Error('run was not created');
+    const { model: archive, run: archiveRun } = startScenario('archive-keystone-test');
     archiveRun.axisKeystones.push('archive_deckScribe');
-    archiveRun.phase = 'reward';
-    archiveRun.wave = 1;
-    archiveRun.rewardChoices = [
-      {
-        choiceId: 'card:overclock:1',
-        type: 'card',
-        rewardId: 'overclock',
-        name: 'Overclock Relay',
-        description: 'Add this card.',
-      },
-    ];
+    offerOverclock(archiveRun);
 
     archive.chooseReward('card:overclock:1');
 
@@ -1069,10 +837,7 @@ describe('tower defense simulation', () => {
   });
 
   it('activates pair resonances from breakthrough pairs', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('axis-resonance-activation-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { run } = startScenario('axis-resonance-activation-test');
 
     run.axisBreakthroughs.fieldcraft = 2;
     run.axisBreakthroughs.engineering = 2;
@@ -1098,47 +863,26 @@ describe('tower defense simulation', () => {
   });
 
   it('axis resonances deepen reward, route, and planning branches', () => {
-    const rewardModel = new GameModel(new MemoryStorage());
-    rewardModel.startRun('fieldcraft-archive-resonance-test');
-    const rewardRun = rewardModel.run;
-    if (!rewardRun) throw new Error('run was not created');
+    const { model: rewardModel, run: rewardRun } = startScenario('fieldcraft-archive-resonance-test');
     rewardRun.axisBreakthroughs.fieldcraft = 2;
     rewardRun.axisBreakthroughs.archive = 2;
-    rewardRun.phase = 'wave';
-    rewardRun.spawnQueue = [];
-    rewardRun.enemies = [];
+    emptyWave(rewardRun);
 
     rewardModel.update(16);
 
     expect(rewardRun.phase).toBe('reward');
     expect(rewardRun.rewardChoices).toHaveLength(5);
 
-    const routeModel = new GameModel(new MemoryStorage());
-    routeModel.startRun('engineering-archive-resonance-test');
-    const routeRun = routeModel.run;
-    if (!routeRun) throw new Error('run was not created');
+    const { model: routeModel, run: routeRun } = startScenario('engineering-archive-resonance-test');
     routeRun.axisBreakthroughs.engineering = 2;
     routeRun.axisBreakthroughs.archive = 2;
-    routeRun.phase = 'reward';
-    routeRun.wave = 1;
-    routeRun.rewardChoices = [
-      {
-        choiceId: 'card:overclock:1',
-        type: 'card',
-        rewardId: 'overclock',
-        name: 'Overclock Relay',
-        description: 'Add this card.',
-      },
-    ];
+    offerOverclock(routeRun);
 
     routeModel.chooseReward('card:overclock:1');
 
     expect(routeRun.routeChoices).toHaveLength(5);
 
-    const planningModel = new GameModel(new MemoryStorage());
-    planningModel.startRun('command-archive-resonance-test');
-    const planningRun = planningModel.run;
-    if (!planningRun) throw new Error('run was not created');
+    const { model: planningModel, run: planningRun } = startScenario('command-archive-resonance-test');
     planningRun.axisBreakthroughs.command = 2;
     planningRun.axisBreakthroughs.archive = 2;
     planningRun.phase = 'route';
@@ -1153,15 +897,7 @@ describe('tower defense simulation', () => {
       oneCard('overclock', 'draw-5'),
       oneCard('seed_barrier', 'draw-6'),
     ];
-    planningRun.routeChoices = [
-      {
-        choiceId: 'route:standard:command-archive',
-        type: 'standard',
-        name: 'Stable Line',
-        description: 'Command archive resonance route.',
-        threat: 1,
-      },
-    ];
+    planningRun.routeChoices = [standardRoute('route:standard:command-archive', 'Command archive resonance route.')];
 
     planningModel.chooseRoute('route:standard:command-archive');
 
@@ -1170,44 +906,23 @@ describe('tower defense simulation', () => {
   });
 
   it('axis resonances amplify field, engineering, and command techniques', () => {
-    const fieldModel = new GameModel(new MemoryStorage());
-    fieldModel.startRun('fieldcraft-command-resonance-test');
-    const fieldRun = fieldModel.run;
-    if (!fieldRun) throw new Error('run was not created');
+    const { model: fieldModel, run: fieldRun } = startScenario('fieldcraft-command-resonance-test');
     fieldRun.phase = 'wave';
     fieldRun.axisBreakthroughs.fieldcraft = 2;
     fieldRun.axisBreakthroughs.command = 2;
     fieldRun.axisMomentum.fieldcraft = 2;
     fieldRun.heroes = [{ id: 'hero-test', kind: 'kiteRanger', x: 0, y: 0, cooldown: 1, powerups: [] }];
-    fieldRun.enemies = [
-      {
-        id: 'field-resonance-target',
-        kind: 'thornback',
-        hp: ENEMY_DEFS.thornback.hp,
-        maxHp: ENEMY_DEFS.thornback.hp,
-        distance: 140,
-        slowUntil: 0,
-        pinUntil: 0,
-        exposedUntil: 0,
-        elite: false,
-        bountyPaid: false,
-      },
-    ];
+    fieldRun.enemies = [targetEnemy('field-resonance-target', 'thornback', ENEMY_DEFS.thornback.hp, 140)];
 
     expect(fieldModel.useAxisTechnique('fieldcraft')).toBe(true);
     expect(fieldRun.heroDirective).toBe('attack');
     expect(fieldRun.heroes[0].cooldown).toBeLessThan(0);
 
-    const engineeringModel = new GameModel(new MemoryStorage());
-    engineeringModel.startRun('fieldcraft-engineering-resonance-test');
-    const engineeringRun = engineeringModel.run;
-    if (!engineeringRun) throw new Error('run was not created');
+    const { model: engineeringModel, run: engineeringRun } = startScenario('fieldcraft-engineering-resonance-test');
     engineeringRun.axisBreakthroughs.fieldcraft = 2;
     engineeringRun.axisBreakthroughs.engineering = 2;
     engineeringRun.axisMomentum.engineering = 2;
-    engineeringRun.hand = [oneCard('build_ember')];
-    engineeringRun.energy = 1;
-    engineeringRun.scrap = 5;
+    giveCard(engineeringRun, 'build_ember', { energy: 1, scrap: 5 });
     expect(engineeringModel.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
     const chargeBefore = engineeringRun.charge;
 
@@ -1215,16 +930,11 @@ describe('tower defense simulation', () => {
     expect(engineeringRun.charge).toBeGreaterThan(chargeBefore);
     expect(engineeringRun.physicsEvents.some((event) => event.includes('Elemental Machinery'))).toBe(true);
 
-    const commandModel = new GameModel(new MemoryStorage());
-    commandModel.startRun('engineering-command-resonance-test');
-    const commandRun = commandModel.run;
-    if (!commandRun) throw new Error('run was not created');
+    const { model: commandModel, run: commandRun } = startScenario('engineering-command-resonance-test');
     commandRun.axisBreakthroughs.engineering = 2;
     commandRun.axisBreakthroughs.command = 2;
     commandRun.axisMomentum.command = 2;
-    commandRun.hand = [oneCard('build_ember')];
-    commandRun.energy = 1;
-    commandRun.scrap = 5;
+    giveCard(commandRun, 'build_ember', { energy: 1, scrap: 5 });
     expect(commandModel.playCard('build_ember-test', { x: 1, y: 3 })).toBe(true);
 
     expect(commandModel.useAxisTechnique('command')).toBe(true);
@@ -1233,10 +943,7 @@ describe('tower defense simulation', () => {
   });
 
   it('difficulty director adapts enemy budget to player power', () => {
-    const weakModel = new GameModel(new MemoryStorage());
-    weakModel.startRun('director-weak-test');
-    const weakRun = weakModel.run;
-    if (!weakRun) throw new Error('run was not created');
+    const { model: weakModel, run: weakRun } = startScenario('director-weak-test');
     prepareDirectorRoute(weakRun);
     weakRun.scrap = 0;
     weakRun.charge = 0;
@@ -1244,10 +951,7 @@ describe('tower defense simulation', () => {
 
     weakModel.startWave();
 
-    const strongModel = new GameModel(new MemoryStorage());
-    strongModel.startRun('director-strong-test');
-    const strongRun = strongModel.run;
-    if (!strongRun) throw new Error('run was not created');
+    const { model: strongModel, run: strongRun } = startScenario('director-strong-test');
     strengthenForDirector(strongRun);
 
     strongModel.startWave();
@@ -1260,10 +964,7 @@ describe('tower defense simulation', () => {
   });
 
   it('difficulty director spends pressure on affixes, minibosses, and multi-pack synergies', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('director-pressure-plan-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('director-pressure-plan-test');
     strengthenForDirector(run);
 
     model.startWave();
@@ -1277,10 +978,7 @@ describe('tower defense simulation', () => {
   });
 
   it('difficulty director spawns enemies with active pressure modifiers', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('director-modified-spawn-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('director-modified-spawn-test');
     strengthenForDirector(run);
 
     model.startWave();
@@ -1300,21 +998,8 @@ describe('tower defense simulation', () => {
   });
 
   it('offers and arms axis trials from route choices', () => {
-    const model = new GameModel(new MemoryStorage());
-    model.startRun('axis-trial-route-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
-    run.phase = 'reward';
-    run.wave = 1;
-    run.rewardChoices = [
-      {
-        choiceId: 'card:overclock:1',
-        type: 'card',
-        rewardId: 'overclock',
-        name: 'Overclock Relay',
-        description: 'Add this card.',
-      },
-    ];
+    const { model, run } = startScenario('axis-trial-route-test');
+    offerOverclock(run);
 
     model.chooseReward('card:overclock:1');
 
@@ -1340,10 +1025,7 @@ describe('tower defense simulation', () => {
     ];
 
     for (const trialCase of cases) {
-      const model = new GameModel(new MemoryStorage());
-      model.startRun(`axis-trial-${trialCase.trial}`);
-      const run = model.run;
-      if (!run) throw new Error('run was not created');
+      const { model, run } = startScenario(`axis-trial-${trialCase.trial}`);
       const trial = AXIS_TRIAL_DEFS[trialCase.trial];
       run.phase = 'route';
       run.wave = trialCase.wave;
@@ -1383,10 +1065,7 @@ describe('tower defense simulation', () => {
 
   it('persists profile unlocks after a defeated run reaches thresholds', () => {
     const storage = new MemoryStorage();
-    const model = new GameModel(storage);
-    model.startRun('unlock-test');
-    const run = model.run;
-    if (!run) throw new Error('run was not created');
+    const { model, run } = startScenario('unlock-test', { storage });
     run.phase = 'wave';
     run.wave = 3;
     run.lives = 0;
