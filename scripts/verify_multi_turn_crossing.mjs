@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
 import { at } from './crossing_reference.mjs';
-import { complete, logReplay } from './crossing_order_replay.mjs';
+import * as replay from './crossing_order_replay.mjs';
 import { createCrossingSession, standingOn } from './commanded_crossing_turn.mjs';
 import { ticks, twoUnitCrossingScene } from './moving_crossing_scene.mjs';
 
@@ -11,7 +11,6 @@ const orders = {
   early: { engineer: 'move-into-range', unit: 'cross-to-far-bank' },
   reinforced: { engineer: 'reinforce-deck', unit: 'cross-to-far-bank' },
 };
-const copy = (x) => JSON.parse(JSON.stringify(x));
 const impulse = (id, vector) => ({ kind: 'impulse', id, impulse: vector });
 const heavyLaunch = impulse('unit', [50, 0, 0]);
 const joint = { a: 'abutment', b: 'deck' };
@@ -124,57 +123,38 @@ function qualify(api, id, start, frames, final) {
 }
 
 function exercise(api, profiles, initial, digest, folder, summary) {
-  const restore = (state) => createCrossingSession(api, profiles, copy(state));
-  const savedOrders = copy(orders);
+  const restore = (state) => createCrossingSession(api, profiles, replay.copy(state));
+  const savedOrders = replay.copy(orders);
   const records = {};
   function preview(session, id, budget, recorded = savedOrders[id]) {
     const before = session.snapshot(),
-      input = copy(recorded);
+      input = replay.copy(recorded);
     const plan = session.prepareTeam(input);
     input.engineer = 'changed after submission';
-    const known = records[id],
-      frames = known?.frames ?? [];
-    if (known) assert.deepEqual(before, known.start);
+    const known = records[id];
+    if (known) assert.deepEqual(before, known.initial);
     summary.progress = { id, startTick: before.tick, lastCompleted: before.tick, budget };
     console.log('Preview', id, 'from tick', before.tick, 'budget', budget);
-    let i = 0;
-    const final = complete(plan, budget, (frame) => {
-      if (known)
-        assert.deepEqual(
-          frame,
-          frames[i],
-          'order replay at absolute tick ' + frame.result.snapshot.tick,
-        );
-      else frames.push(frame);
-      i++;
-      summary.progress.lastCompleted = frame.result.snapshot.tick;
-      assert.deepEqual(
-        session.snapshot(),
-        before,
-        'preview escaped at tick ' + frame.result.snapshot.tick,
-      );
+    const describe = (frame) => 'order replay at absolute tick ' + frame.result.snapshot.tick;
+    const { frames, final } = replay.playTurn(plan, budget, known, ticks, describe, (frame) => {
+      const tick = frame.result.snapshot.tick;
+      summary.progress.lastCompleted = tick;
+      assert.deepEqual(session.snapshot(), before, 'preview escaped at tick ' + tick);
     });
-    assert.equal(i, ticks);
     assert.deepEqual(session.snapshot(), before);
     if (known) assert.deepEqual(final, known.final);
     else {
       const measured = qualify(api, id, before, frames, final);
       const frameHashes = frames.map((f) => digest(f));
-      const packetSHA256 = savePacket(folder, id, {
-        initial: before,
-        order: savedOrders[id],
-        frames,
-        final,
-      });
+      const packet = { initial: before, order: savedOrders[id], frames, final };
+      const packetSHA256 = savePacket(folder, id, packet);
       summary.cases[id] = {
         ...measured,
         initialSHA256: digest(before),
-        frameHashes,
-        historySHA256: digest(frameHashes),
-        finalSHA256: digest(final),
+        ...replay.turnHashes(digest, frameHashes, final),
         packetSHA256,
       };
-      records[id] = { start: before, frames, final };
+      records[id] = packet;
     }
     delete summary.progress;
     return plan;
@@ -236,7 +216,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
 
   // Play back the recorded winning orders from the original save. Discard the
   // controller at the turn boundary and resume from this replay's own JSON save.
-  const tape = copy({
+  const tape = replay.copy({
     initial,
     setup: records.setup.final.order,
     reinforced: records.reinforced.final.order,
@@ -253,23 +233,13 @@ function exercise(api, profiles, initial, digest, folder, summary) {
   summary.restoredAt = {};
   for (const [path, ids] of Object.entries(summary.paths)) {
     const frames = ids.flatMap((id) => records[id].frames);
-    const boundaries = new Set([0]);
-    for (const id of ids) {
+    const events = ids.flatMap((id) => {
       const c = summary.cases[id];
-      for (const t of [
-        c.startTick + 1,
-        c.inRange,
-        c.engineerBraked,
-        c.fracture,
-        c.arrival,
-        c.braked,
-        c.endTick,
-      ])
-        if (t !== null) for (const i of [t - 1, t]) if (i < frames.length) boundaries.add(i);
-    }
-    summary.restoredAt[path] = [...boundaries].sort((a, b) => a - b);
+      return replay.turnEvents(c.startTick, c.endTick, c);
+    });
+    summary.restoredAt[path] = replay.pathBoundaries(events, [0], frames.length);
     console.log('Replay edits', path, frames.length);
-    logReplay(api, profiles, initial, frames, summary.restoredAt[path]);
+    replay.logReplay(api, profiles, initial, frames, summary.restoredAt[path]);
   }
 }
 await runCrossingCheckpoint(

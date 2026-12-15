@@ -6,10 +6,9 @@ import {
   crossingMissionScene,
 } from '../examples/crossing-mission/mission.mjs';
 import { crossingBaseline, runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
-import { complete, logReplay } from './crossing_order_replay.mjs';
+import { copy, logReplay, playTurn, pathBoundaries, turnEvents } from './crossing_order_replay.mjs';
 import { standingOn } from './commanded_crossing_turn.mjs';
 
-const copy = (x) => JSON.parse(JSON.stringify(x));
 const orders = {
   setup: 'move-engineer',
   early: 'advance-together',
@@ -61,19 +60,13 @@ function exercise(api, profiles, initial, digest, folder, summary) {
       known = turns.get(id);
     if (known) assert.deepEqual(before, known.before);
     const plan = session.prepare(order);
-    const frames = known?.frames ?? [];
-    let i = 0;
     console.log('Preview mission', id, 'at', before.world.tick, 'budget', budget);
     summary.progress = { id, budget, tick: before.world.tick };
-    const result = complete(plan, budget, (frame) => {
-      if (known)
-        assert.deepEqual(frame, frames[i], 'mission order replay at ' + frame.result.snapshot.tick);
-      else frames.push(frame);
-      i++;
+    const describe = (frame) => 'mission order replay at ' + frame.result.snapshot.tick;
+    const { frames, final: result } = playTurn(plan, budget, known, 250, describe, (frame) => {
       summary.progress.tick = frame.result.snapshot.tick;
       assert.deepEqual(session.save(), before, 'preview modified the live save');
     });
-    assert.equal(i, 250);
     assert.deepEqual(session.state(), state);
     assert.deepEqual(result.order, order);
     checkState(result.mission, id);
@@ -105,7 +98,8 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         assert.equal(result.turn.arrival, null);
       }
       if (id === 'win') assert(standingOn(api, result.turn.snapshot, 'far-bank'));
-      const packetSHA256 = savePacket(folder, id, { before, order, frames, result });
+      const packet = { before, order, frames, result };
+      const packetSHA256 = savePacket(folder, id, packet);
       summary.turns[id] = {
         order,
         from: before.world.tick,
@@ -119,7 +113,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
         turnSHA256,
         packetSHA256,
       };
-      turns.set(id, { before, frames, result });
+      turns.set(id, packet);
     }
     delete summary.progress;
     return plan;
@@ -191,7 +185,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
       name === 'victory' ? winningTape : copy(ids.map((id) => turns.get(id).result.order));
     let session = create(copy(start));
     const missionReceipts = [];
-    const boundaries = new Set([0]),
+    const events = [],
       frames = [];
     for (const [index, id] of ids.entries()) {
       const snapshot = session.save();
@@ -209,19 +203,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
       });
       frames.push(...turns.get(id).frames);
       const t = receipt.turn;
-      for (const tick of [
-        snapshot.world.tick + 1,
-        t.arrival,
-        t.fracture,
-        t.braked,
-        t.inRange,
-        t.engineerBraked,
-        t.snapshot.tick,
-      ])
-        if (Number.isInteger(tick)) {
-          boundaries.add(tick - 1);
-          boundaries.add(tick);
-        }
+      events.push(...turnEvents(snapshot.world.tick, t.snapshot.tick, t).filter(Number.isInteger));
     }
     const last = ids.at(-1);
     terminal(session, last);
@@ -230,7 +212,7 @@ function exercise(api, profiles, initial, digest, folder, summary) {
     assert.deepEqual(save.orders, tape);
     assert.deepEqual(reopened.save(), save);
     terminal(reopened, last);
-    const restoredAt = [...boundaries].filter((t) => t < frames.length).sort((a, b) => a - b);
+    const restoredAt = pathBoundaries(events, [0], frames.length);
     console.log('Replay mission edit log', name, frames.length);
     logReplay(api, profiles, initial, frames, restoredAt);
     summary.cases[name] = {
