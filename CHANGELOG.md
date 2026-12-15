@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share opposed particle pairs, wall contacts and invalid inputs across the
+  fluid reference tests (#181).
 - Share branch setup, rollback checks and actor inputs across reactive session,
   geometry, movement and transport tests (#180).
 - Share seeded run setup, card, enemy, wave and choice fixtures across Relic Line
