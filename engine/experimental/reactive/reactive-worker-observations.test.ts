@@ -453,6 +453,8 @@ describe('reactive worker observations', () => {
   previewTest('invalid batches and copied tickets reject before dispatch', async (f, t) => {
     const count = f.sent[0].length;
     expect(() => f.c.query([])).toThrow();
+    // @ts-expect-error Inherited names are not geometry operations.
+    expect(() => f.c.query([{ ...fit, kind: 'constructor' }])).toThrow(/Unknown reactive/);
     expect(() => f.c.query(new Array(33).fill(fit))).toThrow();
     expect(() => f.c.queryPreview({ ...t }, [fit])).toThrow();
     expect(() => f.c.changesPreview(t, 'missing')).toThrow();

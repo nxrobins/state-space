@@ -1,5 +1,6 @@
 /** Data-only batches of existing geometry queries; no physical advancement. */
 import { copyPortableValue } from '../../portable-data.js';
+import * as queries from '../gameplay/geometry-queries.js';
 import { validateGeometryQueryResults3D } from '../gameplay/geometry-query-wire.js';
 import { MATERIALS_3D } from '../3d.js';
 import {
@@ -23,13 +24,8 @@ export const TACTICAL_QUERY_BATCH_LIMITS_3D = Object.freeze({
   queries: 32,
   cellsPerQuery: GEOMETRY_LIMITS_3D.cells,
 });
-type Kind = 'fit' | 'support' | 'raycast' | 'sweep' | 'exposure';
-export type TacticalWorkerQuery3D = {
-  [K in Kind]: { kind: K; domain?: string | null; request: Parameters<GameplayGeometry3D[K]>[0] };
-}[Kind];
-export type TacticalWorkerQueryResult3D = {
-  [K in Kind]: { kind: K; domain: string | null; value: ReturnType<GameplayGeometry3D[K]> };
-}[Kind];
+export type TacticalWorkerQuery3D = queries.Request;
+export type TacticalWorkerQueryResult3D = queries.Result<GameplayGeometry3D>;
 export type TacticalWorkerQueryBatch3D = {
   rulesVersion: typeof TACTICAL_QUERY_BATCH_RULES_3D;
   base: Readonly<TacticalRevision3D>;
@@ -41,7 +37,6 @@ export type TacticalWorkerPreviewQueryBatch3D = {
   preview: TacticalPreview3D<TacticalValue>['preview'];
   results: TacticalWorkerQueryResult3D[];
 };
-const kinds: readonly string[] = ['fit', 'support', 'raycast', 'sweep', 'exposure'];
 const materials = new Set(MATERIALS_3D.map((m) => m.id));
 function portable<T>(value: T): T {
   return copyPortableValue(value as unknown as TacticalValue) as unknown as T;
@@ -68,52 +63,20 @@ export function queryRequestsData(
   const owned = portable(value);
   for (const item of owned) {
     fields(item, ['kind', 'request'], ['domain']);
-    if (!kinds.includes(item.kind as string)) throw Error('Unknown worker geometry operation.');
+    if (!queries.isKind(item.kind)) throw Error('Unknown worker geometry operation.');
     if (Object.hasOwn(item, 'domain') && item.domain !== null && typeof item.domain !== 'string')
       throw Error('Invalid worker query domain.');
     domain(snapshot, (item.domain ?? null) as string | null);
   }
   return owned as TacticalWorkerQuery3D[];
 }
-function executeQueries(
-  requests: readonly TacticalWorkerQuery3D[],
-  getView: (id: string | null) => GameplayGeometry3D,
-): TacticalWorkerQueryResult3D[] {
-  const views = new Map<string | null, GameplayGeometry3D>();
-  return requests.map((item) => {
-    const id = item.domain ?? null;
-    let view = views.get(id);
-    if (!view) {
-      view = getView(id);
-      views.set(id, view);
-    }
-    let value;
-    switch (item.kind) {
-      case 'fit':
-        value = view.fit(item.request);
-        break;
-      case 'support':
-        value = view.support(item.request);
-        break;
-      case 'raycast':
-        value = view.raycast(item.request);
-        break;
-      case 'sweep':
-        value = view.sweep(item.request);
-        break;
-      case 'exposure':
-        value = view.exposure(item.request);
-        break;
-    }
-    return { kind: item.kind, domain: id, value } as TacticalWorkerQueryResult3D;
-  });
-}
 export function executeQueryBatch<T extends TacticalValue>(
   session: TacticalSession3D<T>,
   requests: readonly TacticalWorkerQuery3D[],
 ): TacticalWorkerQueryBatch3D {
-  const base = session.revision,
-    results = executeQueries(requests, (id) => session.queries({ domain: id }));
+  const base = session.revision;
+  const batch = queries.batch((domain) => session.queries({ domain }));
+  const results = requests.map(batch.execute);
   // Enforce the same portable node/depth/character budget on the whole reply.
   return portable({
     rulesVersion: TACTICAL_QUERY_BATCH_RULES_3D,
@@ -126,7 +89,8 @@ export function executePreviewQueryBatch(
   requests: readonly TacticalWorkerQuery3D[],
   getView: (id: string | null) => GameplayGeometry3D,
 ): TacticalWorkerPreviewQueryBatch3D {
-  const results = executeQueries(requests, getView),
+  const batch = queries.batch(getView);
+  const results = requests.map(batch.execute),
     stamp = results[0].value.stamp;
   if (stamp.kind !== 'preview') throw Error('Expected a preview query view.');
   const { base, branchId, operation, horizonTicks, completedTicks } = stamp;
@@ -198,7 +162,8 @@ export function previewQueryBatchData(
     )
       throw Error('Worker preview query boundary differs.');
   }
-  fields(result.preview, ['base', 'branchId', 'operation', 'horizonTicks', 'completedTicks']);
+  const previewFields = ['base', 'branchId', 'operation', 'horizonTicks', 'completedTicks'];
+  fields(result.preview, previewFields);
   boundary(result.preview);
   validateGeometryQueryResults3D(
     result.results,
@@ -206,17 +171,7 @@ export function previewQueryBatchData(
     (id) => domain(candidate, id),
     materials,
     (stamp, id) => {
-      fields(stamp, [
-        'rulesVersion',
-        'domain',
-        'tick',
-        'kind',
-        'base',
-        'branchId',
-        'operation',
-        'horizonTicks',
-        'completedTicks',
-      ]);
+      fields(stamp, ['rulesVersion', 'domain', 'tick', 'kind', ...previewFields]);
       if (
         stamp.rulesVersion !== GEOMETRY_RULES_VERSION_3D ||
         stamp.kind !== 'preview' ||

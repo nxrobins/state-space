@@ -23,25 +23,13 @@ import {
   type ReactiveSessionSnapshot3D,
 } from './reactive-session-state.js';
 import type { ReactiveSessionPreview3D } from './reactive-session.js';
+import * as queries from '../gameplay/geometry-queries.js';
 import { validateGeometryQueryResults3D } from '../gameplay/geometry-query-wire.js';
 import { workerEqual } from './reactive-worker-wire.js';
 export const REACTIVE_QUERY_RULES_3D = 'reactive-query-batches-1';
 export const REACTIVE_QUERY_LIMITS_3D = Object.freeze({ queries: 32 });
-type Kind = 'fit' | 'support' | 'raycast' | 'sweep' | 'exposure';
-export type ReactiveWorkerQuery3D = {
-  [K in Kind]: {
-    kind: K;
-    domain?: ReactiveDomainId3D;
-    request: Parameters<ReactiveGameplayGeometry3D[K]>[0];
-  };
-}[Kind];
-export type ReactiveWorkerQueryResult3D = {
-  [K in Kind]: {
-    kind: K;
-    domain: ReactiveDomainId3D;
-    value: ReturnType<ReactiveGameplayGeometry3D[K]>;
-  };
-}[Kind];
+export type ReactiveWorkerQuery3D = queries.Request;
+export type ReactiveWorkerQueryResult3D = queries.Result<ReactiveGameplayGeometry3D>;
 export type ReactiveWorkerQueryBatch3D = {
   rulesVersion: typeof REACTIVE_QUERY_RULES_3D;
   results: ReactiveWorkerQueryResult3D[];
@@ -68,8 +56,7 @@ export function readReactiveQueries3D(
   const owned = reactivePortable3D(rows);
   for (const row of owned) {
     reactiveFields3D(row, ['kind', 'request'], ['domain']);
-    if (!['fit', 'support', 'raycast', 'sweep', 'exposure'].includes(row.kind as string))
-      throw Error('Unknown reactive geometry operation.');
+    if (!queries.isKind(row.kind)) throw Error('Unknown reactive geometry operation.');
     const id = Object.hasOwn(row, 'domain') ? reactiveDomainId3D(row.domain) : null;
     reactiveDomain3D(snapshot.domains, id);
   }
@@ -104,8 +91,12 @@ export function createReactiveQueryJob3D(
   requests: readonly ReactiveWorkerQuery3D[],
   getView: (domain: ReactiveDomainId3D) => ReactiveGameplayGeometry3D,
 ): ReactiveQueryJob3D {
-  const owned = reactivePortable3D(requests),
-    views = new Map<ReactiveDomainId3D, ReactiveGameplayGeometry3D>();
+  const owned = reactivePortable3D(requests);
+  const batch = queries.batch((domain) => {
+    const view = getView(domain);
+    reactiveGeometrySource3D(view);
+    return view;
+  });
   let results: ReactiveWorkerQueryResult3D[] = [],
     status: ReactiveQueryProgress3D['status'] = 'running',
     completedQueries = 0;
@@ -118,7 +109,7 @@ export function createReactiveQueryJob3D(
     if (status !== 'running') return false;
     status = 'cancelled';
     results = [];
-    views.clear();
+    batch.clear();
     return true;
   };
   return Object.freeze({
@@ -127,38 +118,13 @@ export function createReactiveQueryJob3D(
     advance() {
       if (status !== 'running') throw Error('Reactive query job is not running.');
       try {
-        const q = owned[completedQueries],
-          domain = q.domain ?? null;
-        let view = views.get(domain);
-        if (!view) {
-          view = getView(domain);
-          reactiveGeometrySource3D(view);
-          views.set(domain, view);
-        }
-        let value;
-        switch (q.kind) {
-          case 'fit':
-            value = view.fit(q.request);
-            break;
-          case 'support':
-            value = view.support(q.request);
-            break;
-          case 'raycast':
-            value = view.raycast(q.request);
-            break;
-          case 'sweep':
-            value = view.sweep(q.request);
-            break;
-          case 'exposure':
-            value = view.exposure(q.request);
-            break;
-        }
-        results.push({ kind: q.kind, domain, value } as ReactiveWorkerQueryResult3D);
+        const result = batch.execute(owned[completedQueries]);
+        results.push(result);
         completedQueries++;
         if (completedQueries === owned.length) {
           results = reactivePortable3D(results);
           status = 'complete';
-          views.clear();
+          batch.clear();
         }
       } catch (error) {
         cancel();

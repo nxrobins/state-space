@@ -249,6 +249,8 @@ test('volume evidence hashes use portable paths and include moved modules', () =
       'engine/experimental/tactical/tactical-session-core.ts',
       'engine/experimental/terrain/terrain-motion.ts',
       'engine/experimental/volume/chunk-operations.ts',
+      'engine/experimental/gameplay/geometry-queries.ts',
+      'engine/experimental/worker-message.ts',
       'scripts/verify_volume_replay.py',
     ]) {
       const expected = createHash('sha256')
