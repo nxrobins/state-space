@@ -1,0 +1,76 @@
+name: Worker protocol comparison
+on:
+  push:
+    branches: ['codex/worker-protocol-comparison']
+permissions:
+  contents: read
+jobs:
+  comparison:
+    name: Paired worker query contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: prior
+          ref: ac0a29559782af85f3d14065eaacb2613c4fcf1d
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: revised
+          ref: 91c1da16a0401e009b898f26f9c6c3958486f15d
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Install and build both revisions
+        run: |
+          mkdir traces
+          for version in prior revised
+          do
+            git -C "$version" rev-parse HEAD
+            (cd "$version" && uv sync --locked && npm ci && npm run build:sdk)
+          done
+      - name: Compare exported SDK declaration types
+        run: node revised/node_modules/typescript/bin/tsc --ignoreConfig --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --skipLibCheck probe/.github/compare-sdk.ts
+      - name: Repeat original and expanded suites on both implementations
+        shell: bash
+        run: |
+          i=0
+          for source in prior revised
+          do
+            python probe/.github/instrument.py "$source"
+            for version in prior revised revised prior
+            do
+              i=$((i+1))
+              echo "Pass $i $version implementation with $source tests"
+              (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 150 -- node node_modules/vitest/vitest.mjs run --reporter=dot engine/experimental/tactical/tactical-worker-queries.test.ts engine/experimental/tactical/tactical-worker-preview-queries.test.ts engine/experimental/reactive/reactive-worker-observations.test.ts --config engine/vitest.bounded.config.ts) | tee "traces/$i.log"
+              for f in "$version"/observed-*.json; do mv "$f" "traces/$i.$(basename "$f")"; done
+            done
+          done
+          python probe/.github/check.py
+      - name: Check lost replies and isolated faults
+        if: success() || failure()
+        run: python probe/.github/controls.py
+      - name: Retain the traces and guard receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-protocol-comparison
+          path: |
+            traces/
+            prior/dist/verification/
+            revised/dist/verification/
+          retention-days: 14
