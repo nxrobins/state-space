@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share setup and continuation checks in the reactive and tactical SDK clients.
+  Run both clients in CI and check reactive continuation from the tarball (#178).
+
 - Share Relic Line rewards, hero recruitment, enemy modifiers, path geometry
   and catalog identifiers. Skip field creation while the menu is idle (#177).
 
