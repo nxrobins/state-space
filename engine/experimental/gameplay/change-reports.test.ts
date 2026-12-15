@@ -5,7 +5,7 @@ import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
@@ -15,18 +15,10 @@ import type { SupportObserver3D } from './change-reports.js';
 
 // Selected suite: real edits, inert support observations, no physical solve/tick.
 holdPhysics('solveStructure3D', 'step');
-function volume() {
-  return new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-}
 function initial(): TacticalSessionInitial3D<{ ap: number }> {
-  const w = volume();
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, MAT.STONE);
-  return {
-    worldId: 'change-world',
-    gameRulesVersion: 'change-game-1',
-    terrain: w.snapshot(),
-    game: { ap: 2 },
-  };
+  return tacticalInput('change-world', 'change-game-1', w.snapshot(), { ap: 2 });
 }
 function session(source = initial(), observe: SupportObserver3D = empty) {
   const observed = vi.fn(observe);
@@ -70,7 +62,7 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('latent energy changes do not falsely report a temperature change', () => {
     const source = initial(),
-      w = volume();
+      w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.WATER);
     w.setEnergy(1, 1, 1, 120 * 256);
     const { s } = session({ ...source, terrain: w.snapshot() }),
@@ -141,7 +133,7 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('holding an already permanent anchor does not invent a support-input change', () => {
-    const w = volume();
+    const w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.STONE);
     w.setAnchor(1, 1, 1, true);
     const { s, observed } = session({ ...initial(), terrain: w.snapshot() }),
@@ -185,7 +177,7 @@ describe('complete endpoint reports with inert support observations', () => {
   test('one budget covers all channels and separate reservoir domains', () => {
     const { s } = session({
         ...initial(),
-        reservoirs: [{ id: 'flask', terrain: volume().snapshot() }],
+        reservoirs: [{ id: 'flask', terrain: structuralCube(4).snapshot() }],
       }),
       branch = s.branch({ horizonTicks: 0 });
     branch.transfer({ from: null, to: 'flask', cells: [[1, 1, 1]], offset: [0, 0, 0] });

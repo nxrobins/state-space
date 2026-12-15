@@ -5,10 +5,8 @@ import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
@@ -27,17 +25,11 @@ import type {
 } from '../tactical/tactical-session-view.js';
 
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion');
-const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
 function initial(): TacticalSessionInitial3D<{ ap: number }> {
-  const w = world();
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, MAT.STONE, 100);
   w.setIntegrity(1, 1, 1, 73);
-  return {
-    worldId: 'action-world',
-    gameRulesVersion: 'action-game-1',
-    terrain: w.snapshot(),
-    game: { ap: 2 },
-  };
+  return tacticalInput('action-world', 'action-game-1', w.snapshot(), { ap: 2 });
 }
 function trace(s: StructuralSnapshot3D): MaterialMotionTrace3D {
   // The journal fixture serializes dimensions before the rule versions.
@@ -217,7 +209,7 @@ describe('ordered action capture with inert simulation and support observers', (
     expect(b.journal().events[0].action).toMatchObject({ receipt: { path: [[1, 0, 0]] } });
   });
   test('explicit cuts and released permanent anchors remain in the translation receipt', () => {
-    const w = world();
+    const w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.STONE);
     w.setCell(2, 1, 1, MAT.STONE);
     w.setAnchor(1, 1, 1, true);
@@ -235,7 +227,10 @@ describe('ordered action capture with inert simulation and support observers', (
     });
   });
   test('reservoir transfer reports both domains and exact accounted handoff', () => {
-    const source = { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+    const source = {
+        ...initial(),
+        reservoirs: [{ id: 'flask', terrain: structuralCube(4).snapshot() }],
+      },
       { s } = fixture({ source });
     const b = s.branch({ horizonTicks: 0, captureJournal: true });
     const receipt = b.transfer({ from: null, to: 'flask', cells: [[1, 1, 1]], offset: [1, 0, 0] });
@@ -254,7 +249,10 @@ describe('ordered action capture with inert simulation and support observers', (
   });
   test('tick events include all domains and the resulting game-policy change', async () => {
     const { s } = fixture({
-      source: { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+      source: {
+        ...initial(),
+        reservoirs: [{ id: 'flask', terrain: structuralCube(4).snapshot() }],
+      },
       policy: { reduceTick: ({ game }) => ({ ap: game.ap - 1 }) },
     });
     const b = s.branch({ horizonTicks: 2, captureJournal: true });
@@ -449,7 +447,10 @@ describe('ordered action capture with inert simulation and support observers', (
   });
   test('bad final-domain motion cannot publish a primary-only action event', async () => {
     const { s, closed } = fixture({
-      source: { ...initial(), reservoirs: [{ id: 'flask', terrain: world().snapshot() }] },
+      source: {
+        ...initial(),
+        reservoirs: [{ id: 'flask', terrain: structuralCube(4).snapshot() }],
+      },
       motion: (state, domain) => ({ ...trace(state), fromTick: domain ? 99 : state.tick - 1 }),
     });
     const saved = s.snapshot(),

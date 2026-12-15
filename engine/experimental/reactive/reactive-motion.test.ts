@@ -71,14 +71,12 @@ const apply = (b: ReactiveMaterialBlock3D, trace: ReactiveMotionReport3D) => {
   return out;
 };
 function input(absoluteTick = 0, edits: ReactiveMaterialEdit3D[] = [place()]) {
-  return {
-    worldId: 'motion-world',
-    gameRulesVersion: 'motion-game-1',
-    domains: domains(r, state(edits, absoluteTick), [
-      { id: 'flask', world: state([], absoluteTick) },
-    ]),
-    game: { ap: 2, turn: 0 },
-  };
+  return fixtures.sessionInput(
+    'motion-world',
+    'motion-game-1',
+    domains(r, state(edits, absoluteTick), [{ id: 'flask', world: state([], absoluteTick) }]),
+    { ap: 2, turn: 0 },
+  );
 }
 type Game = ReturnType<typeof input>['game'];
 function ready(b: ReactiveBranch3D<Game>, work = 7) {

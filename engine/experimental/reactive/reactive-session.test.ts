@@ -50,13 +50,14 @@ function initial(
   const a = fixtures.world(r, shape, edits, tick),
     b = fixtures.world(r, shape, reservoirEdits, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'mission',
-    gameRulesVersion: 'ability-1',
-    domains: domains(r, a, [{ id: 'flask', world: b }]),
-    game: game(),
-  };
+  return fixtures.sessionInput(
+    'mission',
+    'ability-1',
+    domains(r, a, [{ id: 'flask', world: b }]),
+    game(),
+  );
 }
+const originEnergy = (energyQ: number) => fixtures.worldEdit({ ...p, kind: 'energy', energyQ });
 const valid = (s: ReactiveSessionSnapshot3D<Game>) =>
   Number.isInteger(s.game.ap) &&
   s.game.ap >= 0 &&
@@ -75,11 +76,8 @@ const transfer = (): ReactiveSessionCommand3D<Game> => ({
   kind: 'transfer',
   request: { from: null, to: 'flask', cells: [[0, 0, 0]], offset: [0, 0, 0] },
 });
-const move = (path: [number, number, number][] = [[1, 0, 0]]): ReactiveSessionCommand3D<Game> => ({
-  kind: 'translate',
-  domain: null,
-  request: { cells: [[0, 0, 0]], path },
-});
+const move = (path: [number, number, number][] = [[1, 0, 0]]): ReactiveSessionCommand3D<Game> =>
+  fixtures.worldTranslation({ cells: [[0, 0, 0]], path });
 const nextGame = ({ game: g }: { game: Game }): Game => ({
   ...g,
   turn: g.turn + 1,
@@ -115,11 +113,7 @@ describe('atomic reactive ability previews', () => {
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue(spend());
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ ...p, kind: 'energy', energyQ: before.domains.world.block.energyQ[0] + 17 }],
-    });
+    b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 17));
     const preview = finish(b);
     expect(s.snapshot()).toEqual(before);
     expect(preview.state.game.ap).toBe(1);
@@ -140,22 +134,16 @@ describe('atomic reactive ability previews', () => {
       s = session(input),
       b = s.branch({ horizonTicks: 2 });
     b.enqueue(spend());
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
+    b.enqueue(
+      fixtures.worldTranslation({
         cells: [
           [0, 0, 0],
           [1, 0, 0],
         ],
         path: [[0, 1, 0]],
-      },
-    });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', expiresAtTick: 2, cells: [[0, 1, 0]] },
-    });
+      }),
+    );
+    b.enqueue(fixtures.worldHold({ id: 'lift', expiresAtTick: 2, cells: [[0, 1, 0]] }));
     const preview = finish(b);
     expect(preview.progress.completedTicks).toBe(2);
     expect(preview.state.domains.world.block.structure[3]).toBe(73 | BONDS_3D[1]);
@@ -239,11 +227,7 @@ describe('atomic reactive ability previews', () => {
       kind: 'game',
       game: { ...game(), ap: 0, units: [{ id: 'earth', x: 2, y: 1, z: 0 }] },
     });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ ...p, kind: 'energy', energyQ: before.domains.world.block.energyQ[0] + 9 }],
-    });
+    b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 9));
     b.enqueue({
       kind: 'transfer',
       request: {
@@ -272,18 +256,16 @@ describe('atomic reactive ability previews', () => {
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue(spend(0));
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
+    b.enqueue(
+      fixtures.worldTranslation({
         cells: [[0, 0, 0]],
         path: [
           [1, 0, 0],
           [1, 0, 0],
         ],
         anchors: 'release',
-      },
-    });
+      }),
+    );
     expect(() => finish(b)).toThrow(/obstructed/);
     expect(s.snapshot()).toEqual(before);
     expect(s.snapshot().domains.world.block.structure[0] & ANCHOR_3D).toBe(ANCHOR_3D);
@@ -293,7 +275,7 @@ describe('atomic reactive ability previews', () => {
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.enqueue(spend());
-    b.enqueue({ kind: 'edit', domain: null, edits: [place(1), place(99)] });
+    b.enqueue(fixtures.worldEdit(place(1), place(99)));
     expect(() => finish(b)).toThrow();
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -356,7 +338,7 @@ describe('atomic reactive ability previews', () => {
   test('latest-boundary sequence advances per complete command and tick without retaining a history list', () => {
     const b = session().branch({ horizonTicks: 2 });
     b.enqueue(spend());
-    b.enqueue({ kind: 'edit', domain: null, edits: [] });
+    b.enqueue(fixtures.worldEdit());
     expect(b.lastBoundary()).toBeNull();
     b.advance();
     expect(b.lastBoundary()).toMatchObject({
@@ -734,13 +716,7 @@ describe('atomic reactive ability previews', () => {
   test('restore preserves external accounting history instead of granting a fresh energy baseline', () => {
     const s = session(),
       original = s.snapshot();
-    complete(s, 0, [
-      {
-        kind: 'edit',
-        domain: null,
-        edits: [{ ...p, kind: 'energy', energyQ: original.domains.world.block.energyQ[0] + 123 }],
-      },
-    ]);
+    complete(s, 0, [originEnergy(original.domains.world.block.energyQ[0] + 123)]);
     const saved = s.snapshot(),
       b = session();
     b.restore(JSON.parse(JSON.stringify(saved)));
@@ -791,21 +767,13 @@ describe('atomic reactive ability previews', () => {
       before = s.snapshot(),
       bad = s.branch({ horizonTicks: 0 });
     bad.enqueue(spend());
-    bad.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] },
-    });
+    bad.enqueue(fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] }));
     bad.enqueue(move());
     expect(() => finish(bad)).toThrow(/hold/);
     expect(s.snapshot()).toEqual(before);
     const good = s.branch({ horizonTicks: 0 });
     good.enqueue(spend());
-    good.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] },
-    });
+    good.enqueue(fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] }));
     good.enqueue({ kind: 'releaseHold', domain: null, id: 'h' });
     good.enqueue(move());
     finish(good);

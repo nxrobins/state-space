@@ -6,10 +6,8 @@ import { createMicrotaskTransport } from '../../test-support/microtask-transport
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Real host/client framing through isolated structured-clone messages; inert ticks only. */
 import { afterEach, describe, expect, vi } from 'vitest';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { MAT } from '../3d.js';
 import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
@@ -31,15 +29,14 @@ const options = {
   gameRulesVersion: 'transport-game',
 };
 function initial() {
-  const w = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, MAT.STONE, 160);
   w.setIntegrity(1, 1, 1, 73);
-  return {
-    worldId: options.worldId,
-    gameRulesVersion: options.gameRulesVersion,
-    terrain: w.snapshot(),
-    game: { ap: 2, label: '', ticks: 0 },
-  };
+  return tacticalInput(options.worldId, options.gameRulesVersion, w.snapshot(), {
+    ap: 2,
+    label: '',
+    ticks: 0,
+  });
 }
 function stage(editor: TacticalPreviewEditor3D<Game>, command: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
@@ -64,12 +61,7 @@ function fixture(
         reservoirs: [
           {
             id: 'flask',
-            terrain: new CpuStructuralWorld3D({
-              width: 4,
-              height: 4,
-              depth: 4,
-              chunkSize: 4,
-            }).snapshot(),
+            terrain: structuralCube(4).snapshot(),
           },
         ],
       }

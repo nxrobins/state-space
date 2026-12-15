@@ -55,14 +55,14 @@ function initial(edits = bridge()) {
   const flask = fixtures.editedBlock(r, { width: 1, height: 2, depth: 1 }, [
     place(0, 1, 0, MAT.WATER),
   ]);
-  return {
-    worldId: 'observations',
-    gameRulesVersion: 'observations-1',
-    domains: domains(r, world(r, b, 3), [{ id: 'flask', world: world(r, flask, 3) }]),
-    game: { ap: 2 },
-  };
+  return fixtures.sessionInput(
+    'observations',
+    'observations-1',
+    domains(r, world(r, b, 3), [{ id: 'flask', world: world(r, flask, 3) }]),
+    { ap: 2 },
+  );
 }
-const cut: ReactiveSessionCommand3D<Game> = { kind: 'edit', domain: null, edits: [bond(0, false)] };
+const cut: ReactiveSessionCommand3D<Game> = fixtures.worldEdit(bond(0, false));
 const cellBox = (x: number, y = 1) => ({
   minQ: [x * 1024, y * 1024, 0] as V,
   maxQ: [(x + 1) * 1024, (y + 1) * 1024, 1024] as V,
@@ -133,11 +133,7 @@ describe('resumable reactive endpoint changes', () => {
     expect(f.branch.inspect()).toEqual(f.preview);
   });
   test('support assessment never applies proposed fragment motion or damage', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }],
-    });
+    const f = endpoints(fixtures.worldEdit({ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }));
     const state = f.branch.inspect().state,
       job = changes(r, f.before, f.after);
     const result = finish(job, 1);
@@ -190,11 +186,7 @@ describe('resumable reactive endpoint changes', () => {
     }
   });
   test('one shared budget bounds all channels and discards incomplete runs', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)],
-    });
+    const f = endpoints(fixtures.worldEdit(place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)));
     const full = finish(changes(r, f.before, f.after)),
       out = finish(changes(r, f.before, f.after, { maxRuns: 1 }));
     expect(Object.values(out.channels).reduce((n, c) => n + c.runs.length, 0)).toBeLessThanOrEqual(
@@ -211,14 +203,7 @@ describe('resumable reactive endpoint changes', () => {
     const init = initial([place(0, 1, 0, 200, 70)]),
       s = session(r, init),
       q = s.snapshot().domains.world.block.energyQ[5];
-    const f = endpoints(
-        {
-          kind: 'edit',
-          domain: null,
-          edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: q + 256 }],
-        },
-        init,
-      ),
+    const f = endpoints(fixtures.worldEnergy(0, 1, 0, q + 256), init),
       out = finish(changes(r, f.before, f.after));
     expect(indices(out.channels.energy)).toEqual([5]);
     expect(indices(out.channels.temperature)).toEqual([5]);
@@ -227,7 +212,7 @@ describe('resumable reactive endpoint changes', () => {
   test('temporary constraints report metadata and actual remote support effects', () => {
     const init = initial(bridge().filter((e) => e.kind !== 'anchor'));
     const held = endpoints(
-      { kind: 'hold', domain: null, request: { id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] } },
+      fixtures.worldHold({ id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] }),
       init,
     );
     const out = finish(changes(r, held.before, held.after));

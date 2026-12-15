@@ -5,10 +5,8 @@ import { MAT, buildColdTable, PHASE_SHIFT } from '../../generated/materials.js';
 import { DEFAULT_REGISTRY } from '../../registry.js';
 import { MAX_ENERGY_Q, thermalView } from '../../thermal.js';
 import { ANCHOR_3D } from '../structural-mechanics.js';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalSessionCore3D,
@@ -19,7 +17,7 @@ import type { TacticalSessionInitial3D, TacticalSessionPolicy3D } from './tactic
 holdPhysics('step');
 type Game = { ap: number; turns: number };
 function initial(tick = 0): TacticalSessionInitial3D<Game> {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const world = structuralCube(4);
   world.setCell(1, 1, 1, MAT.STONE, 160);
   world.setIntegrity(1, 1, 1, 73);
   world.setCell(2, 1, 1, MAT.STONE, 100);
@@ -27,12 +25,7 @@ function initial(tick = 0): TacticalSessionInitial3D<Game> {
   world.setAnchor(2, 1, 1, true);
   const terrain = world.snapshot();
   terrain.tick = tick;
-  return {
-    worldId: 'hold-world',
-    gameRulesVersion: 'hold-game-1',
-    terrain,
-    game: { ap: 2, turns: 0 },
-  };
+  return tacticalInput('hold-world', 'hold-game-1', terrain, { ap: 2, turns: 0 });
 }
 function mock(
   source = initial(),

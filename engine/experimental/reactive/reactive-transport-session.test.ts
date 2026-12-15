@@ -152,12 +152,11 @@ function fixture(
 ) {
   expect(size.width * size.height * size.depth).toBeLessThanOrEqual(125);
   const w = fixtures.world(r, size, edits, tick, holds);
-  const initial = {
-    worldId: 'transport-ability',
-    gameRulesVersion: 'ability-1',
-    domains: domains(r, w),
-    game: { ap: 8, controls: {}, units: [] } as Game,
-  };
+  const initial = fixtures.sessionInput('transport-ability', 'ability-1', domains(r, w), {
+    ap: 8,
+    controls: {},
+    units: [],
+  } as Game);
   const view = session(r, initial).queries();
   initial.game.controls.wind = capture(r, control(r, view, seeds));
   return {
@@ -391,11 +390,7 @@ describe('atomic named transport commands', () => {
   test('preceding translation updates control before transport reads it', () => {
     const f = fixture(),
       b = f.s.branch({ horizonTicks: 0, translation: {}, transport: {} });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: { cells: [[1, 3, 2]], path: [[0, 0, 1]] },
-    });
+    b.enqueue(fixtures.worldTranslation({ cells: [[1, 3, 2]], path: [[0, 0, 1]] }));
     b.enqueue(command());
     finish(b);
     expect(b.inspect().state.game.controls.wind.parcels[0].cell).toBe(92);
@@ -466,11 +461,7 @@ describe('atomic named transport commands', () => {
         before = f.s.snapshot(),
         b = f.s.branch({ horizonTicks: 0 });
       b.enqueue({ kind: 'game', game: { ...before.game, ap: 2 } });
-      b.enqueue({
-        kind: 'edit',
-        domain: null,
-        edits: [{ kind: 'energy', x: 0, y: 0, z: 0, energyQ: 999 }],
-      });
+      b.enqueue(fixtures.worldEnergy(0, 0, 0, 999));
       b.enqueue(command());
       expect(() => finish(b)).toThrow();
       expect(f.s.snapshot()).toEqual(before);
@@ -597,11 +588,7 @@ describe('atomic named transport commands', () => {
       ]),
       before = f.s.snapshot(),
       b = f.s.branch({ horizonTicks: 0 });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'hold', cells: [[1, 3, 2]], expiresAtTick: 2 },
-    });
+    b.enqueue(fixtures.worldHold({ id: 'hold', cells: [[1, 3, 2]], expiresAtTick: 2 }));
     b.enqueue(command());
     expect(() => finish(b)).toThrow();
     expect(f.s.snapshot()).toEqual(before);
@@ -615,11 +602,7 @@ describe('atomic named transport commands', () => {
       ),
       before = f.s.energyBalance(),
       b = f.s.branch({ horizonTicks: 1, transport: {}, motion: {} });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'energy', x: 2, y: 0, z: 0, energyQ: 999 }],
-    });
+    b.enqueue(fixtures.worldEnergy(2, 0, 0, 999));
     b.enqueue(command());
     b.enqueue(command());
     finish(b);
@@ -848,11 +831,7 @@ describe('executed transport paths and actor consequences', () => {
     const f = withRider([], true),
       before = f.s.snapshot(),
       b = f.s.branch({ horizonTicks: 0, transport: {} });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'energy', x: 0, y: 0, z: 0, energyQ: 999 }],
-    });
+    b.enqueue(fixtures.worldEnergy(0, 0, 0, 999));
     b.enqueue(command());
     expect(() => finish(b)).toThrow(/peer-contact/);
     expect(f.s.snapshot()).toEqual(before);

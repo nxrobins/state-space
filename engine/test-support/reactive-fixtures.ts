@@ -10,7 +10,10 @@ import {
   MAT,
   PHASE,
   type ReactiveBranch3D,
+  type ReactiveDomainsSnapshot3D,
   type ReactiveGameValue3D,
+  type ReactiveHoldRequest3D,
+  type ReactiveTranslationRequest3D,
   type ReactiveHold3D,
   type ReactiveMaterialEdit3D,
   type ReactiveMaterialRegistry3D,
@@ -136,6 +139,32 @@ export function world(
   return holds
     ? createConstrainedReactiveWorldSnapshot3D(registry, block, tick, holds)
     : createReactiveWorldSnapshot3D(registry, block, tick);
+}
+
+export function sessionInput<T>(
+  worldId: string,
+  gameRulesVersion: string,
+  domains: ReactiveDomainsSnapshot3D,
+  game: T,
+) {
+  return { worldId, gameRulesVersion, domains, game };
+}
+
+// The main world uses the null domain. Forward even malformed requests to the branch.
+export function worldEdit(...edits: ReactiveMaterialEdit3D[]) {
+  return { kind: 'edit' as const, domain: null, edits };
+}
+
+export function worldEnergy(x: number, y: number, z: number, energyQ: number) {
+  return worldEdit({ kind: 'energy', x, y, z, energyQ });
+}
+
+export function worldHold(request: ReactiveHoldRequest3D) {
+  return { kind: 'hold' as const, domain: null, request };
+}
+
+export function worldTranslation(request: ReactiveTranslationRequest3D) {
+  return { kind: 'translate' as const, domain: null, request };
 }
 
 // Branches can still accept commands during preparation. Jobs start directly in 'running'.
