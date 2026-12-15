@@ -392,6 +392,21 @@ describe('private immutable snapshot reuse', () => {
     expect(f.session.snapshot()).toEqual(before);
     f.session.commit(b);
     expect(f.session.snapshot().game.ap).toBe(3);
+    // Resolve both boundaries lazily after the branch is gone.
+    for (const domain of [null, 'flask']) {
+      const start = retained[0].beforeQueries({ domain });
+      const end = retained[0].queries({ domain });
+      expect(retained[0].beforeQueries({ domain })).toBe(start);
+      expect(retained[0].queries({ domain })).toBe(end);
+      expect(start.stamp).toMatchObject({ domain, tick: 0, completedTicks: 0, operation: 1 });
+      expect(end.stamp).toMatchObject({ domain, tick: 1, completedTicks: 1, operation: 1 });
+      expect(retained[1].beforeQueries({ domain }).stamp).toMatchObject({
+        domain,
+        tick: 1,
+        completedTicks: 1,
+        operation: 2,
+      });
+    }
   });
   test('translation reducer inputs and receipts cannot mutate source or published matter', () => {
     let retained:

@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share tactical preview identities and session publication, and check retained
+  terrain and reservoir queries after commit (#195).
 - Share geometry query dispatch and outgoing message construction across
   the reactive and tactical workers (#194).
 - Share frame comparisons and restart points across the crossing mission,
