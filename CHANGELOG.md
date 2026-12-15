@@ -11,9 +11,12 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-14)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-15)
 
 ### Added
+
+- Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
+  decision, with separate development and acceptance series (#198).
 
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
