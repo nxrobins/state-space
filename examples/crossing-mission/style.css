@@ -302,12 +302,24 @@ progress {
   color: #8da6b5;
 }
 .file {
+  position: relative;
   flex: 1;
   text-align: center;
   cursor: pointer;
 }
+/* Only the input's box is hidden. It keeps its place in the tab order, so the keyboard opens
+   the picker as a click on the label does, and the label shows where the focus is. */
 .file input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.file:has(input:focus-visible) {
+  outline: 2px solid #71dfd4;
+  outline-offset: 2px;
 }
 #log small {
   display: block;

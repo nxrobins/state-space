@@ -14,6 +14,8 @@ import { createScenePainter, jointState } from './scene.mjs';
 
 /** A forecast or a committed turn plays at a quarter of the model's 480 ticks a second. */
 const PLAY_TICKS_PER_SECOND = 120;
+/** The view's camera pitches no further than this either way. */
+const PITCH_LIMIT = 1.35;
 const text = (error) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -85,7 +87,10 @@ export function startMissionPage({
   let client = null,
     view = null,
     closed = false,
+    closing = null,
     reported = false,
+    // Counts the player's forecast requests, so an answer to one they have left says nothing.
+    asked = 0,
     // What the view shows: the committed boundary, the chosen forecast or a committed turn.
     show = { kind: 'boundary' },
     cursor = 0,
@@ -396,7 +401,13 @@ export function startMissionPage({
     }
     cursor = 0;
     notice('');
-    const reply = await client.choose(order);
+    const answer = client.choose(order),
+      // An order the client refuses leaves the selection, and what waits on it, as they were.
+      request = client.state.selected === chosen ? asked : ++asked,
+      reply = await answer;
+    // The player may have chosen again, cancelled or opened another mission while this order
+    // was being answered. The notice then belongs to that; this order's card says how it ended.
+    if (request !== asked) return reply;
     if (reply.status === 'rejected')
       notice(`${orderTitle(order)} is not allowed now: ${reply.reason}`, true);
     else if (reply.status === 'failed') notice(`The forecast failed: ${reply.reason}`, true);
@@ -412,7 +423,9 @@ export function startMissionPage({
     playback = null;
     show = { kind: 'boundary' };
     cursor = 0;
-    const reply = await client.cancel();
+    const answer = client.cancel();
+    if (!client.state.selected) asked++;
+    const reply = await answer;
     invalidate();
     return reply;
   }
@@ -432,6 +445,7 @@ export function startMissionPage({
   async function open(action, done) {
     playback = null;
     await action();
+    asked++;
     show = { kind: 'boundary' };
     cursor = 0;
     notice(done());
@@ -507,7 +521,11 @@ export function startMissionPage({
     ui.canvas.addEventListener('pointermove', (event) => {
       if (!drag) return;
       yaw -= (event.clientX - drag.x) * 0.008;
-      pitch += (event.clientY - drag.y) * 0.008;
+      // Kept inside the camera's limit, as the zoom is, so a drag back from it turns at once.
+      pitch = Math.max(
+        -PITCH_LIMIT,
+        Math.min(PITCH_LIMIT, pitch + (event.clientY - drag.y) * 0.008),
+      );
       drag = { x: event.clientX, y: event.clientY };
       stale = true;
       invalidate();
@@ -525,6 +543,17 @@ export function startMissionPage({
       { passive: false },
     );
   }
+
+  /** Stop drawing and release the Worker and the view. A second call waits on the first. */
+  const close = () =>
+    (closing ??= (async () => {
+      closed = true;
+      playback = null;
+      if (handle !== null) cancelFrame(handle);
+      handle = null;
+      client?.close();
+      await view?.close();
+    })());
 
   async function start() {
     bind();
@@ -545,7 +574,9 @@ export function startMissionPage({
         .then(() =>
           openView(ui.canvas, {
             onPaint() {},
-            onError: (message) => notice(`The 3D view stopped: ${message}`, true),
+            onError(message) {
+              if (!closed) notice(`The 3D view stopped: ${message}`, true);
+            },
           }),
         )
         .then(
@@ -556,6 +587,8 @@ export function startMissionPage({
             invalidate();
           },
           (error) => {
+            // A page that has closed or failed to start keeps what it last said.
+            if (closed) return;
             // Without the view its key and its gestures describe nothing on the page.
             ui.canvas.hidden = true;
             ui.viewKey.hidden = true;
@@ -566,6 +599,9 @@ export function startMissionPage({
       await viewing;
       return true;
     } catch (error) {
+      // Nothing plays, so the Worker and the view are released, and no frame or view that
+      // settles later replaces the reason given here.
+      await close().catch(() => {});
       ui.status.textContent = 'Unavailable';
       notice(text(error), true);
       return false;
@@ -574,7 +610,8 @@ export function startMissionPage({
   const ready = start();
 
   return Object.freeze({
-    /** Whether the mission started. A hold or a Worker that fails to load resolves false. */
+    /** Whether the mission started. A hold, a Worker that fails to load or a mission that
+     * fails to open resolves false, and the page then holds no Worker and no view. */
     ready,
     get client() {
       return client;
@@ -595,14 +632,6 @@ export function startMissionPage({
       stale = true;
       invalidate();
     },
-    async close() {
-      if (closed) return;
-      closed = true;
-      playback = null;
-      if (handle !== null) cancelFrame(handle);
-      handle = null;
-      client?.close();
-      await view?.close();
-    },
+    close,
   });
 }

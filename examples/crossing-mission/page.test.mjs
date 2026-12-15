@@ -223,8 +223,9 @@ const forecastOf = (bench, generation, order, requestId) =>
   bench.host.handle({ kind: 'forecast', generation, order, requestId });
 
 /** Something shaped like the page's module Worker, with the host running in this thread.
- * Messages are structured-cloned each way and delivered in a later turn, as a Worker's are. */
-function fakeWorker({ manual = false } = {}) {
+ * Messages are structured-cloned each way and delivered in a later turn, as a Worker's are.
+ * `broken` is the reason no mission can be opened in it. */
+function fakeWorker({ manual = false, broken = null } = {}) {
   const log = { cancelled: [], fail: null },
     tasks = [];
   let terminated = false;
@@ -246,7 +247,10 @@ function fakeWorker({ manual = false } = {}) {
     setImmediate(() => !terminated && worker.onmessage?.({ data }));
   };
   const host = createMissionHost({
-    createMission: (save) => createStubMission(save, log),
+    createMission(save) {
+      if (broken) throw Error(broken);
+      return createStubMission(save, log);
+    },
     briefing,
     ranking: LIKELY_FIRST,
     turnTicks: TURN,
@@ -1163,34 +1167,44 @@ function countWrites(node) {
 }
 
 /** The page over the real markup, a stand-in Worker and a view that records what it is shown.
- * With `manual`, the Worker's slices run only when the check takes them from `workers[0].tasks`. */
-function openPage({ hold = null, view = true, manual = false } = {}) {
+ * With `manual`, the Worker's slices run only when the check takes them from `workers[0].tasks`.
+ * `broken` is the reason the Worker can open no mission. `view` is false where no view can
+ * open, or a function that is handed `makeView` and returns the promise the page waits on. */
+function openPage({ hold = null, view = true, manual = false, broken = null } = {}) {
   const document = createFakeDocument(
     readFileSync(new URL('./index.html', import.meta.url), 'utf8'),
   );
   const frames = [],
     presented = [],
     downloads = [],
-    workers = [];
+    workers = [],
+    views = [];
   const clock = { ms: 0 };
+  const makeView = () => {
+    const opened = {
+      closed: false,
+      present: (scene, camera) => presented.push({ scene, camera }),
+      close: async () => void (opened.closed = true),
+    };
+    views.push(opened);
+    return opened;
+  };
   const app = startMissionPage({
     document,
     async checkHold() {
       if (hold) throw Error(hold);
     },
     createWorker() {
-      const fake = fakeWorker({ manual });
+      const fake = fakeWorker({ manual, broken });
       workers.push(fake);
       return fake.worker;
     },
     async openView(canvas, options) {
       assert.equal(canvas, document.getElementById('world'));
       assert.equal(typeof options.onError, 'function');
+      if (typeof view === 'function') return view(makeView);
       if (!view) throw Error('This browser has no WebGPU.');
-      return {
-        present: (scene, camera) => presented.push({ scene, camera }),
-        close: async () => {},
-      };
+      return makeView();
     },
     layout: LAYOUT,
     orbitCamera: (yaw, pitch, zoom, bounds) => ({ yaw, pitch, zoom, bounds }),
@@ -1211,6 +1225,7 @@ function openPage({ hold = null, view = true, manual = false } = {}) {
     presented,
     downloads,
     workers,
+    views,
     text: (id) => textOf(at(id)),
     order: (name) => at('orders').children.find((node) => node.dataset.order === name),
     /** Let the stand-in Worker answer, then draw as the next animation frame would. */
@@ -1503,6 +1518,131 @@ test('the page plays as text when the view cannot open', async () => {
   await assert.rejects(page.app.choose('hold'), /not waiting for an order/);
   await assert.rejects(page.app.load('{'), /^Error: Save rejected: Save file is not valid JSON\./);
   await page.app.close();
+});
+
+test('a mission that cannot open releases what it started and keeps its reason', async (t) => {
+  const reason = 'The mission could not be built.';
+  const cases = [
+    ['the view had opened', null],
+    ['the view opens afterwards', 'opens'],
+    ['the view gives up afterwards', 'fails'],
+  ];
+  for (const [name, late] of cases)
+    await t.test(name, async () => {
+      let settleView = () => {};
+      const page = openPage({
+        broken: reason,
+        ...(late && {
+          view: (makeView) =>
+            new Promise((resolve, reject) => {
+              settleView = () =>
+                late === 'opens'
+                  ? resolve(makeView())
+                  : reject(Error('This browser has no WebGPU.'));
+            }),
+        }),
+      });
+      assert.equal(await page.app.ready, false);
+      // A frame asked for while the mission was opening is still due.
+      settleView();
+      await page.settle();
+      assert.equal(page.text('notice'), reason);
+      assert.equal(page.at('notice').className, 'notice rejected');
+      assert.equal(page.text('status'), 'Unavailable');
+      assert.ok(page.workers[0].terminated(), 'the Worker is not left running');
+      assert.equal(page.views.length, late === 'fails' ? 0 : 1);
+      assert.ok(
+        page.views.every((opened) => opened.closed),
+        'no view is left open',
+      );
+      assert.equal(page.presented.length, 0);
+      assert.ok(
+        page.at('save').disabled && page.at('load').disabled && page.at('restart').disabled,
+      );
+      await page.app.close();
+    });
+});
+
+test('a forecast that fails is reported while its order is the one chosen', async () => {
+  const page = openPage({ manual: true });
+  assert.equal(await page.app.ready, true);
+  const state = () => page.app.client.state,
+    { tasks, log } = page.workers[0];
+  const slices = async (count) => {
+    for (let i = 0; i < count; i++) {
+      await until(() => tasks.length === 1, 'the next slice to be scheduled');
+      tasks.shift()();
+    }
+    await page.settle();
+  };
+  const card = () => textOf(page.order('cross'));
+  await page.settle();
+  // The stand-in fails on the advance after its second tick: the fifth slice.
+  log.fail = 'cross';
+  page.order('cross').click();
+  await page.settle();
+  await slices(5);
+  assert.equal(state().phase, 'choosing');
+  assert.equal(page.text('notice'), 'The forecast failed: Stub physics failed.');
+  assert.equal(page.at('notice').className, 'notice rejected');
+  assert.match(card(), /Forecast failed; choose it to try again$/);
+
+  // Chosen again, it starts over. This time the player chooses another order after the
+  // forecast has failed in the Worker and before the page hears of it.
+  page.order('cross').click();
+  await page.settle();
+  assert.equal(page.text('notice'), '');
+  await slices(4);
+  assert.match(card(), /Forecasting: tick 2 of 4$/);
+  await until(() => tasks.length === 1, 'the failing slice to be scheduled');
+  tasks.shift()();
+  page.order('hold').click();
+  await page.settle(
+    () => state().menu.find((item) => item.order === 'cross').state === 'failed',
+    'the failure to reach the page',
+  );
+  await page.settle();
+  assert.equal(state().selected.order, 'hold');
+  assert.equal(page.text('status'), 'Forecasting Hold…');
+  assert.equal(page.text('notice'), '', 'the notice belongs to the order now chosen');
+  assert.match(card(), /Forecast failed; choose it to try again$/);
+  await page.app.close();
+});
+
+test('a drag past the pitch limit turns back at once', async () => {
+  const page = openPage();
+  assert.equal(await page.app.ready, true);
+  await page.settle();
+  const world = page.at('world');
+  /** Move the pressed pointer to height `y`; the pitch the view is then shown at. */
+  const dragTo = (y) => {
+    world.dispatch('pointermove', { clientX: 0, clientY: y });
+    page.draw();
+    return page.presented.at(-1).camera.pitch;
+  };
+  const near = (value, expected) => Math.abs(value - expected) < 1e-9;
+  world.dispatch('pointerdown', { clientX: 0, clientY: 0, pointerId: 1 });
+  assert.equal(dragTo(1000), 1.35, 'the pitch stops at the limit');
+  assert.ok(near(dragTo(990), 1.27), 'ten pixels back turn the view by ten pixels');
+  assert.equal(dragTo(-2000), -1.35);
+  assert.ok(near(dragTo(-1990), -1.27));
+  world.dispatch('pointerup');
+  await page.app.close();
+});
+
+test('the save picker stays within reach of the keyboard', () => {
+  const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+  const input = /<input\b[^>]*\bid="load"[^>]*>/.exec(read('./index.html'))[0],
+    css = read('./style.css'),
+    rule = /\.file input\s*\{([^}]*)\}/.exec(css)[1];
+  // An input that is not displayed, or is taken out of the tab order, cannot be focused.
+  assert.doesNotMatch(input, /\bhidden\b|tabindex="-/);
+  assert.doesNotMatch(rule, /display:\s*none|visibility:\s*hidden/);
+  assert.match(
+    css,
+    /\.file:has\(input:focus-visible\)\s*\{[^}]*\boutline:/,
+    'its label shows the focus',
+  );
 });
 
 test('a running forecast counts its ticks outside the live regions', async () => {
