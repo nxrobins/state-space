@@ -1,25 +1,16 @@
-import { beforeAll, expect, test } from 'vitest';
-import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
-import { seedThermalParcel3D } from './thermal.js';
-import { createMultiphysicsSnapshot3D, multiphysicsInventory3D } from './model.js';
+import { expect, test } from 'vitest';
+import { batterySource } from '../../test-support/multiphysics-cases.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { worldFixtures } from '../../test-support/multiphysics-scenes.js';
+import { multiphysicsInventory3D } from './model.js';
 import { createMultiphysicsWorld3D } from './world.js';
-let profiles: MultiphysicsProfiles3D;
-beforeAll(async () => {
-  profiles = await createMultiphysicsProfiles3D();
-});
+
+const fixtures = worldFixtures();
+
 const make = () =>
   createMultiphysicsWorld3D(
-    profiles,
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: [
-        seedThermalParcel3D(profiles, {
-          id: 'a',
-          material: 'copper',
-          owner: 'start',
-          center: [0, 3, 0],
-        }),
-      ],
-    }),
+    fixtures.profiles,
+    fixtures.snapshot([fixtures.parcel('a', 'copper', 'start', [0, 3, 0])]),
   );
 test('preview remains private, supports bounded work, and commits exactly once at its revision', () => {
   const world = make(),
@@ -32,6 +23,7 @@ test('preview remains private, supports bounded work, and commits exactly once a
   const expected = preview.result();
   expect(expected.snapshot.tick).toBe(2);
   const result = world.commit(preview);
+  recordComparison('scene-preview', [original, expected, result]);
   expect(result.revision).toBe(1);
   expect(world.snapshot()).toEqual(expected.snapshot);
   expect(() => world.commit(preview)).toThrow(/stale/);
@@ -88,18 +80,8 @@ test('a center impulse edits only translation and accounts for the work and mome
 test('invalid impulse batches are atomic and legacy worlds retain their original rejection', () => {
   const world = make(),
     kick = { kind: 'impulse' as const, id: 'a', impulse: [1, 0, 0] as const };
-  const b = seedThermalParcel3D(profiles, {
-    id: 'b',
-    material: 'copper',
-    owner: 'other',
-    center: [1, 3, 0],
-  });
-  const water = seedThermalParcel3D(profiles, {
-    id: 'liquid',
-    material: 'water',
-    owner: 'other',
-    center: [4, 3, 0],
-  });
+  const b = fixtures.parcel('b', 'copper', 'other', [1, 3, 0]);
+  const water = fixtures.parcel('liquid', 'water', 'other', [4, 3, 0]);
   for (const command of [
     { ...kick, id: 'missing' },
     { ...kick, id: 'liquid' },
@@ -109,8 +91,8 @@ test('invalid impulse batches are atomic and legacy worlds retain their original
     { ...kick, extra: true },
   ]) {
     const testWorld = createMultiphysicsWorld3D(
-      profiles,
-      createMultiphysicsSnapshot3D(profiles, { parcels: [...world.snapshot().parcels, water] }),
+      fixtures.profiles,
+      fixtures.snapshot([...world.snapshot().parcels, water]),
     );
     const initial = testWorld.snapshot();
     expect(() => testWorld.prepare([kick, command], 0)).toThrow();
@@ -121,15 +103,12 @@ test('invalid impulse batches are atomic and legacy worlds retain their original
     { anchors: ['a'] },
     { bonds: [{ a: 'a', b: 'b', strength: 500, restLength: 1 }] },
   ]) {
-    const s = createMultiphysicsSnapshot3D(profiles, {
-      parcels: [...world.snapshot().parcels, b],
-      ...fixed,
-    });
-    const fixedWorld = createMultiphysicsWorld3D(profiles, s);
+    const s = fixtures.snapshot([...world.snapshot().parcels, b], { ...fixed });
+    const fixedWorld = createMultiphysicsWorld3D(fixtures.profiles, s);
     expect(() => fixedWorld.edit([kick])).toThrow(/free solid/);
     expect(fixedWorld.snapshot()).toEqual(s);
   }
-  const legacy = createMultiphysicsWorld3D(profiles, {
+  const legacy = createMultiphysicsWorld3D(fixtures.profiles, {
     ...world.snapshot(),
     rules: 'multiphysics-world-1',
   });
@@ -178,37 +157,21 @@ test('edits and restore invalidate old previews while JSON continuation stays ex
   const second = world.prepare([], 2);
   while (second.progress().status === 'running') second.advance(256);
   expect(second.result()).toEqual(first.result());
+  recordComparison('scene-restart', [saved, second.result()]);
 });
 test('removing a battery terminal retains core energy and starts bounded failed discharge', () => {
   const parcels = ['positive', 'core', 'negative'].map((id, i) =>
-    seedThermalParcel3D(profiles, {
-      id,
-      material: id === 'core' ? 'ceramic' : 'copper',
-      owner: 'source',
-      center: [i, 0, 0],
-    }),
+    fixtures.parcel(id, id === 'core' ? 'ceramic' : 'copper', 'source', [i, 0, 0]),
   );
   const world = createMultiphysicsWorld3D(
-    profiles,
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels,
+    fixtures.profiles,
+    fixtures.snapshot(parcels, {
       settings: { gravity: [0, 0, 0] },
       bonds: [
         { a: 'positive', b: 'core', strength: 1000, restLength: 1 },
         { a: 'core', b: 'negative', strength: 1000, restLength: 1 },
       ],
-      battery: {
-        id: 'battery',
-        positive: 'positive',
-        negative: 'negative',
-        cores: [{ id: 'core', energyQ: 100, energyFractionQ: 0 }],
-        emf: 12,
-        internalResistance: 1,
-        failureRateQPerSecond: 3,
-        failureTemperature: 180,
-        failed: false,
-        drawRemainderUnits: 0,
-      },
+      battery: batterySource('battery', 1, [{ id: 'core', energyQ: 100, energyFractionQ: 0 }]),
     }),
   );
   world.edit([{ kind: 'remove', ids: ['positive'] }]);
@@ -217,6 +180,7 @@ test('removing a battery terminal retains core energy and starts bounded failed 
   const preview = world.prepare([], 1);
   while (preview.progress().status === 'running') preview.advance();
   const committed = world.commit(preview).result;
+  recordComparison('scene-terminal', committed);
   expect(committed.ticks[0].battery?.sourceCurrent).toBe(0);
   expect(Number(committed.ticks[0].battery?.drawnUnits)).toBeGreaterThan(0);
   expect(committed.snapshot.battery?.cores[0].energyQ).toBeLessThan(100);

@@ -63,6 +63,17 @@ jobs:
         run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 30 -- .venv/bin/python -B -m unittest tests.test_evidence_archive -v
       - name: Installed CPU package client
         run: uv run python -m scripts.verify_packages
+      - name: Reactive continuation from the installed tarball
+        run: |
+          client=$(mktemp -d)
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$client" "$PWD"/dist/packages/*.tgz
+          cp scripts/check_reactive_materials_sdk.mjs "$client/"
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --input-type=module -e '
+            const { checkReactiveMaterialsSdk } = await import(process.argv[1]);
+            console.log(JSON.stringify(await checkReactiveMaterialsSdk()));
+          ' "$client/check_reactive_materials_sdk.mjs"
+      - name: Built tactical and reactive SDK checks
+        run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node scripts/check_tactical_session_sdk.mjs
       - name: Optional evolution client (offline)
         run: uv run --locked --extra evolution python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m unittest tests.test_evolution_client -v
       - name: Floor interpreter import check

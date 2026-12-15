@@ -1,4 +1,5 @@
 /** One-way body reconciliation from observed material paths; no physical stepping. */
+import { assertRecordFields } from '../../portable-data.js';
 import { PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 import {
   gameplayGeometrySource3D,
@@ -118,17 +119,7 @@ function sweep(
   return { time: reduce(enter), normal };
 }
 function contactLimit(options: TerrainMotionOptions3D): number {
-  if (
-    !options ||
-    typeof options !== 'object' ||
-    Array.isArray(options) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(options)) ||
-    Reflect.ownKeys(options).some((k) => k !== 'maxContacts') ||
-    Object.values(Object.getOwnPropertyDescriptors(options)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid terrain motion options.');
+  assertRecordFields(options, [], ['maxContacts'], 'Invalid terrain motion options.');
   const n =
     Object.hasOwn(options, 'maxContacts') && options.maxContacts !== undefined
       ? options.maxContacts

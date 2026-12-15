@@ -13,6 +13,7 @@ import {
   STARTING_STOCKS,
 } from './constants';
 import { activeMoveDamping, rectIntersectionCenter } from '../combatFeel';
+import { emptyActions } from '../input/actions';
 import { createBufferedInput, resolveCommandCandidate } from '../input/commandResolver';
 import { createRuntimeStats, noteMoveDenial } from '../ops';
 import { BOOST_MATERIALS, cpuOpponentFor, FIGHTER_SPECS } from './fighters';
@@ -29,7 +30,6 @@ import {
   tickMaterialLifetimes,
   worldBoundsExceeded,
   worldToCell,
-  gridIndex,
   inGrid,
 } from './grid';
 import { resolveMaterialCombos } from './materialCombos';
@@ -37,7 +37,6 @@ import { moveForCommand } from './moves';
 import { randomInt } from './rng';
 import type {
   ActionState,
-  ActiveHitbox,
   BattleState,
   BufferedInput,
   CombatImpact,
@@ -137,22 +136,7 @@ const CPU_TEMPERAMENTS: Record<FighterSpecId, CpuTemperament> = {
   },
 };
 
-export const EMPTY_ACTIONS: ActionState = {
-  left: false,
-  right: false,
-  up: false,
-  down: false,
-  dash: false,
-  block: false,
-  attack: false,
-  special: false,
-  shield: false,
-  grab: false,
-  basic: false,
-  special1: false,
-  special2: false,
-  special3: false,
-};
+export const EMPTY_ACTIONS: ActionState = emptyActions();
 
 interface CreateBattleStateOptions {
   matchId?: string;

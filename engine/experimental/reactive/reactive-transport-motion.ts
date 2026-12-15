@@ -1,8 +1,7 @@
 /** Disposable command paths, bound only after a complete transport job commits. */
 import { PHASE, PHASE_SHIFT } from '../../generated/materials.js';
-import { reactiveFields3D, reactiveInteger3D } from './reactive-registry.js';
+import { movementBoundary3D, commandObservations3D } from './reactive-motion.js';
 import {
-  reactiveGeometrySource3D,
   type ReactiveGameplayGeometry3D,
   type ReactiveGeometryStamp3D,
 } from './reactive-geometry.js';
@@ -39,28 +38,15 @@ export type ReactiveTransportMovement3D = {
   to: Readonly<ReactiveGeometryStamp3D>;
   paths: ReactiveTransportPaths3D;
 };
-const sources = new WeakMap<
-  ReactiveTransportMovement3D,
-  {
-    before: object;
-    after: object;
-    from: Readonly<ReactiveGeometryStamp3D>;
-    to: Readonly<ReactiveGeometryStamp3D>;
-    paths: ReactiveTransportPaths3D;
-  }
->();
+const observations = commandObservations3D<ReactiveTransportPaths3D>(
+  'transport',
+  REACTIVE_TRANSPORT_MOTION_LIMITS_3D,
+);
 export function reactiveTransportMovementSource3D(value: ReactiveTransportMovement3D) {
-  const source = sources.get(value);
-  if (!source) throw Error('Expected a live reactive transport observation.');
-  return source;
+  return observations.read(value);
 }
 export function readReactiveTransportCapture3D(raw: ReactiveTransportCaptureOptions3D) {
-  reactiveFields3D(raw, [], ['maxEntries']);
-  return {
-    maxEntries: Object.hasOwn(raw, 'maxEntries')
-      ? reactiveInteger3D(raw.maxEntries, 0, REACTIVE_TRANSPORT_MOTION_LIMITS_3D.entries)
-      : REACTIVE_TRANSPORT_MOTION_LIMITS_3D.defaultEntries,
-  };
+  return observations.capture(raw);
 }
 /** Internal coordinator: the receipt is a completed job result, not a proposed path. */
 export function createReactiveTransportMovementAccess3D(
@@ -69,22 +55,9 @@ export function createReactiveTransportMovementAccess3D(
   receipt: ReactiveMaterialTransportReceipt3D,
   options: { maxEntries: number } | null,
 ): () => ReactiveTransportMovement3D {
-  const a = reactiveGeometrySource3D(before),
-    b = reactiveGeometrySource3D(after),
-    from = before.stamp,
-    to = after.stamp;
+  const boundary = movementBoundary3D(before, after, 'transport');
+  const { a, b, from } = boundary;
   if (
-    from.kind !== 'preview' ||
-    to.kind !== 'preview' ||
-    from.domain !== to.domain ||
-    from.tick !== to.tick ||
-    from.branchId !== to.branchId ||
-    from.completedCommands + 1 !== to.completedCommands ||
-    from.completedTicks !== to.completedTicks ||
-    from.horizonTicks !== to.horizonTicks ||
-    JSON.stringify(from.base) !== JSON.stringify(to.base) ||
-    from.worldRulesVersion !== to.worldRulesVersion ||
-    a.shape.some((v, i) => v !== b.shape[i]) ||
     receipt.rulesVersion !== REACTIVE_TRANSPORT_RULES_3D ||
     receipt.materialTick !== from.tick ||
     receipt.externalEnergyQ !== '0' ||
@@ -164,16 +137,10 @@ export function createReactiveTransportMovementAccess3D(
     )
       throw Error('Reactive transport paths differ from committed material history.');
   }
-  const source = { before: a.token, after: b.token, from, to, paths };
-  return () => {
-    const value: ReactiveTransportMovement3D = {
-      rulesVersion: REACTIVE_TRANSPORT_MOTION_RULES_3D,
-      scope: 'reactive-transport-domain',
-      from,
-      to,
-      paths: structuredClone(paths),
-    };
-    sources.set(value, source);
-    return value;
-  };
+  return observations.bind(
+    boundary,
+    REACTIVE_TRANSPORT_MOTION_RULES_3D,
+    'reactive-transport-domain',
+    paths,
+  );
 }

@@ -1,10 +1,12 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { twoStepsX } from '../../test-support/translation-routes.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny speculative gameplay over exact reactive kernels; old runtime remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
@@ -29,9 +31,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
 type Game = {
   ap: number;
@@ -42,27 +42,24 @@ type Game = {
 const game = (): Game => ({ ap: 2, turn: 0, rng: 1, units: [{ id: 'earth', x: 1, y: 1, z: 0 }] });
 const p = { x: 0, y: 0, z: 0 },
   shape = { width: 3, height: 3, depth: 1 };
-const place = (
-  x = 0,
-  y = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z: 0, material, thermal });
+const place = (x = 0, y = 0, material: number = MAT.STONE, thermal = 70) =>
+  fixtures.place(x, y, 0, material, thermal);
 function initial(
   edits: ReactiveMaterialEdit3D[] = [place()],
   tick = 0,
   reservoirEdits: ReactiveMaterialEdit3D[] = [],
 ): ReactiveSessionInitial3D<Game> {
-  const a = world(r, edit(r, block(r, shape), edits).block, tick),
-    b = world(r, edit(r, block(r, shape), reservoirEdits).block, tick);
+  const a = fixtures.world(r, shape, edits, tick),
+    b = fixtures.world(r, shape, reservoirEdits, tick);
   expect(a.block.packedCells.length + b.block.packedCells.length).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'mission',
-    gameRulesVersion: 'ability-1',
-    domains: domains(r, a, [{ id: 'flask', world: b }]),
-    game: game(),
-  };
+  return fixtures.sessionInput(
+    'mission',
+    'ability-1',
+    domains(r, a, [{ id: 'flask', world: b }]),
+    game(),
+  );
 }
+const originEnergy = (energyQ: number) => fixtures.worldEdit({ ...p, kind: 'energy', energyQ });
 const valid = (s: ReactiveSessionSnapshot3D<Game>) =>
   Number.isInteger(s.game.ap) &&
   s.game.ap >= 0 &&
@@ -71,26 +68,15 @@ const valid = (s: ReactiveSessionSnapshot3D<Game>) =>
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
   create(r, input, { validateGame: valid, ...policy });
 function finish(b: ReactiveBranch3D<Game>, budget = 7) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 50000) throw Error('Tiny preview exceeded its work bound.');
-    b.advance(budget);
-  }
-  return b.inspect();
+  return fixtures.finishBranch(b, budget, 50000, 'Tiny preview exceeded its work bound.').inspect();
 }
 const spend = (ap = 1): ReactiveSessionCommand3D<Game> => ({
   kind: 'game',
   game: { ...game(), ap },
 });
-const transfer = (): ReactiveSessionCommand3D<Game> => ({
-  kind: 'transfer',
-  request: { from: null, to: 'flask', cells: [[0, 0, 0]], offset: [0, 0, 0] },
-});
-const move = (path: [number, number, number][] = [[1, 0, 0]]): ReactiveSessionCommand3D<Game> => ({
-  kind: 'translate',
-  domain: null,
-  request: { cells: [[0, 0, 0]], path },
-});
+const transfer = (): ReactiveSessionCommand3D<Game> => fixtures.storeInFlask([[0, 0, 0]]);
+const move = (path: [number, number, number][] = [[1, 0, 0]]): ReactiveSessionCommand3D<Game> =>
+  fixtures.worldTranslation({ cells: [[0, 0, 0]], path });
 const nextGame = ({ game: g }: { game: Game }): Game => ({
   ...g,
   turn: g.turn + 1,
@@ -101,8 +87,7 @@ const complete = (
   horizon = 0,
   commands: ReactiveSessionCommand3D<Game>[] = [],
 ) => {
-  const b = s.branch({ horizonTicks: horizon });
-  for (const c of commands) b.enqueue(c);
+  const b = fixtures.stage(s, horizon, ...commands);
   finish(b);
   return s.commit(b);
 };
@@ -124,13 +109,8 @@ describe('atomic reactive ability previews', () => {
   test('a zero-horizon paid edit publishes game terrain and energy accounting together', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ ...p, kind: 'energy', energyQ: before.domains.world.block.energyQ[0] + 17 }],
-    });
+      b = fixtures.stage(s, 0, spend());
+    b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 17));
     const preview = finish(b);
     expect(s.snapshot()).toEqual(before);
     expect(preview.state.game.ap).toBe(1);
@@ -149,24 +129,14 @@ describe('atomic reactive ability previews', () => {
         { ...p, kind: 'integrity', integrity: 73 },
       ]),
       s = session(input),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
+      b = fixtures.stage(s, 2, spend());
+    b.enqueue(
+      fixtures.worldTranslation({
+        cells: fixtures.cellsOnX(0, 1),
         path: [[0, 1, 0]],
-      },
-    });
-    b.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'lift', expiresAtTick: 2, cells: [[0, 1, 0]] },
-    });
+      }),
+    );
+    b.enqueue(fixtures.worldHold({ id: 'lift', expiresAtTick: 2, cells: [[0, 1, 0]] }));
     const preview = finish(b);
     expect(preview.progress.completedTicks).toBe(2);
     expect(preview.state.domains.world.block.structure[3]).toBe(73 | BONDS_3D[1]);
@@ -180,9 +150,7 @@ describe('atomic reactive ability previews', () => {
   test('preview physics equals direct domain execution with the same ordered intervention and ticks', () => {
     const input = initial([place(0, 0, MAT.WATER, 40)]),
       s = session(input, { reduceTick: nextGame }),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 2, spend(), transfer());
     const preview = finish(b, 1),
       direct = domainOwner(r, input.domains.world, input.domains.reservoirs),
       request = transfer();
@@ -201,6 +169,7 @@ describe('atomic reactive ability previews', () => {
       direct.commitTick(j);
       g = nextGame({ game: g });
     }
+    recordComparison('session-budget-one', preview);
     expect(preview.state.domains).toEqual(direct.snapshot());
     expect(preview.state.game).toEqual(g);
     expect(preview.base).toEqual(s.revision);
@@ -225,12 +194,7 @@ describe('atomic reactive ability previews', () => {
     const input = { ...initial(), domains: domains(r, a, initial().domains.reservoirs) },
       s = session(input),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'transfer',
-      request: { from: null, to: 'flask', cells: [[0, 1, 0]], offset: [0, -1, 0] },
-    });
+      b = fixtures.stage(s, 1, spend(), fixtures.storeInFlask([[0, 1, 0]], [0, -1, 0]));
     finish(b);
     const last = b.lastBoundary();
     expect(last?.kind).toBe('tick');
@@ -249,23 +213,8 @@ describe('atomic reactive ability previews', () => {
       kind: 'game',
       game: { ...game(), ap: 0, units: [{ id: 'earth', x: 2, y: 1, z: 0 }] },
     });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [{ ...p, kind: 'energy', energyQ: before.domains.world.block.energyQ[0] + 9 }],
-    });
-    b.enqueue({
-      kind: 'transfer',
-      request: {
-        from: null,
-        to: 'flask',
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-        offset: [0, 0, 0],
-      },
-    });
+    b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 9));
+    b.enqueue(fixtures.storePair());
     b.advance(1);
     b.advance(1);
     b.advance(1);
@@ -280,30 +229,17 @@ describe('atomic reactive ability previews', () => {
   test('a late translation collision discards an earlier anchor release and game cost', () => {
     const s = session(initial([place(), place(2), { ...p, kind: 'anchor', anchored: true }])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend(0));
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        cells: [[0, 0, 0]],
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
-        anchors: 'release',
-      },
-    });
-    expect(() => finish(b)).toThrow(/obstructed/);
-    expect(s.snapshot()).toEqual(before);
+      b = fixtures.stage(s, 0, spend(0));
+    b.enqueue(
+      fixtures.worldTranslation({ cells: [[0, 0, 0]], path: twoStepsX(), anchors: 'release' }),
+    );
+    expectRollback(s, before, () => finish(b), /obstructed/);
     expect(s.snapshot().domains.world.block.structure[0] & ANCHOR_3D).toBe(ANCHOR_3D);
   });
   test('a late invalid edit batch rejects the whole paid command sequence', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
-    b.enqueue({ kind: 'edit', domain: null, edits: [place(1), place(99)] });
+      b = fixtures.stage(s, 0, spend(), fixtures.worldEdit(place(1), place(99)));
     expect(() => finish(b)).toThrow();
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -317,6 +253,7 @@ describe('atomic reactive ability previews', () => {
     expect(bad.progress().status).toBe('failed');
     finish(sibling);
     s.commit(sibling);
+    recordComparison('session-failed-sibling', [bad.progress(), s.snapshot()]);
     expect(s.snapshot().game.ap).toBe(2);
   });
   test('the first advance seals preparation without destroying a valid candidate on a later enqueue', () => {
@@ -363,9 +300,7 @@ describe('atomic reactive ability previews', () => {
     expect(s.snapshot().game.turn).toBe(0);
   });
   test('latest-boundary sequence advances per complete command and tick without retaining a history list', () => {
-    const b = session().branch({ horizonTicks: 2 });
-    b.enqueue(spend());
-    b.enqueue({ kind: 'edit', domain: null, edits: [] });
+    const b = fixtures.stage(session(), 2, spend(), fixtures.worldEdit());
     expect(b.lastBoundary()).toBeNull();
     b.advance();
     expect(b.lastBoundary()).toMatchObject({
@@ -383,20 +318,7 @@ describe('atomic reactive ability previews', () => {
   test('discarding a partially executed transfer releases the entire private transaction', () => {
     const s = session(initial([place(), place(1)])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'transfer',
-      request: {
-        from: null,
-        to: 'flask',
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-        offset: [0, 0, 0],
-      },
-    });
+      b = fixtures.stage(s, 0, spend(), fixtures.storePair());
     b.advance(1);
     b.advance(1);
     b.advance(1);
@@ -418,8 +340,7 @@ describe('atomic reactive ability previews', () => {
   test('discarding a ready candidate spends nothing and frees branch capacity', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 2, spend());
     finish(b);
     b.discard();
     expect(s.snapshot()).toEqual(before);
@@ -493,8 +414,7 @@ describe('atomic reactive ability previews', () => {
   });
   test('an incomplete commit rejects without discarding the candidate', () => {
     const s = session(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 1, spend());
     expect(() => s.commit(b)).toThrow(/ready/);
     finish(b);
     s.commit(b);
@@ -519,9 +439,7 @@ describe('atomic reactive ability previews', () => {
         },
       }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 3 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 3, spend(), transfer());
     expect(() => finish(b)).toThrow(/application failure/);
     expect(count).toBe(2);
     expect(s.snapshot()).toEqual(before);
@@ -550,16 +468,13 @@ describe('atomic reactive ability previews', () => {
     const s = session(initial(), { reduceTick: (context) => ({ ...context.game, ap: NaN }) }),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
-    expect(() => finish(b)).toThrow(/finite/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(b), /finite/);
   });
   test('final game-policy rejection rolls back all commands and the simulated horizon', () => {
     const reducer = vi.fn(nextGame),
       s = session(initial(), { reduceTick: reducer }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend(-1));
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 2, spend(-1), transfer());
     expect(() => finish(b)).toThrow(/policy rejected/);
     expect(reducer).toHaveBeenCalledTimes(2);
     expect(s.snapshot()).toEqual(before);
@@ -574,8 +489,7 @@ describe('atomic reactive ability previews', () => {
     finish(a);
     finish(b);
     accept = false;
-    expect(() => s.commit(a)).toThrow(/policy rejected/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commit(a), /policy rejected/);
     expect(b.progress().status).toBe('ready');
     accept = true;
     s.commit(b);
@@ -641,28 +555,15 @@ describe('atomic reactive ability previews', () => {
       },
     });
     const before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 0, spend());
     armed = true;
-    expect(() => finish(b)).toThrow(/reentry/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => finish(b), /reentry/);
   });
   test('swallowed reentry while copying queued input cannot mutate the session or accept a command', () => {
     const s = session(),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
-    let tried = false;
-    const command = new Proxy(spend(), {
-      ownKeys(target) {
-        if (!tried) {
-          tried = true;
-          try {
-            s.restore(before);
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
+    const command = reenterOnKeys(spend(), () => s.restore(before));
     expect(() => b.enqueue(command)).toThrow(/reentry/);
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -743,13 +644,7 @@ describe('atomic reactive ability previews', () => {
   test('restore preserves external accounting history instead of granting a fresh energy baseline', () => {
     const s = session(),
       original = s.snapshot();
-    complete(s, 0, [
-      {
-        kind: 'edit',
-        domain: null,
-        edits: [{ ...p, kind: 'energy', energyQ: original.domains.world.block.energyQ[0] + 123 }],
-      },
-    ]);
+    complete(s, 0, [originEnergy(original.domains.world.block.energyQ[0] + 123)]);
     const saved = s.snapshot(),
       b = session();
     b.restore(JSON.parse(JSON.stringify(saved)));
@@ -797,24 +692,11 @@ describe('atomic reactive ability previews', () => {
   });
   test('held material requires an explicit queued release before a paid move', () => {
     const s = session(),
-      before = s.snapshot(),
-      bad = s.branch({ horizonTicks: 0 });
-    bad.enqueue(spend());
-    bad.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] },
-    });
-    bad.enqueue(move());
-    expect(() => finish(bad)).toThrow(/hold/);
-    expect(s.snapshot()).toEqual(before);
-    const good = s.branch({ horizonTicks: 0 });
-    good.enqueue(spend());
-    good.enqueue({
-      kind: 'hold',
-      domain: null,
-      request: { id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] },
-    });
+      before = s.snapshot();
+    const hold = () => fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] });
+    const bad = fixtures.stage(s, 0, spend(), hold(), move());
+    expectRollback(s, before, () => finish(bad), /hold/);
+    const good = fixtures.stage(s, 0, spend(), hold());
     good.enqueue({ kind: 'releaseHold', domain: null, id: 'h' });
     good.enqueue(move());
     finish(good);
@@ -824,9 +706,7 @@ describe('atomic reactive ability previews', () => {
   test('a paid storage and cooling preview freezes water with conserved matter and accounted energy', () => {
     const s = session(initial([place(0, 0, MAT.WATER, 40)])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 1, spend(), transfer());
     b.enqueue({ kind: 'edit', domain: 'flask', edits: [{ ...p, kind: 'energy', energyQ: 0 }] });
     const preview = finish(b);
     expect(

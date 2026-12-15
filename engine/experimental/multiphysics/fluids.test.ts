@@ -32,13 +32,17 @@ const parcel = (
   intrinsicAngularMomentum: [0, 0, 0],
   ...patch,
 });
+type ParticleOptions = Partial<Omit<FluidParticle3D, 'parcel'>>;
+type ParcelOptions = Partial<
+  Pick<MaterialParcel3D, 'mass' | 'velocity' | 'intrinsicAngularMomentum'>
+>;
 const particle = (
   id: string,
   center: Vec3,
-  patch: Partial<FluidParticle3D> = {},
+  { parcel: parcelPatch, ...patch }: ParticleOptions & { parcel?: ParcelOptions } = {},
 ): FluidParticle3D => {
   const value = {
-    parcel: parcel(id, center),
+    parcel: parcel(id, center, parcelPatch),
     thermalEnergy: 1,
     phase: 'gas' as const,
     restDensity: 1,
@@ -56,6 +60,21 @@ const particle = (
         : patch.thermalCurve,
   };
 };
+// The two particles have opposite x velocities, including signed zero.
+function opposedPair(vx: number, patch: ParticleOptions = {}, distance = 1) {
+  return [
+    particle('a', [0, 0, 0], { ...patch, parcel: { velocity: [vx, 0, 0] } }),
+    particle('b', [distance, 0, 0], { ...patch, parcel: { velocity: [-vx, 0, 0] } }),
+  ];
+}
+function viscous(id: string, center: Vec3, velocity: Vec3, intrinsicAngularMomentum: Vec3) {
+  return particle(id, center, {
+    thermalEnergy: 0,
+    viscosity: 8,
+    parcel: { velocity, intrinsicAngularMomentum },
+  });
+}
+
 const input = (
   particles: FluidParticle3D[],
   patch: Partial<FluidReferenceInput3D> = {},
@@ -76,6 +95,36 @@ const body = (patch: Partial<FluidBoundaryBody3D> = {}): FluidBoundaryBody3D => 
   inverseInertia: [1, 0, 0, 0, 1, 0, 0, 0, 1],
   ...patch,
 });
+function fixedBody(center: Vec3 = [1, 1, 0], id = 'body') {
+  return body({ id, center, inverseMass: 0, inverseInertia: [0, 0, 0, 0, 0, 0, 0, 0, 0] });
+}
+function atSurface(fluid: FluidParticle3D, solid = body()) {
+  return input([fluid], {
+    bodies: [solid],
+    boundaries: [{ id: 'surface', bodyId: 'body', position: [1, 0, 0], volume: 1 }],
+  });
+}
+function wallImpact(solid: FluidBoundaryBody3D, sample: Vec3, volume: number, point: Vec3) {
+  const fluid = particle('a', [0, 0, 0], {
+    phase: 'liquid',
+    volume: null,
+    parcel: { velocity: [1, 0, 0] },
+  });
+  return input([fluid], {
+    bodies: [solid],
+    boundaries: [{ id: 'sample', bodyId: 'body', position: sample, volume }],
+    contacts: [
+      {
+        id: 'contact',
+        particleId: 'a',
+        boundaryId: 'sample',
+        point,
+        normal: [-1, 0, 0],
+        impact: true,
+      },
+    ],
+  });
+}
 function closeVector(actual: Vec3, expected: Vec3, digits = 11): void {
   for (let i = 0; i < 3; i++) expect(actual[i]).toBeCloseTo(expected[i], digits);
 }
@@ -132,9 +181,7 @@ test('gas pressure pays exactly for pair mechanical work from sensible energy on
 });
 
 test('compression increases gas internal energy and excessive volume changes reject atomically', () => {
-  const a = particle('a', [0, 0, 0], { parcel: parcel('a', [0, 0, 0], { velocity: [1, 0, 0] }) });
-  const b = particle('b', [1, 0, 0], { parcel: parcel('b', [1, 0, 0], { velocity: [-1, 0, 0] }) });
-  const result = solveFluidReference3D(input([a, b]));
+  const result = solveFluidReference3D(input(opposedPair(1)));
   expect(result.energy.gasMechanicalWork).toBeLessThan(0);
   expect(result.thermalWork.every((v) => v.pressure > 0)).toBe(true);
   const energetic = input(
@@ -166,13 +213,7 @@ test('compatible gas pressure matches an independent midpoint solution and the a
     const meanPressure = (1 - expectedEnergy) / deltaVolume,
       expectedImpulse = 2 * coefficient * meanPressure;
     const initialSpeed = midpointSpeed - expectedImpulse; // 0.5 * effective inverse mass = 1.
-    const a = particle('a', [0, 0, 0], {
-      parcel: parcel('a', [0, 0, 0], { velocity: [-initialSpeed / 2, 0, 0] }),
-    });
-    const b = particle('b', [1, 0, 0], {
-      parcel: parcel('b', [1, 0, 0], { velocity: [initialSpeed / 2, 0, 0] }),
-    });
-    const result = solveFluidReference3D(input([a, b], { dt }));
+    const result = solveFluidReference3D(input(opposedPair(-initialSpeed / 2), { dt }));
     expect(result.particles[0].parcel.velocity[0]).toBeCloseTo(
       -initialSpeed / 2 - expectedImpulse,
       12,
@@ -200,17 +241,8 @@ test('a latent plateau releases enthalpy at constant sensible pressure without t
   const meanPressure = -expectedChange / (expectedVolume - 1),
     expectedImpulse = 2 * coefficient * meanPressure;
   const initialSpeed = midpointSpeed - expectedImpulse;
-  const a = particle('a', [0, 0, 0], {
-    thermalEnergy: 2,
-    thermalCurve: curve,
-    parcel: parcel('a', [0, 0, 0], { velocity: [-initialSpeed / 2, 0, 0] }),
-  });
-  const b = particle('b', [1, 0, 0], {
-    thermalEnergy: 2,
-    thermalCurve: curve,
-    parcel: parcel('b', [1, 0, 0], { velocity: [initialSpeed / 2, 0, 0] }),
-  });
-  const result = solveFluidReference3D(input([a, b]));
+  const pair = opposedPair(-initialSpeed / 2, { thermalEnergy: 2, thermalCurve: curve });
+  const result = solveFluidReference3D(input(pair));
   for (let i = 0; i < 2; i++) {
     expect(result.gasVolumes[i].volume).toBeCloseTo(expectedVolume, 13);
     expect(result.thermalWork[i].pressure).toBeCloseTo(expectedChange, 13);
@@ -222,7 +254,7 @@ test('a latent plateau releases enthalpy at constant sensible pressure without t
   expect(result.energy.gasMechanicalWork).toBeCloseTo(-2 * expectedChange, 12);
   // Changing the latent reservoir while staying on the same plateau changes no force.
   const richer = solveFluidReference3D(
-    input([a, b].map((p) => ({ ...p, thermalCurve: { ...curve, enthalpy: 6 } }))),
+    input(pair.map((p) => ({ ...p, thermalCurve: { ...curve, enthalpy: 6 } }))),
   );
   expect(richer.particles.map((p) => p.parcel.velocity)).toEqual(
     result.particles.map((p) => p.parcel.velocity),
@@ -245,18 +277,7 @@ test('pressure work crosses caloric plateau endpoints continuously in either dir
     const speed = midpointSpeed - impulse,
       curve = { enthalpy, lowOffset: 1, highOffset: 5, plateauEnergy: 2 };
     const result = solveFluidReference3D(
-      input([
-        particle('a', [0, 0, 0], {
-          thermalEnergy: 2,
-          thermalCurve: curve,
-          parcel: parcel('a', [0, 0, 0], { velocity: [-speed / 2, 0, 0] }),
-        }),
-        particle('b', [1, 0, 0], {
-          thermalEnergy: 2,
-          thermalCurve: curve,
-          parcel: parcel('b', [1, 0, 0], { velocity: [speed / 2, 0, 0] }),
-        }),
-      ]),
+      input(opposedPair(-speed / 2, { thermalEnergy: 2, thermalCurve: curve })),
     );
     expect(result.gasVolumes[0].volume).toBeCloseTo(expectedVolume, 12);
     expect(result.particles[0].thermalCurve!.enthalpy).toBeCloseTo(expectedEnthalpy, 12);
@@ -284,7 +305,7 @@ test('saved gas volume controls EOS and support, survives JSON continuation, and
     solveFluidReference3D(next),
   );
   const alteredMass = solveFluidReference3D(
-    input([particle('a', [0, 0, 0], { volume: 8, parcel: parcel('a', [0, 0, 0], { mass: 2 }) })]),
+    input([particle('a', [0, 0, 0], { volume: 8, parcel: { mass: 2 } })]),
   );
   expect(alteredMass.densities[0].density).toBe(1 / 4);
   expect(alteredMass.densities[0].pressure).toBe(isolated.densities[0].pressure);
@@ -293,24 +314,11 @@ test('saved gas volume controls EOS and support, survives JSON continuation, and
 test.each([-0.2, 0, 0.2])(
   'gas wall matches a symmetric reflected gas neighbor (speed %s)',
   (speed) => {
-    const fluid = particle('a', [0, 0, 0], {
-      parcel: parcel('a', [0, 0, 0], { velocity: [-speed, 0, 0] }),
-    });
-    const reflected = solveFluidReference3D(
-      input([
-        fluid,
-        particle('b', [1, 0, 0], { parcel: parcel('b', [1, 0, 0], { velocity: [speed, 0, 0] }) }),
-      ]),
-    );
+    const pair = opposedPair(-speed);
+    const reflected = solveFluidReference3D(input(pair));
     const wall = solveFluidReference3D(
-      input([fluid], {
-        bodies: [
-          body({
-            center: [0.5, 0, 0],
-            inverseMass: 0,
-            inverseInertia: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-          }),
-        ],
+      input([pair[0]], {
+        bodies: [fixedBody([0.5, 0, 0])],
         boundaries: [{ id: 'mirror', bodyId: 'body', position: [1, 0, 0], volume: 1 }],
       }),
     );
@@ -325,12 +333,7 @@ test.each([-0.2, 0, 0.2])(
 test('gas boundary pressure funds translation and off-center rotation and conserves total angular momentum', () => {
   const fluid = particle('a', [0, 0, 0]),
     solid = body();
-  const result = solveFluidReference3D(
-    input([fluid], {
-      bodies: [solid],
-      boundaries: [{ id: 'surface', bodyId: 'body', position: [1, 0, 0], volume: 1 }],
-    }),
-  );
+  const result = solveFluidReference3D(atSurface(fluid, solid));
   const output = result.bodies[0],
     transfer = result.boundaryTransfers[0];
   const after = parcelConservation3D(result.particles.map((p) => p.parcel));
@@ -352,19 +355,8 @@ test('gas boundary pressure funds translation and off-center rotation and conser
 
 test('liquid density and divergence constraints converge and report correction energy separately from heat', () => {
   const rho = fluidDensityKernel3D([0, 0, 0], 2).value + fluidDensityKernel3D([1, 0, 0], 2).value;
-  const a = particle('a', [0, 0, 0], {
-    phase: 'liquid',
-    volume: null,
-    restDensity: rho,
-    parcel: parcel('a', [0, 0, 0], { velocity: [1, 0, 0] }),
-  });
-  const b = particle('b', [1, 0, 0], {
-    phase: 'liquid',
-    volume: null,
-    restDensity: rho,
-    parcel: parcel('b', [1, 0, 0], { velocity: [-1, 0, 0] }),
-  });
-  const result = solveFluidReference3D(input([a, b]));
+  const pair = opposedPair(1, { phase: 'liquid', volume: null, restDensity: rho });
+  const result = solveFluidReference3D(input(pair));
   closeVector(result.particles[0].parcel.velocity, [0, 0, 0]);
   closeVector(result.particles[1].parcel.velocity, [0, 0, 0]);
   expect(result.energy.projectionKineticChange).toBeCloseTo(-1, 12);
@@ -378,7 +370,7 @@ test('liquid density and divergence constraints converge and report correction e
 
   const compressed = solveFluidReference3D(
     input(
-      [a, b].map((p) => ({
+      pair.map((p) => ({
         ...p,
         restDensity: 0.95 * rho,
         parcel: { ...p.parcel, velocity: [0, 0, 0] as Vec3 },
@@ -399,12 +391,9 @@ test('a moving rigid boundary receives the density reaction and off-center torqu
     phase: 'liquid',
     volume: null,
     restDensity: rest,
-    parcel: parcel('a', [0, 0, 0], { velocity: [1, 0, 0] }),
+    parcel: { velocity: [1, 0, 0] },
   });
-  const scene = input([fluid], {
-    bodies: [body()],
-    boundaries: [{ id: 'surface', bodyId: 'body', position: [1, 0, 0], volume: 1 }],
-  });
+  const scene = atSurface(fluid);
   const result = solveFluidReference3D(scene),
     solid = result.bodies[0],
     transfer = result.boundaryTransfers[0];
@@ -423,7 +412,7 @@ test('a moving rigid boundary receives the density reaction and off-center torqu
   closeVector(angular, [0, 0, 0]);
   const fixed = solveFluidReference3D({
     ...scene,
-    bodies: [body({ inverseMass: 0, inverseInertia: [0, 0, 0, 0, 0, 0, 0, 0, 0] })],
+    bodies: [fixedBody()],
   });
   closeVector(fixed.particles[0].parcel.velocity, [0, 0, 0]);
   closeVector(fixed.bodies[0].velocity, [0, 0, 0]);
@@ -431,22 +420,8 @@ test('a moving rigid boundary receives the density reaction and off-center torqu
 });
 
 test('viscous pair relaxation preserves orbital plus intrinsic angular momentum and turns measured loss into heat', () => {
-  const a = particle('a', [-0.5, 0, 0], {
-    thermalEnergy: 0,
-    viscosity: 8,
-    parcel: parcel('a', [-0.5, 0, 0], {
-      velocity: [0, 1, 0],
-      intrinsicAngularMomentum: [0.2, 0, 0.3],
-    }),
-  });
-  const b = particle('b', [0.5, 0, 0], {
-    thermalEnergy: 0,
-    viscosity: 8,
-    parcel: parcel('b', [0.5, 0, 0], {
-      velocity: [0, -1, 0],
-      intrinsicAngularMomentum: [-0.1, 0, -0.1],
-    }),
-  });
+  const a = viscous('a', [-0.5, 0, 0], [0, 1, 0], [0.2, 0, 0.3]);
+  const b = viscous('b', [0.5, 0, 0], [0, -1, 0], [-0.1, 0, -0.1]);
   const before = parcelConservation3D([a.parcel, b.parcel]),
     result = solveFluidReference3D(input([a, b]));
   const after = parcelConservation3D(result.particles.map((p) => p.parcel));
@@ -462,21 +437,9 @@ test('viscous pair relaxation preserves orbital plus intrinsic angular momentum 
 });
 
 test('boundary viscosity reports its intrinsic-spin reaction couple and deposits heat once', () => {
-  const fluid = particle('a', [0, 0, 0], {
-    thermalEnergy: 0,
-    viscosity: 8,
-    parcel: parcel('a', [0, 0, 0], {
-      velocity: [0, 1, 0],
-      intrinsicAngularMomentum: [0.2, 0, 0.3],
-    }),
-  });
+  const fluid = viscous('a', [0, 0, 0], [0, 1, 0], [0.2, 0, 0.3]);
   const solid = body(),
-    result = solveFluidReference3D(
-      input([fluid], {
-        bodies: [solid],
-        boundaries: [{ id: 'surface', bodyId: 'body', position: [1, 0, 0], volume: 1 }],
-      }),
-    );
+    result = solveFluidReference3D(atSurface(fluid, solid));
   const output = result.bodies[0],
     transfer = result.boundaryTransfers[0];
   closeVector(scaleVec3(output.velocity, 2), transfer.impulse);
@@ -535,63 +498,38 @@ test('singular density rows, inadmissible inputs and duplicate ownership fail wi
   ]);
   expect(() => solveFluidReference3D(dense)).toThrow(/no movable support/);
   const scene = input([particle('a', [0, 0, 0])]);
+  const jobWith = (patch: Partial<FluidReferenceInput3D>) =>
+    createFluidReferenceJob3D({ ...scene, ...patch });
+  const badParticle = (patch: ParticleOptions, options?: Partial<FluidReferenceInput3D>) =>
+    createFluidReferenceJob3D(input([particle('bad', [0, 0, 0], patch)], options));
+  expect(() => jobWith({ particles: [...scene.particles, ...scene.particles] })).toThrow(
+    /Duplicate/,
+  );
+  expect(() => jobWith({ dt: 0 })).toThrow();
+  expect(() => badParticle({ thermalCurve: null })).toThrow();
   expect(() =>
-    createFluidReferenceJob3D({ ...scene, particles: [...scene.particles, ...scene.particles] }),
-  ).toThrow(/Duplicate/);
-  expect(() => createFluidReferenceJob3D({ ...scene, dt: 0 })).toThrow();
-  expect(() =>
-    createFluidReferenceJob3D(input([particle('bad', [0, 0, 0], { thermalCurve: null })])),
-  ).toThrow();
-  expect(() =>
-    createFluidReferenceJob3D(
-      input([
-        particle('bad', [0, 0, 0], {
-          thermalCurve: { enthalpy: 2, lowOffset: 0, highOffset: 0, plateauEnergy: 0 },
-        }),
-      ]),
-    ),
+    badParticle({
+      thermalCurve: { enthalpy: 2, lowOffset: 0, highOffset: 0, plateauEnergy: 0 },
+    }),
   ).toThrow(/sensible energy/);
   expect(() =>
-    createFluidReferenceJob3D(
-      input([
-        particle('bad', [0, 0, 0], {
-          thermalCurve: { enthalpy: 1, lowOffset: 0, highOffset: 2, plateauEnergy: 0 },
-        }),
-      ]),
-    ),
+    badParticle({
+      thermalCurve: { enthalpy: 1, lowOffset: 0, highOffset: 2, plateauEnergy: 0 },
+    }),
   ).toThrow(/caloric plateau/);
   for (const volume of [null, 0, -1, Infinity, 4097])
-    expect(() =>
-      createFluidReferenceJob3D(input([particle('bad', [0, 0, 0], { volume })])),
-    ).toThrow();
+    expect(() => badParticle({ volume })).toThrow();
+  expect(() => badParticle({ phase: 'liquid' })).toThrow(/volume must be null/);
+  expect(() => badParticle({ volume: 4096 }, { smoothingRadius: 16 })).toThrow(/support radius/);
+  expect(() => jobWith({ bodies: [body({ inverseMass: 0 })] })).toThrow(/Static/);
   expect(() =>
-    createFluidReferenceJob3D(input([particle('bad', [0, 0, 0], { phase: 'liquid' })])),
-  ).toThrow(/volume must be null/);
-  expect(() =>
-    createFluidReferenceJob3D(
-      input([particle('bad', [0, 0, 0], { volume: 4096 })], { smoothingRadius: 16 }),
-    ),
-  ).toThrow(/support radius/);
-  expect(() => createFluidReferenceJob3D({ ...scene, bodies: [body({ inverseMass: 0 })] })).toThrow(
-    /Static/,
-  );
-  expect(() =>
-    createFluidReferenceJob3D({
-      ...scene,
-      bodies: [body({ inverseInertia: [-1, 0, 0, 0, 1, 0, 0, 0, 1] })],
-    }),
+    jobWith({ bodies: [body({ inverseInertia: [-1, 0, 0, 0, 1, 0, 0, 0, 1] })] }),
   ).toThrow(/positive definite/);
   expect(() =>
-    createFluidReferenceJob3D({
-      ...scene,
-      boundaries: [{ id: 'orphan', bodyId: 'missing', position: [1, 0, 0], volume: 1 }],
-    }),
+    jobWith({ boundaries: [{ id: 'orphan', bodyId: 'missing', position: [1, 0, 0], volume: 1 }] }),
   ).toThrow(/no body/);
   expect(() =>
-    createFluidReferenceJob3D({
-      ...scene,
-      particles: Array.from({ length: 129 }, (_, i) => particle(`p${i}`, [i, 0, 0])),
-    }),
+    jobWith({ particles: Array.from({ length: 129 }, (_, i) => particle(`p${i}`, [i, 0, 0])) }),
   ).toThrow(/size/);
   let accessed = false;
   const invalid = {
@@ -606,27 +544,9 @@ test('singular density rows, inadmissible inputs and duplicate ownership fail wi
 });
 
 test('wall contact and pressure converge together; physical impact heat is paid once at the actual lever arm', () => {
-  const fluid = particle('a', [0, 0, 0], {
-    phase: 'liquid',
-    volume: null,
-    parcel: parcel('a', [0, 0, 0], { velocity: [1, 0, 0] }),
-  });
   const solid = body();
   // The volume sample and mechanical contact point intentionally differ.
-  const scene = input([fluid], {
-    bodies: [solid],
-    boundaries: [{ id: 'sample', bodyId: 'body', position: [1, 1, 0], volume: 1 }],
-    contacts: [
-      {
-        id: 'contact',
-        particleId: 'a',
-        boundaryId: 'sample',
-        point: [1, 0, 0],
-        normal: [-1, 0, 0],
-        impact: true,
-      },
-    ],
-  });
+  const scene = wallImpact(solid, [1, 1, 0], 1, [1, 0, 0]);
   const result = solveFluidReference3D(scene);
   expect(result.convergence.contactError).toBeLessThanOrEqual(1e-8);
   expect(result.energy.contactHeat).toBeGreaterThan(0);
@@ -658,29 +578,7 @@ test('wall contact and pressure converge together; physical impact heat is paid 
 });
 
 test('gravity prediction and repeated pressure corrections do not increase physical contact heat', () => {
-  const scene = input(
-    [
-      particle('a', [0, 0, 0], {
-        phase: 'liquid',
-        volume: null,
-        parcel: parcel('a', [0, 0, 0], { velocity: [1, 0, 0] }),
-      }),
-    ],
-    {
-      bodies: [{ ...body(), inverseMass: 0, inverseInertia: [0, 0, 0, 0, 0, 0, 0, 0, 0] }],
-      boundaries: [{ id: 'sample', bodyId: 'body', position: [1, 0, 0], volume: 2 }],
-      contacts: [
-        {
-          id: 'contact',
-          particleId: 'a',
-          boundaryId: 'sample',
-          point: [0.5, 0, 0],
-          normal: [-1, 0, 0],
-          impact: true,
-        },
-      ],
-    },
-  );
+  const scene = wallImpact(fixedBody(), [1, 0, 0], 2, [0.5, 0, 0]);
   const base = solveFluidReference3D(scene),
     predicted = solveFluidReference3D({ ...scene, velocityPrediction: [0.2, 0, 0] });
   expect(base.energy.contactHeat).toBeCloseTo(0.5, 12);
@@ -695,18 +593,7 @@ test.each([
 ])(
   'under-filled free surface at $distance retains approach until predicted density reaches the limit',
   ({ distance, smoothingRadius }) => {
-    const pair = [
-      particle('a', [0, 0, 0], {
-        phase: 'liquid',
-        volume: null,
-        parcel: parcel('a', [0, 0, 0], { velocity: [4, 0, 0] }),
-      }),
-      particle('b', [distance, 0, 0], {
-        phase: 'liquid',
-        volume: null,
-        parcel: parcel('b', [distance, 0, 0], { velocity: [-4, 0, 0] }),
-      }),
-    ];
+    const pair = opposedPair(4, { phase: 'liquid', volume: null }, distance);
     for (const projectionOnly of [false, true]) {
       const free = solveFluidReference3D(input(pair, { projectionOnly, smoothingRadius }));
       expect(free.particles.map((p) => p.parcel.velocity)).toEqual(
@@ -739,10 +626,7 @@ test.each([0.5, 1, 2])('resolved liquid support scales with neighborhood volume 
         particle(String(i), center, {
           phase: 'liquid',
           volume: null,
-          parcel: parcel(String(i), center, {
-            mass: scale ** 3,
-            velocity: scaleVec3(center, -0.01),
-          }),
+          parcel: { mass: scale ** 3, velocity: scaleVec3(center, -0.01) },
         }),
       ),
       { smoothingRadius: 1.5 * scale, dt: 0.001 },
@@ -776,16 +660,9 @@ test.each([
   ({ reverse, angle, velocity }) => {
     const normal: Vec3 = [Math.cos(angle), Math.sin(angle), 0];
     const result = solveFluidReference3D(
-      input([particle('a', [0, 0, 0], { parcel: parcel('a', [0, 0, 0], { velocity }) })], {
+      input([particle('a', [0, 0, 0], { parcel: { velocity } })], {
         projectionOnly: true,
-        bodies: [
-          body({
-            id: 'fixed',
-            center: [0, 0, 0],
-            inverseMass: 0,
-            inverseInertia: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-          }),
-        ],
+        bodies: [fixedBody([0, 0, 0], 'fixed')],
         boundaries: [
           { id: 'angled', bodyId: 'fixed', position: scaleVec3(normal, -1), volume: 1 },
           { id: 'flat', bodyId: 'fixed', position: [-1, 0, 0], volume: 1 },

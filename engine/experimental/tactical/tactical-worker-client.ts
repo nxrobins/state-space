@@ -1,4 +1,6 @@
 /** Bounded asynchronous client; only acknowledged commits replace cached state. */
+import { WorkerLifecycle } from '../worker-lifecycle.js';
+import { browserTransport } from '../browser-transport.js';
 import { copyPortableValue } from '../../portable-data.js';
 import {
   queryRequestsData,
@@ -26,6 +28,8 @@ import {
 import {
   TACTICAL_WORKER_LIMITS_3D,
   channelName,
+  isTacticalInspection,
+  type TacticalInspection,
   envelope,
   fields,
   revisionOf,
@@ -101,23 +105,12 @@ type Request<T extends TacticalValue, C extends TacticalValue> = {
   settled: boolean;
   resolve: (value: TacticalPreviewOutcome3D<T>) => void;
 };
-type Pending<T extends TacticalValue> = {
+type Pending = {
   seq: number;
   kind: string;
   timer: ReturnType<typeof setTimeout>;
-  base?: Readonly<TacticalRevision3D>;
-  horizon?: number;
-  saved?: TacticalSessionSnapshot3D<T>;
-  queries?: TacticalWorkerQuery3D[];
-  candidate?: TacticalPreview3D<T>;
-  target?: number;
   previewCurrent?: () => boolean;
-  changeFrom?: Readonly<TacticalRevision3D>;
-  maxRuns?: number;
-  operation?: number;
-  externalQ?: bigint;
-  capture?: TacticalPreviewCapture3D;
-  resolve?: (value: unknown) => void;
+  accept?: (raw: unknown) => void;
   reject?: (error: Error) => void;
 };
 function equalData(a: unknown, b: unknown): boolean {
@@ -139,6 +132,7 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
   transport: TacticalTransport3D,
   options: TacticalWorkerOptions3D,
 ): TacticalWorkerClient3D<T, C> {
+  const lifecycle = new WorkerLifecycle();
   fields(options, ['channel', 'worldId', 'gameRulesVersion'], ['timeoutMs']);
   const channel = channelName(options.channel),
     worldId = options.worldId,
@@ -154,27 +148,14 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
   );
   let serial = 0,
     requestSerial = 0,
-    confirmed: TacticalSessionSnapshot3D<T> | undefined,
-    fatal: string | null = null;
-  let closing = false,
-    closed = false,
-    uncertain = false,
-    flight: Pending<T> | undefined,
-    cancellation: Pending<T> | undefined;
+    confirmed: TacticalSessionSnapshot3D<T> | undefined;
+  let uncertain = false,
+    flight: Pending | undefined,
+    cancellation: Pending | undefined;
   let active: Request<T, C> | undefined,
     waiting: Request<T, C> | undefined,
     readyRecord: Request<T, C> | undefined;
-  let unsubscribe = () => {},
-    resolveReady!: () => void,
-    rejectReady!: (error: Error) => void;
-  let closePromise: Promise<void> | undefined,
-    resolveClose: (() => void) | undefined,
-    rejectClose: ((error: Error) => void) | undefined;
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
-  void ready.catch(() => {});
+  let unsubscribe = () => {};
   const tickets = new WeakMap<TacticalPreviewTicket3D<T>, Request<T, C>>();
   type CommitStamp = {
     from: Readonly<TacticalRevision3D>;
@@ -190,7 +171,8 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
     return confirmed;
   };
   const usable = () => {
-    if (fatal || closing || closed) throw Error(fatal ?? 'Worker client is closed.');
+    if (lifecycle.stopped || lifecycle.closing)
+      throw Error(lifecycle.error ?? 'Worker client is closed.');
     current();
   };
   function terminal(
@@ -210,19 +192,19 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
     try {
       unsubscribe();
     } catch (error) {
-      fatal ??= workerError(error);
+      lifecycle.error ??= workerError(error);
     }
     try {
       transport.close();
     } catch (error) {
-      fatal ??= workerError(error);
+      lifecycle.error ??= workerError(error);
     }
   }
   function fail(error: unknown) {
-    if (fatal || closed) return;
-    fatal = workerError(error);
+    if (lifecycle.stopped) return;
+    lifecycle.error = workerError(error);
     uncertain ||= flight?.kind === 'commit' || flight?.kind === 'restore';
-    const failure = Error(fatal);
+    const failure = Error(lifecycle.error);
     for (const p of [flight, cancellation])
       if (p) {
         clearTimeout(p.timer);
@@ -230,25 +212,24 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
       }
     flight = undefined;
     cancellation = undefined;
-    terminal(active, 'failed', fatal);
-    terminal(waiting, 'failed', fatal);
-    terminal(readyRecord, 'failed', fatal);
+    terminal(active, 'failed', lifecycle.error);
+    terminal(waiting, 'failed', lifecycle.error);
+    terminal(readyRecord, 'failed', lifecycle.error);
     active = undefined;
     waiting = undefined;
     readyRecord = undefined;
     latestCommit = undefined;
-    rejectReady(failure);
-    rejectClose?.(failure);
+    lifecycle.reject(failure);
     dispose();
   }
   function send(
     kind: string,
     payload: unknown,
-    extra: Omit<Pending<T>, 'seq' | 'kind' | 'timer'> = {},
+    extra: Omit<Pending, 'seq' | 'kind' | 'timer'> = {},
   ) {
     const seq = checkedInteger(serial + 1, 1, Number.MAX_SAFE_INTEGER, 'worker message sequence');
     serial = seq;
-    const pending: Pending<T> = {
+    const pending: Pending = {
       seq,
       kind,
       ...extra,
@@ -266,14 +247,34 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
       fail(error);
     }
   }
+  // Keep reply validation in the request's closure. The flight stays live until
+  // validation succeeds, so a malformed mutation reply still means uncertainty.
+  function call<R>(
+    kind: TacticalInspection | 'commit' | 'restore',
+    payload: unknown,
+    read: (raw: unknown) => R,
+    previewCurrent?: () => boolean,
+  ) {
+    return new Promise<R>((resolve, reject) =>
+      send(kind, payload, {
+        previewCurrent,
+        reject,
+        accept(raw) {
+          const result = read(raw);
+          if (previewCurrent && !previewCurrent()) reject(Error('Preview is no longer current.'));
+          else resolve(result);
+        },
+      }),
+    );
+  }
   function pump() {
-    if (fatal || closed) return;
+    if (lifecycle.stopped) return;
     if (flight?.kind === 'preview' && active?.reason && !active.cancelSent && !cancellation) {
       active.cancelSent = true;
       send('cancel', { target: flight.seq });
     }
     if (flight || cancellation) return;
-    if (closing) {
+    if (lifecycle.closing) {
       send('close', null);
       return;
     }
@@ -301,7 +302,7 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
     if (readyRecord === r) readyRecord = undefined;
   }
   function receive(raw: unknown) {
-    if (fatal || closed) return;
+    if (lifecycle.stopped) return;
     try {
       const m = envelope(raw, channel),
         p = m.seq === flight?.seq ? flight : m.seq === cancellation?.seq ? cancellation : undefined;
@@ -314,19 +315,7 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
           typeof m.payload.fatal !== 'boolean'
         )
           throw Error('Malformed worker error.');
-        if (
-          m.payload.fatal ||
-          ![
-            'commit',
-            'query',
-            'query-preview',
-            'journal',
-            'journal-preview',
-            'changes',
-            'motion',
-            'paths',
-          ].includes(p.kind)
-        )
+        if (m.payload.fatal || (p.kind !== 'commit' && !isTacticalInspection(p.kind)))
           throw Error(m.payload.message);
         clearTimeout(p.timer);
         flight = undefined;
@@ -342,13 +331,12 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
         return;
       }
       if (m.kind !== p.kind) throw Error('Worker reply operation differs.');
-      // Keep mutation in flight until validation finishes, so failures remain uncertain.
       if (p.kind === 'hello') {
         const s = snapshotData<T>(m.payload);
         if (s.worldId !== worldId || s.gameRulesVersion !== gameRulesVersion)
           throw Error('Worker handshake identity differs.');
         confirmed = s;
-        resolveReady();
+        lifecycle.connected();
       } else if (p.kind === 'cancel') {
         fields(m.payload, ['target']);
         if (m.payload.target !== active?.wireSeq)
@@ -369,98 +357,13 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
         }
         // Retain active until an outstanding cancellation acknowledgement arrives.
         if (!cancellation) active = undefined;
-      } else if (p.kind === 'commit') {
-        fields(m.payload, ['snapshot', 'receipt']);
-        fields(m.payload.receipt, [
-          'base',
-          'revision',
-          'horizonTicks',
-          'endTick',
-          'externalEnergyQ',
-        ]);
-        const s = snapshotData<T>(m.payload.snapshot),
-          receipt = m.payload.receipt;
-        compatibleSnapshot(current(), s);
-        if (
-          !sameRevision(receipt.base, p.base!) ||
-          s.revision !== p.base!.revision + 1 ||
-          receipt.revision !== s.revision ||
-          receipt.horizonTicks !== p.horizon ||
-          receipt.endTick !== s.terrain.tick ||
-          s.terrain.tick !== p.base!.tick + p.horizon! ||
-          s.accounting.initialQ !== current().accounting.initialQ ||
-          receipt.externalEnergyQ !==
-            (BigInt(s.accounting.externalQ) - BigInt(current().accounting.externalQ)).toString()
-        )
-          throw Error('Worker commit receipt differs.');
-        const committed = {
-          snapshot: structuredClone(s),
-          receipt: structuredClone(receipt),
-        } as TacticalWorkerCommit3D<T>;
-        latestCommit = {
-          from: p.base!,
-          to: revisionOf(s),
-          capture: p.capture!,
-          operation: p.operation!,
-          externalQ: BigInt(receipt.externalEnergyQ as string),
-        };
-        commits.set(committed, latestCommit);
-        confirmed = s;
-        p.resolve?.(committed);
-      } else if (p.kind === 'restore') {
-        const s = snapshotData<T>(m.payload);
-        compatibleSnapshot(current(), s);
-        if (!equalData(s, { ...p.saved!, revision: p.base!.revision + 1 }))
-          throw Error('Worker restore differs from the requested state.');
-        latestCommit = undefined;
-        confirmed = s;
-        p.resolve?.(structuredClone(s));
-      } else if (p.kind === 'query') {
-        p.resolve?.(queryBatchData(m.payload, p.queries!, p.base!, current()));
-      } else if (p.kind === 'query-preview') {
-        const result = previewQueryBatchData(m.payload, p.queries!, p.target!, p.candidate!);
-        if (!p.previewCurrent!()) p.reject?.(Error('Preview is no longer current.'));
-        else p.resolve?.(result);
-      } else if (p.kind === 'changes') {
-        p.resolve?.(changeReportData(m.payload, p.changeFrom!, p.base!, current(), p.maxRuns!));
-      } else if (p.kind === 'motion') {
-        p.resolve?.(motionJournalData(m.payload, p.changeFrom!, p.base!, current(), p.capture!));
-      } else if (p.kind === 'paths') {
-        p.resolve?.(pathJournalData(m.payload, p.changeFrom!, p.base!, current(), p.capture!));
-      } else if (p.kind === 'journal') {
-        p.resolve?.(
-          actionJournalData(
-            m.payload,
-            p.changeFrom!,
-            { kind: 'committed', revision: p.base! },
-            current(),
-            p.operation!,
-            p.capture!,
-            p.externalQ!,
-          ),
-        );
-      } else if (p.kind === 'journal-preview') {
-        fields(m.payload, ['target', 'journal']);
-        if (m.payload.target !== p.target) throw Error('Action preview target differs.');
-        const candidate = p.candidate!,
-          target = { kind: 'preview' as const, ...candidate.preview };
-        const result = actionJournalData(
-          m.payload.journal,
-          target.base,
-          target,
-          candidate,
-          target.operation,
-          p.capture!,
-          BigInt(candidate.accounting.externalQ) - BigInt(current().accounting.externalQ),
-        );
-        if (!p.previewCurrent!()) p.reject?.(Error('Preview is no longer current.'));
-        else p.resolve?.(result);
+      } else if (p.accept) {
+        p.accept(m.payload);
       } else if (p.kind === 'close') {
         if (m.payload !== null) throw Error('Invalid close acknowledgement.');
-        closed = true;
+        lifecycle.closed = true;
         dispose();
-        if (fatal) rejectClose?.(Error(fatal));
-        else resolveClose?.();
+        lifecycle.finishClose();
       } else throw Error('Unsupported worker reply.');
       clearTimeout(p.timer);
       if (p === cancellation) {
@@ -472,198 +375,135 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
       fail(error);
     }
   }
+  function idle(operation: string) {
+    usable();
+    if (flight || cancellation || waiting) throw Error(operation + ' require an idle worker.');
+  }
+  function committedReport(commit: TacticalWorkerCommit3D<T>, report: string) {
+    const stamp = commits.get(commit);
+    if (!stamp || stamp !== latestCommit || !sameRevision(stamp.to, revisionOf(current())))
+      throw Error('Only the latest acknowledged commit from this client has ' + report + '.');
+    return stamp;
+  }
+  function previewReport(ticket: TacticalPreviewTicket3D<T>, reason: string) {
+    const r = tickets.get(ticket);
+    if (
+      !r ||
+      readyRecord !== r ||
+      r.reason ||
+      !r.candidate ||
+      !sameRevision(r.base, revisionOf(current()))
+    )
+      throw Error('Only the latest ready preview from this client ' + reason + '.');
+    const candidate = r.candidate;
+    return {
+      candidate,
+      base: r.base,
+      target: r.wireSeq!,
+      capture: r.capture,
+      current: () =>
+        !lifecycle.closing &&
+        !r.reason &&
+        readyRecord === r &&
+        r.candidate === candidate &&
+        sameRevision(r.base, revisionOf(current())),
+    };
+  }
   const client = Object.freeze<TacticalWorkerClient3D<T, C>>({
-    ready,
+    ready: lifecycle.ready,
     get state() {
       return Object.freeze({
-        status: fatal
-          ? 'failed'
-          : closed
-            ? 'closed'
-            : closing
-              ? 'closing'
-              : !confirmed
-                ? 'connecting'
-                : flight || cancellation
-                  ? 'working'
-                  : 'ready',
+        status: lifecycle.status(!!confirmed, !!(flight || cancellation)),
         activeId: active?.id ?? null,
         waitingId: waiting?.id ?? null,
         readyId: readyRecord?.id ?? null,
         uncertain,
-        error: fatal,
+        error: lifecycle.error,
       });
     },
     snapshot: () => structuredClone(current()),
     journal(commit) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Action journals require an idle worker.');
-      const stamp = commits.get(commit);
-      if (!stamp || stamp !== latestCommit || !sameRevision(stamp.to, revisionOf(current())))
-        throw Error('Only the latest acknowledged commit from this client has an action journal.');
-      return new Promise<ActionJournal3D>((resolve, reject) =>
-        send(
-          'journal',
-          { from: stamp.from, to: stamp.to },
-          {
-            base: stamp.to,
-            changeFrom: stamp.from,
-            capture: stamp.capture,
-            operation: stamp.operation,
-            externalQ: stamp.externalQ,
-            resolve: (value) => resolve(value as ActionJournal3D),
-            reject,
-          },
+      idle('Action journals');
+      const { from, to, operation, capture, externalQ } = committedReport(
+        commit,
+        'an action journal',
+      );
+      return call('journal', { from, to }, (raw) =>
+        actionJournalData(
+          raw,
+          from,
+          { kind: 'committed', revision: to },
+          current(),
+          operation,
+          capture,
+          externalQ,
         ),
       );
     },
     journalPreview(ticket) {
-      usable();
-      if (flight || cancellation || waiting)
-        throw Error('Preview journals require an idle worker.');
-      const r = tickets.get(ticket);
-      if (
-        !r ||
-        readyRecord !== r ||
-        r.reason ||
-        !r.candidate ||
-        !sameRevision(r.base, revisionOf(current()))
-      )
-        throw Error('Only the latest ready preview from this client has an action journal.');
-      const candidate = r.candidate,
-        target = r.wireSeq!;
-      return new Promise<ActionJournal3D>((resolve, reject) =>
-        send(
-          'journal-preview',
-          { base: r.base, target },
-          {
+      idle('Preview journals');
+      const report = previewReport(ticket, 'has an action journal');
+      const { base, target, candidate, capture } = report;
+      return call(
+        'journal-preview',
+        { base, target },
+        (raw) => {
+          fields(raw, ['target', 'journal']);
+          if (raw.target !== target) throw Error('Action preview target differs.');
+          const preview = { kind: 'preview' as const, ...candidate.preview };
+          return actionJournalData(
+            raw.journal,
+            preview.base,
+            preview,
             candidate,
-            target,
-            capture: r.capture,
-            previewCurrent: () =>
-              !closing &&
-              !r.reason &&
-              readyRecord === r &&
-              r.candidate === candidate &&
-              sameRevision(r.base, revisionOf(current())),
-            resolve: (value) => resolve(value as ActionJournal3D),
-            reject,
-          },
-        ),
+            preview.operation,
+            capture,
+            BigInt(candidate.accounting.externalQ) - BigInt(current().accounting.externalQ),
+          );
+        },
+        report.current,
       );
     },
     paths(commit) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Path reports require an idle worker.');
-      const stamp = commits.get(commit);
-      if (!stamp || stamp !== latestCommit || !sameRevision(stamp.to, revisionOf(current())))
-        throw Error('Only the latest acknowledged commit from this client has a path report.');
-      return new Promise<PathJournal3D>((resolve, reject) =>
-        send(
-          'paths',
-          { from: stamp.from, to: stamp.to },
-          {
-            base: stamp.to,
-            changeFrom: stamp.from,
-            capture: stamp.capture,
-            resolve: (value) => resolve(value as PathJournal3D),
-            reject,
-          },
-        ),
+      idle('Path reports');
+      const { from, to, capture } = committedReport(commit, 'a path report');
+      return call('paths', { from, to }, (raw) =>
+        pathJournalData(raw, from, to, current(), capture),
       );
     },
     motion(commit) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Motion reports require an idle worker.');
-      const stamp = commits.get(commit);
-      if (!stamp || stamp !== latestCommit || !sameRevision(stamp.to, revisionOf(current())))
-        throw Error('Only the latest acknowledged commit from this client has a motion report.');
-      return new Promise<MotionJournal3D>((resolve, reject) =>
-        send(
-          'motion',
-          { from: stamp.from, to: stamp.to },
-          {
-            base: stamp.to,
-            changeFrom: stamp.from,
-            capture: stamp.capture,
-            resolve: (value) => resolve(value as MotionJournal3D),
-            reject,
-          },
-        ),
+      idle('Motion reports');
+      const { from, to, capture } = committedReport(commit, 'a motion report');
+      return call('motion', { from, to }, (raw) =>
+        motionJournalData(raw, from, to, current(), capture),
       );
     },
     changes(commit, options = {}) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Change reports require an idle worker.');
-      const stamp = commits.get(commit),
-        parsed = changeOptionsData(options);
-      if (!stamp || stamp !== latestCommit || !sameRevision(stamp.to, revisionOf(current())))
-        throw Error('Only the latest acknowledged commit from this client has a report.');
-      return new Promise<GameplayChangeReport3D>((resolve, reject) =>
-        send(
-          'changes',
-          { from: stamp.from, to: stamp.to, options: parsed },
-          {
-            base: stamp.to,
-            changeFrom: stamp.from,
-            maxRuns: parsed.maxRuns,
-            resolve: (value) => resolve(value as GameplayChangeReport3D),
-            reject,
-          },
-        ),
+      idle('Change reports');
+      const parsed = changeOptionsData(options);
+      const { from, to } = committedReport(commit, 'a report');
+      return call('changes', { from, to, options: parsed }, (raw) =>
+        changeReportData(raw, from, to, current(), parsed.maxRuns),
       );
     },
     query(value) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Queries require an idle worker.');
+      idle('Queries');
       const queries = queryRequestsData(value, current()),
         base = revisionOf(current());
-      return new Promise<TacticalWorkerQueryBatch3D>((resolve, reject) =>
-        send(
-          'query',
-          { base, queries },
-          {
-            base,
-            queries,
-            resolve: (value) => resolve(value as TacticalWorkerQueryBatch3D),
-            reject,
-          },
-        ),
+      return call('query', { base, queries }, (raw) =>
+        queryBatchData(raw, queries, base, current()),
       );
     },
     queryPreview(ticket, value) {
-      usable();
-      if (flight || cancellation || waiting) throw Error('Preview queries require an idle worker.');
-      const r = tickets.get(ticket);
-      if (
-        !r ||
-        readyRecord !== r ||
-        r.reason ||
-        !r.candidate ||
-        !sameRevision(r.base, revisionOf(current()))
-      )
-        throw Error('Only the latest ready preview from this client can be queried.');
-      const candidate = r.candidate,
-        queries = queryRequestsData(value, candidate),
-        target = r.wireSeq!;
-      return new Promise<TacticalWorkerPreviewQueryBatch3D>((resolve, reject) =>
-        send(
-          'query-preview',
-          { base: r.base, target, queries },
-          {
-            candidate,
-            target,
-            queries,
-            previewCurrent: () =>
-              !closing &&
-              !r.reason &&
-              readyRecord === r &&
-              r.candidate === candidate &&
-              sameRevision(r.base, revisionOf(current())),
-            resolve: (value) => resolve(value as TacticalWorkerPreviewQueryBatch3D),
-            reject,
-          },
-        ),
+      idle('Preview queries');
+      const report = previewReport(ticket, 'can be queried');
+      const { base, target, candidate } = report;
+      const queries = queryRequestsData(value, candidate);
+      return call(
+        'query-preview',
+        { base, target, queries },
+        (raw) => previewQueryBatchData(raw, queries, target, candidate),
+        report.current,
       );
     },
     request(command, horizonTicks, capture = {}) {
@@ -699,7 +539,7 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
         id,
         result,
         cancel() {
-          if (fatal || closed || r.reason) return;
+          if (lifecycle.stopped || r.reason) return;
           const wasReady = readyRecord === r;
           invalidate(r, 'cancelled');
           if (wasReady && !cancellation) {
@@ -729,23 +569,43 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
         !sameRevision(r.base, revisionOf(current()))
       )
         throw Error('Only the latest idle ready preview can commit.');
+      const { base, horizon, capture } = r;
       const operation = r.candidate!.preview.operation;
       readyRecord = undefined;
       r.candidate = undefined;
-      return new Promise<TacticalWorkerCommit3D<T>>((resolve, reject) =>
-        send(
-          'commit',
-          { target: r.wireSeq, base: r.base },
-          {
-            base: r.base,
-            horizon: r.horizon,
-            capture: r.capture,
-            operation,
-            resolve: (value) => resolve(value as TacticalWorkerCommit3D<T>),
-            reject,
-          },
-        ),
-      );
+      return call('commit', { target: r.wireSeq, base }, (raw) => {
+        fields(raw, ['snapshot', 'receipt']);
+        fields(raw.receipt, ['base', 'revision', 'horizonTicks', 'endTick', 'externalEnergyQ']);
+        const s = snapshotData<T>(raw.snapshot),
+          receipt = raw.receipt;
+        compatibleSnapshot(current(), s);
+        if (
+          !sameRevision(receipt.base, base) ||
+          s.revision !== base.revision + 1 ||
+          receipt.revision !== s.revision ||
+          receipt.horizonTicks !== horizon ||
+          receipt.endTick !== s.terrain.tick ||
+          s.terrain.tick !== base.tick + horizon ||
+          s.accounting.initialQ !== current().accounting.initialQ ||
+          receipt.externalEnergyQ !==
+            (BigInt(s.accounting.externalQ) - BigInt(current().accounting.externalQ)).toString()
+        )
+          throw Error('Worker commit receipt differs.');
+        const committed = {
+          snapshot: structuredClone(s),
+          receipt: structuredClone(receipt),
+        } as TacticalWorkerCommit3D<T>;
+        latestCommit = {
+          from: base,
+          to: revisionOf(s),
+          capture,
+          operation,
+          externalQ: BigInt(receipt.externalEnergyQ as string),
+        };
+        commits.set(committed, latestCommit);
+        confirmed = s;
+        return committed;
+      });
     },
     restore(value) {
       usable();
@@ -754,42 +614,29 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
       compatibleSnapshot(current(), saved);
       if (readyRecord) invalidate(readyRecord, 'superseded');
       const base = revisionOf(current());
-      return new Promise<TacticalSessionSnapshot3D<T>>((resolve, reject) =>
-        send(
-          'restore',
-          { base, snapshot: saved },
-          {
-            base,
-            saved,
-            resolve: (value) => resolve(value as TacticalSessionSnapshot3D<T>),
-            reject,
-          },
-        ),
-      );
+      return call('restore', { base, snapshot: saved }, (raw) => {
+        const s = snapshotData<T>(raw);
+        compatibleSnapshot(current(), s);
+        if (!equalData(s, { ...saved, revision: base.revision + 1 }))
+          throw Error('Worker restore differs from the requested state.');
+        latestCommit = undefined;
+        confirmed = s;
+        return structuredClone(s);
+      });
     },
     close() {
-      if (closePromise) return closePromise;
-      closePromise = new Promise<void>((resolve, reject) => {
-        resolveClose = resolve;
-        rejectClose = reject;
+      return lifecycle.close(() => {
+        if (waiting) invalidate(waiting, 'closed');
+        if (active) invalidate(active, 'closed');
+        if (readyRecord) invalidate(readyRecord, 'closed');
+        latestCommit = undefined;
+        pump();
       });
-      void closePromise.catch(() => {});
-      if (fatal) {
-        rejectClose!(Error(fatal));
-        return closePromise;
-      }
-      closing = true;
-      if (waiting) invalidate(waiting, 'closed');
-      if (active) invalidate(active, 'closed');
-      if (readyRecord) invalidate(readyRecord, 'closed');
-      latestCommit = undefined;
-      pump();
-      return closePromise;
     },
   });
   try {
     unsubscribe = transport.subscribe(receive, fail);
-    if (fatal) unsubscribe();
+    if (lifecycle.error) unsubscribe();
     else send('hello', null);
   } catch (error) {
     fail(error);
@@ -799,20 +646,5 @@ export function createTacticalWorkerClient3D<T extends TacticalValue, C extends 
 
 /** Takes ownership of this Worker; failures and close terminate it. No Worker is launched here. */
 export function tacticalBrowserWorkerTransport3D(worker: Worker): TacticalTransport3D {
-  return {
-    send: (value) => worker.postMessage(value),
-    close: () => worker.terminate(),
-    subscribe(receive, failed) {
-      const message = (event: MessageEvent) => receive(event.data),
-        error = () => failed(Error('Worker transport failed.'));
-      worker.addEventListener('message', message);
-      worker.addEventListener('error', error);
-      worker.addEventListener('messageerror', error);
-      return () => {
-        worker.removeEventListener('message', message);
-        worker.removeEventListener('error', error);
-        worker.removeEventListener('messageerror', error);
-      };
-    },
-  };
+  return browserTransport(worker, 'Worker transport failed.');
 }

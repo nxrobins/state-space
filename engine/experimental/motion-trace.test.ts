@@ -1,6 +1,8 @@
+import { inertDriver } from '../test-support/tactical-driver.js';
+import { plan, falling, emptyTrace } from '../test-support/tactical-observations.js';
+import { recordComparison } from '../test-support/comparison.js';
 import { holdPhysics } from '../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
-import * as mechanics from './structural-mechanics.js';
 import {
   CpuStructuralWorld3D,
   type StructuralSnapshot3D,
@@ -15,41 +17,12 @@ import {
   motionEntryLimit3D,
   motionJournal3D,
   readMotionTrace3D,
-  MOTION_TRACE_RULES_3D,
   type MaterialMotionTrace3D,
   type MotionJournalData3D,
 } from './motion-trace.js';
 
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion');
 const world = () => new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-function plan(): mechanics.StructuralPlan3D {
-  return {
-    state: {
-      grid: new Uint32Array(64),
-      energyQ: new Uint32Array(64),
-      structure: new Uint32Array(64),
-    },
-    sources: Uint32Array.from({ length: 64 }, (_, i) => i),
-    distances: new Int32Array(64).fill(-1),
-    loads: new Uint32Array(64),
-    capacities: new Uint32Array(64),
-    reactions: new Uint32Array(64),
-    componentIds: new Int32Array(64).fill(-1),
-    moving: new Uint8Array(64),
-    supportedWeight: 0,
-    brokenCells: 0,
-    movedCells: 0,
-  };
-}
-function falling() {
-  const p = plan();
-  p.sources[25] = 21;
-  p.sources[29] = 25;
-  p.sources[21] = 29;
-  p.moving[21] = p.moving[25] = 1;
-  p.componentIds[21] = p.componentIds[25] = 21;
-  return p;
-}
 function recorder(p = plan(), maximum = 4096) {
   const s = world().snapshot();
   return {
@@ -75,28 +48,6 @@ function fixturePass(r: ReturnType<typeof createMotionRecorder3D>, pairs: [numbe
   }
   r.endPass();
 }
-function emptyTrace(s: StructuralSnapshot3D): MaterialMotionTrace3D {
-  return {
-    rulesVersion: MOTION_TRACE_RULES_3D,
-    physicsRulesVersion: s.rulesVersion,
-    materialCatalogHash: s.materialCatalogHash,
-    width: s.width,
-    height: s.height,
-    depth: s.depth,
-    fromTick: s.tick - 1,
-    toTick: s.tick,
-    status: 'complete',
-    requiresReexecution: false,
-    movedCells: 0,
-    touchedCells: 0,
-    fragmentCount: 0,
-    fragmentCells: 0,
-    moves: [],
-    touched: [],
-    fragments: [],
-  };
-}
-
 describe('pure motion recorder and portable trace validation', () => {
   test('identity has no invented motion and needs no detail entries', () => {
     const { recorder: r, before, after } = recorder(plan(), 0);
@@ -187,6 +138,7 @@ describe('pure motion recorder and portable trace validation', () => {
     expect(recorder(falling(), 9).recorder.finish().status).toBe('complete');
     const { recorder: r, before, after } = recorder(falling(), 8),
       trace = r.finish();
+    recordComparison('driver-budget', trace);
     expect(trace).toMatchObject({
       status: 'overflow',
       requiresReexecution: true,
@@ -366,19 +318,14 @@ function mock(
     reads = vi.fn();
   const factory: TacticalSimulationFactory3D = (input, domain, capture, maximum) => {
     requested.push({ domain, capture, maximum });
-    let state = structuredClone(input);
+    const driver = inertDriver(input);
     return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
+      ...driver,
       ...(!options.missing
         ? {
             motion() {
               reads();
+              const state = driver.snapshot();
               return options.trace ? options.trace(state, domain) : emptyTrace(state);
             },
           }
@@ -427,6 +374,7 @@ describe('motion journals with inert drivers only', () => {
     const preview = b.motion(),
       result = s.commit(b),
       committed = result.motion();
+    recordComparison('driver-motion', [requested, preview, committed]);
     expect(
       committed.frames.map((f) => [f.domain, f.operation, f.trace.fromTick, f.trace.toTick]),
     ).toEqual([

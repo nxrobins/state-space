@@ -1,38 +1,34 @@
 import { readFileSync } from 'node:fs';
-import { beforeAll, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
-import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
+import { worldFixtures } from '../../test-support/multiphysics-scenes.js';
 import { seedThermalParcel3D } from './thermal.js';
-import { createMultiphysicsSnapshot3D, type MultiphysicsSnapshot3D } from './model.js';
+import type { MultiphysicsSnapshot3D } from './model.js';
 import { createMultiphysicsWorld3D, type MultiphysicsEdit3D } from './world.js';
 import { createMultiphysicsDemonstration3D } from './demonstrations.js';
 import { createMultiphysicsWorkerHost3D } from './worker-host.js';
 import { createMultiphysicsWorkerClient3D } from './worker-client.js';
 import { message, type MultiphysicsWorkerMessage3D } from './worker-wire.js';
-let profiles: MultiphysicsProfiles3D;
-beforeAll(async () => {
-  profiles = await createMultiphysicsProfiles3D();
-});
+
+const fixtures = worldFixtures();
+
 const spinningCopper = () =>
-  createMultiphysicsSnapshot3D(profiles, {
-    parcels: [
-      seedThermalParcel3D(profiles, {
-        id: 'a',
-        material: 'copper',
-        owner: 'start',
-        center: [0, 2, 0],
-        angularVelocity: [0, 1, 0],
-      }),
-    ],
-  });
+  fixtures.snapshot([
+    fixtures.parcel('a', 'copper', 'start', [0, 2, 0], { angularVelocity: [0, 1, 0] }),
+  ]);
+
+let closed = 0;
 function setup(work = 7, source?: MultiphysicsSnapshot3D) {
   const initial = source ?? spinningCopper();
   const bus = createWorkerBus<MultiphysicsWorkerMessage3D>(10000);
-  const host = createMultiphysicsWorkerHost3D(bus.ports[1], profiles, initial, {
+  const host = createMultiphysicsWorkerHost3D(bus.ports[1], fixtures.profiles, initial, {
     work,
     schedule: bus.schedule,
   });
-  const client = createMultiphysicsWorkerClient3D(bus.ports[0], profiles, { timeoutMs: 1000 });
+  const client = createMultiphysicsWorkerClient3D(bus.ports[0], fixtures.profiles, {
+    timeoutMs: 1000,
+  });
   return {
     initial,
     bus,
@@ -41,9 +37,28 @@ function setup(work = 7, source?: MultiphysicsSnapshot3D) {
     close() {
       client.close();
       host.close();
+      recordComparison(`scene-worker-${++closed}`, [
+        initial,
+        work,
+        bus.sent,
+        bus.closed,
+        bus.removed,
+      ]);
     },
   };
 }
+
+type WorkerPair = ReturnType<typeof setup>;
+
+async function withWorker(pair: WorkerPair, exercise: (h: WorkerPair) => Promise<void>) {
+  try {
+    await pair.bus.settle(pair.client.ready);
+    await exercise(pair);
+  } finally {
+    pair.close();
+  }
+}
+
 test('restoring a v1 save into a v2 Worker continues the original trajectory', async () => {
   const save = JSON.parse(
     readFileSync(
@@ -51,13 +66,11 @@ test('restoring a v1 save into a v2 Worker continues the original trajectory', a
       'utf8',
     ),
   );
-  const h = setup(256);
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(256), async (h) => {
     expect(h.initial.rules).toBe('multiphysics-world-2');
     const restored = await h.bus.settle(h.client.restore(save));
     expect(restored.snapshot).toEqual(save);
-    const direct = createMultiphysicsWorld3D(profiles, save);
+    const direct = createMultiphysicsWorld3D(fixtures.profiles, save);
     // Tick 29 is the first changed heat payment in this trajectory.
     for (let tick = 24; tick < 30; tick += 2) {
       const candidate = direct.prepare([], 2);
@@ -67,9 +80,7 @@ test('restoring a v1 save into a v2 Worker continues the original trajectory', a
       expect(committed.result).toEqual(direct.commit(candidate).result);
       expect(committed.result.snapshot.rules).toBe('multiphysics-world-1');
     }
-  } finally {
-    h.close();
-  }
+  });
 });
 test.each([
   'freefall',
@@ -82,40 +93,39 @@ test.each([
   '%s Worker preview, commit, and JSON restart exactly match direct execution across work budgets',
   async (scene) => {
     for (const work of [1, 256]) {
-      const h = setup(
-        work,
-        scene === 'freefall' ? undefined : createMultiphysicsDemonstration3D(profiles, scene),
+      await withWorker(
+        setup(
+          work,
+          scene === 'freefall'
+            ? undefined
+            : createMultiphysicsDemonstration3D(fixtures.profiles, scene),
+        ),
+        async (h) => {
+          const direct = createMultiphysicsWorld3D(fixtures.profiles, h.initial),
+            edits = [{ kind: 'heat' as const, id: h.initial.parcels[0].id, energyQ: 3 }];
+          const expected = direct.prepare(edits, 2);
+          while (expected.progress().status === 'running') expected.advance(31);
+          const expectedResult = expected.result(),
+            preview = await h.bus.settle(h.client.preview(edits, 2));
+          expect(preview.result).toEqual(expectedResult);
+          preview.result.snapshot.parcels[0].mass = 999; // presentation cannot rewrite host candidate
+          const committed = await h.bus.settle(h.client.commit(preview));
+          expect(committed.result).toEqual(expectedResult);
+          await expect(h.client.commit(preview)).rejects.toThrow(/stale/);
+          const saved = JSON.parse(JSON.stringify(committed.result.snapshot));
+          expect((await h.bus.settle(h.client.restore(saved))).snapshot).toEqual(saved);
+          const restarted = await h.bus.settle(h.client.preview([], 1));
+          const next = createMultiphysicsWorld3D(fixtures.profiles, saved).prepare([], 1);
+          while (next.progress().status === 'running') next.advance(256);
+          expect(restarted.result).toEqual(next.result());
+          expect(h.bus.maximum()).toBe(1);
+        },
       );
-      try {
-        await h.bus.settle(h.client.ready);
-        const direct = createMultiphysicsWorld3D(profiles, h.initial),
-          edits = [{ kind: 'heat' as const, id: h.initial.parcels[0].id, energyQ: 3 }];
-        const expected = direct.prepare(edits, 2);
-        while (expected.progress().status === 'running') expected.advance(31);
-        const expectedResult = expected.result(),
-          preview = await h.bus.settle(h.client.preview(edits, 2));
-        expect(preview.result).toEqual(expectedResult);
-        preview.result.snapshot.parcels[0].mass = 999; // presentation cannot rewrite host candidate
-        const committed = await h.bus.settle(h.client.commit(preview));
-        expect(committed.result).toEqual(expectedResult);
-        await expect(h.client.commit(preview)).rejects.toThrow(/stale/);
-        const saved = JSON.parse(JSON.stringify(committed.result.snapshot));
-        expect((await h.bus.settle(h.client.restore(saved))).snapshot).toEqual(saved);
-        const restarted = await h.bus.settle(h.client.preview([], 1));
-        const next = createMultiphysicsWorld3D(profiles, saved).prepare([], 1);
-        while (next.progress().status === 'running') next.advance(256);
-        expect(restarted.result).toEqual(next.result());
-        expect(h.bus.maximum()).toBe(1);
-      } finally {
-        h.close();
-      }
     }
   },
 );
 test('cancel during work and cancel after ready both preserve live state and reject stale tokens', async () => {
-  const h = setup();
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(), async (h) => {
     const pending = h.client.preview([], 2),
       rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     await h.bus.until(() => h.bus.tasks.some((t) => t.kind === 'slice'));
@@ -129,14 +139,10 @@ test('cancel during work and cancel after ready both preserve live state and rej
     await expect(h.client.commit(old)).rejects.toThrow(/stale/);
     expect((await h.bus.settle(h.client.commit(fresh))).revision).toBe(1);
     expect(h.bus.maximum()).toBeLessThanOrEqual(2);
-  } finally {
-    h.close();
-  }
+  });
 });
 test('cancellation wins a ready reply already queued for delivery', async () => {
-  const h = setup(256);
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(256), async (h) => {
     h.bus.config.hold = (m, side) => side === 1 && m.kind === 'preview';
     const pending = h.client.preview([], 0),
       rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
@@ -146,17 +152,11 @@ test('cancellation wins a ready reply already queued for delivery', async () => 
     await h.bus.settle(cancel);
     await rejected;
     expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(h.initial);
-  } finally {
-    h.close();
-  }
+  });
 });
 test('a cancel that crosses a failed preview is acknowledged and leaves the Worker usable', async () => {
   // The page sends cancel while the preview's error reply is still on its way.
-  const crossing = async (
-    h: ReturnType<typeof setup>,
-    edits: readonly MultiphysicsEdit3D[],
-    reason: RegExp,
-  ) => {
+  const crossing = async (h: WorkerPair, edits: readonly MultiphysicsEdit3D[], reason: RegExp) => {
     await h.bus.settle(h.client.ready);
     h.bus.config.hold = (m, side) => side === 1 && m.kind === 'error';
     const rejected = expect(h.client.preview(edits, 1)).rejects.toThrow(reason);
@@ -197,18 +197,12 @@ test('a cancel that crosses a failed preview is acknowledged and leaves the Work
   // their first tick.
   const overlapping = setup(
     7,
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: ['a', 'b'].map((id, i) =>
-        seedThermalParcel3D(profiles, {
-          id,
-          material: 'ice',
-          owner: 'start',
-          center: [0.9 * i, 3, 0],
-          temperature: 10,
-        }),
+    fixtures.snapshot(
+      ['a', 'b'].map((id, i) =>
+        fixtures.parcel(id, 'ice', 'start', [0.9 * i, 3, 0], { temperature: 10 }),
       ),
-      settings: { gravity: [0, 0, 0], dt: 0.001 },
-    }),
+      { settings: { gravity: [0, 0, 0], dt: 0.001 } },
+    ),
   );
   try {
     expect(await crossing(overlapping, [], /penetration/)).toBe(true);
@@ -218,7 +212,7 @@ test('a cancel that crosses a failed preview is acknowledged and leaves the Work
 });
 test('the host acknowledges one crossed cancel and still rejects every other stale cancel', async () => {
   const bus = createWorkerBus<MultiphysicsWorkerMessage3D>(10000);
-  const host = createMultiphysicsWorkerHost3D(bus.ports[1], profiles, spinningCopper(), {
+  const host = createMultiphysicsWorkerHost3D(bus.ports[1], fixtures.profiles, spinningCopper(), {
     work: 7,
     schedule: bus.schedule,
   });
@@ -254,9 +248,7 @@ test('the host acknowledges one crossed cancel and still rejects every other sta
   }
 });
 test('bad edits reject atomically; busy operations do not create a request queue', async () => {
-  const h = setup();
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(), async (h) => {
     await expect(
       h.bus.settle(h.client.preview([{ kind: 'remove', ids: ['absent'] }], 1)),
     ).rejects.toThrow(/absent/);
@@ -268,33 +260,23 @@ test('bad edits reject atomically; busy operations do not create a request queue
     await expect(h.client.commit(preview)).rejects.toThrow(/stale/);
     expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(h.initial);
     expect(h.bus.maximum()).toBe(1);
-  } finally {
-    h.close();
-  }
+  });
 });
 test('invalid revision replies and transport failures terminate all pending work', async () => {
-  const h = setup();
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(), async (h) => {
     h.bus.config.mapReply = (m) =>
       m.kind === 'snapshot' ? { ...m, payload: { ...(m.payload as object), revision: 100 } } : m;
     await expect(h.bus.settle(h.client.snapshot())).rejects.toThrow(/revision/);
     expect(h.bus.closed[0]).toBe(true);
     await expect(h.client.preview()).rejects.toThrow();
-  } finally {
-    h.close();
-  }
-  const b = setup();
-  try {
-    await b.bus.settle(b.client.ready);
+  });
+  await withWorker(setup(), async (b) => {
     const pending = b.client.preview();
     const rejected = expect(pending).rejects.toThrow(/broken/);
     b.bus.errors[0](Error('broken'));
     await rejected;
     expect(b.bus.removed[0]).toBe(true);
-  } finally {
-    b.close();
-  }
+  });
 });
 test('lost replies have a finite timeout and cannot leave a client operation pending', async () => {
   vi.useFakeTimers();
@@ -313,9 +295,7 @@ test('lost replies have a finite timeout and cannot leave a client operation pen
   }
 });
 test('scheduler failure and malformed host envelopes never publish a candidate', async () => {
-  const h = setup();
-  try {
-    await h.bus.settle(h.client.ready);
+  await withWorker(setup(), async (h) => {
     h.bus.config.scheduleFailure = true;
     await expect(h.bus.settle(h.client.preview())).rejects.toThrow(/Scheduler/);
     expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(h.initial);
@@ -328,37 +308,39 @@ test('scheduler failure and malformed host envelopes never publish a candidate',
     });
     expect(reads).toBe(0);
     expect(h.bus.closed[1]).toBe(true);
-  } finally {
-    h.close();
-  }
+  });
 });
 
 test('coupled fluid fracture matches Worker previews and committed continuation across budgets', async () => {
   const seed = (id: string, material: string, center: readonly [number, number, number]) =>
-    seedThermalParcel3D(profiles, { id, material, center, owner: 'authored', temperature: 20 });
-  const initial = createMultiphysicsSnapshot3D(profiles, {
-    parcels: [
+    seedThermalParcel3D(fixtures.profiles, {
+      id,
+      material,
+      center,
+      owner: 'authored',
+      temperature: 20,
+    });
+  const initial = fixtures.snapshot(
+    [
       seed('gas', 'air', [0, 0, 0]),
       seed('lower', 'copper', [1, 0, 0]),
       seed('upper', 'copper', [1, 1, 0]),
     ],
-    bonds: [{ a: 'lower', b: 'upper', strength: 0.0001, restLength: 1 }],
-    settings: { dt: 0.001, gravity: [0, 0, 0] },
-  });
-  const direct = createMultiphysicsWorld3D(profiles, initial).prepare([], 2);
+    {
+      bonds: [{ a: 'lower', b: 'upper', strength: 0.0001, restLength: 1 }],
+      settings: { dt: 0.001, gravity: [0, 0, 0] },
+    },
+  );
+  const direct = createMultiphysicsWorld3D(fixtures.profiles, initial).prepare([], 2);
   while (direct.progress().status === 'running') direct.advance(17);
   const expected = direct.result();
   expect(expected.snapshot.bonds).toHaveLength(0);
   for (const work of [1, 256]) {
-    const h = setup(work, initial);
-    try {
-      await h.bus.settle(h.client.ready);
+    await withWorker(setup(work, initial), async (h) => {
       const preview = await h.bus.settle(h.client.preview([], 2));
       expect(preview.result).toEqual(expected);
       expect((await h.bus.settle(h.client.commit(preview))).result).toEqual(expected);
       expect((await h.bus.settle(h.client.snapshot())).snapshot).toEqual(expected.snapshot);
-    } finally {
-      h.close();
-    }
+    });
   }
 });

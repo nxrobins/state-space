@@ -1,23 +1,7 @@
 /** Portable application transactions around the unchanged M5 CPU rules. */
 import { CpuStructuralWorld3D } from './structural/structural-world-core.js';
-export {
-  captureMaterialTransportMemory3D,
-  restoreMaterialTransportMemory3D,
-  followMaterialTransport3D,
-  followTranslatedMaterialTransport3D,
-  prepareMaterialTransport3D,
-  MATERIAL_TRANSPORT_MEMORY_RULES_3D,
-  type MaterialTransportMemory3D,
-} from './gameplay/material-transport-coupling.js';
-export {
-  createTerrainActorGroup3D,
-  createTranslatedActorGroup3D,
-  TERRAIN_ACTOR_GROUP_RULES_3D,
-  TERRAIN_ACTOR_GROUP_LIMITS_3D,
-  type TerrainActorPeerContact3D,
-  type TerrainActorGroupResult3D,
-  type TerrainActorGroup3D,
-} from './terrain/terrain-actor-group.js';
+export * from './gameplay/material-transport-coupling.js';
+export * from './terrain/terrain-actor-group.js';
 export {
   createMaterialTransport3D,
   readMaterialTransport3D,
@@ -32,20 +16,12 @@ export {
   type MaterialTransportReceipt3D,
 } from './gameplay/material-transport.js';
 export { createTacticalWorkerHost3D } from './tactical/tactical-worker-host.js';
-export {
-  createTacticalWorkerClient3D,
-  tacticalBrowserWorkerTransport3D,
-} from './tactical/tactical-worker-client.js';
+export * from './tactical/tactical-worker-client.js';
 export {
   TACTICAL_WORKER_PROTOCOL_3D,
   TACTICAL_WORKER_LIMITS_3D,
 } from './tactical/tactical-worker-wire.js';
 export type { TacticalTransport3D } from './tactical/tactical-worker-wire.js';
-export type {
-  TacticalWorkerClient3D,
-  TacticalWorkerOptions3D,
-  TacticalWorkerCommit3D,
-} from './tactical/tactical-worker-client.js';
 export {
   TACTICAL_QUERY_BATCH_RULES_3D,
   TACTICAL_PREVIEW_QUERY_BATCH_RULES_3D,
@@ -57,18 +33,7 @@ export type {
   TacticalWorkerQueryBatch3D,
   TacticalWorkerPreviewQueryBatch3D,
 } from './tactical/tactical-worker-queries.js';
-export {
-  createTacticalPreviewQueue3D,
-  TACTICAL_PREVIEW_RULES_3D,
-  TACTICAL_PREVIEW_LIMITS_3D,
-} from './tactical/tactical-previews.js';
-export type {
-  TacticalPreviewQueue3D,
-  TacticalPreviewTicket3D,
-  TacticalPreviewOutcome3D,
-  TacticalPreviewEditor3D,
-  TacticalPreviewCapture3D,
-} from './tactical/tactical-previews.js';
+export * from './tactical/tactical-previews.js';
 import type { MaterialMotionTrace3D } from './motion-trace.js';
 import type { MaterialMotionPaths3D } from './gameplay/motion-paths.js';
 export { PATH_JOURNAL_RULES_3D, PATH_JOURNAL_LIMITS_3D } from './gameplay/path-journal.js';
@@ -141,42 +106,9 @@ export type {
   GeometryExposure3D,
   MaterialExposure3D,
 } from './gameplay/gameplay-geometry.js';
-export {
-  createTerrainBody3D,
-  readTerrainBody3D,
-  stepTerrainBody3D,
-  TERRAIN_BODY_RULES_VERSION_3D,
-  TERRAIN_BODY_LIMITS_3D,
-} from './terrain/terrain-body.js';
-export type {
-  TerrainBodyState3D,
-  TerrainBodyInitial3D,
-  TerrainBodyCommand3D,
-  TerrainBodyResolution3D,
-  BodySupport3D,
-} from './terrain/terrain-body.js';
-export {
-  createTerrainMotion3D,
-  TERRAIN_MOTION_RULES_3D,
-  TERRAIN_MOTION_LIMITS_3D,
-} from './terrain/terrain-motion.js';
-export type {
-  TerrainMotion3D,
-  TerrainMotionOptions3D,
-  TerrainMotionContact3D,
-  TerrainMotionResolution3D,
-} from './terrain/terrain-motion.js';
-export {
-  createTerrainDisplacement3D,
-  TERRAIN_DISPLACEMENT_RULES_3D,
-  TERRAIN_DISPLACEMENT_LIMITS_3D,
-} from './terrain/terrain-displacement.js';
-export type {
-  TerrainDisplacement3D,
-  TerrainDisplacementOptions3D,
-  TerrainDisplacementContact3D,
-  TerrainDisplacementResult3D,
-} from './terrain/terrain-displacement.js';
+export * from './terrain/terrain-body.js';
+export * from './terrain/terrain-motion.js';
+export * from './terrain/terrain-displacement.js';
 export {
   translateStructuralRegionWithPaths3D,
   TRANSLATION_PATH_RULES_3D,
@@ -189,42 +121,9 @@ export type {
   TranslationMovement3D,
   TranslationAction3D,
 } from './gameplay/translation-paths.js';
-export {
-  createTranslationDisplacement3D,
-  TRANSLATION_DISPLACEMENT_RULES_3D,
-  TRANSLATION_DISPLACEMENT_LIMITS_3D,
-} from './gameplay/translation-displacement.js';
-export type {
-  TranslationCarry3D,
-  TranslationDisplacementOptions3D,
-  TranslationDisplacementResult3D,
-  TranslationDisplacement3D,
-} from './gameplay/translation-displacement.js';
-export {
-  createTerrainBodyGroup3D,
-  createTranslationBodyGroup3D,
-  TERRAIN_BODY_GROUP_RULES_3D,
-  TERRAIN_BODY_GROUP_LIMITS_3D,
-} from './terrain/terrain-body-group.js';
-export type {
-  NamedTerrainBody3D,
-  BodyDisplacementResponse3D,
-  TerrainBodyGroupOptions3D,
-  TerrainBodyGroupResult3D,
-  TerrainBodyGroup3D,
-} from './terrain/terrain-body-group.js';
-export {
-  moveTerrainActors3D,
-  ACTOR_MOVEMENT_RULES_3D,
-  ACTOR_MOVEMENT_LIMITS_3D,
-} from './gameplay/actor-movement.js';
-export type {
-  ActorMovementCommand3D,
-  ActorMovementResult3D,
-  ActorMovementResponse3D,
-  ActorMovementContact3D,
-  ActorFooting3D,
-} from './gameplay/actor-movement.js';
+export * from './gameplay/translation-displacement.js';
+export * from './terrain/terrain-body-group.js';
+export * from './gameplay/actor-movement.js';
 export {
   MATERIAL_RESERVOIR_RULES_VERSION_3D,
   MATERIAL_RESERVOIR_LIMITS_3D,

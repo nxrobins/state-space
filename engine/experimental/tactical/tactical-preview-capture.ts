@@ -1,4 +1,5 @@
 /** Queue capture is opt-in; callers cannot disable a session's required paths. */
+import { assertRecordFields } from '../../portable-data.js';
 import { motionEntryLimit3D } from '../motion-trace.js';
 import { motionPathLimits3D } from '../gameplay/motion-paths.js';
 import { actionRunLimit3D } from '../gameplay/action-journal.js';
@@ -14,17 +15,7 @@ function fields(
   value: unknown,
   allowed: readonly string[],
 ): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-    Reflect.ownKeys(value).some((k) => typeof k !== 'string' || !allowed.includes(k)) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid preview capture options.');
+  assertRecordFields(value, [], allowed, 'Invalid preview capture options.');
 }
 /** Validates and detaches options before the queue invalidates any accepted work. */
 export function previewCaptureOptions3D(
