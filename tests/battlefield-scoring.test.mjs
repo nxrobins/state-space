@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { forecastTimings } from '../scripts/battlefield/choice-client.mjs';
-import { scoreForecasts, scoreFreshCrossing } from '../scripts/battlefield/score-forecasts.mjs';
+import {
+  forecastCase,
+  scoreForecasts,
+  scoreFreshCrossing,
+} from '../scripts/battlefield/score-forecasts.mjs';
 import { pack } from '../scripts/battlefield/slice.mjs';
 
 const build = 'a'.repeat(64);
@@ -20,6 +24,21 @@ const cases = [
   { ...decision, tick: 112 },
 ];
 const development = { phase: 'development', build, cases };
+
+test('reference identities preserve command order, signed zero and same-tick mission saves', () => {
+  const brake = { impulse: [-1, 0, -0] },
+    lateral = { impulse: [0, 0, -0.001] };
+  const checkpoint = (edits) => forecastCase('checkpoint', 104, { tick: 104 }, [edits, [], [], []]);
+  const original = checkpoint([brake, lateral]);
+  assert.notEqual(original.commandSHA256, checkpoint([lateral, brake]).commandSHA256);
+  assert.notEqual(
+    original.commandSHA256,
+    checkpoint([{ impulse: [-1, 0, 0] }, lateral]).commandSHA256,
+  );
+  const loaded = (order) =>
+    forecastCase('mission', 250, { world: { tick: 250 }, orders: [order] }, 'hold');
+  assert.notEqual(loaded('move-engineer').stateSHA256, loaded('advance-together').stateSHA256);
+});
 
 function series(attempts = 20) {
   return cases.flatMap((item) =>
@@ -153,8 +172,11 @@ function crossing() {
 }
 
 test('a slow brake fails despite fast replies and 23 fast decisions', () => {
-  const { reports, score } = crossing();
+  const { reports, score, packet } = crossing();
   const result = score();
+  const start = packet.slices[2].results.at(-1).snapshot;
+  const brake = forecastCase('continuous', 104, start, packet.slices[3].edits);
+  for (const [name, value] of Object.entries(brake)) assert.equal(result.cases[3][name], value);
   assert.equal(result.passed, false);
   assert.equal(result.cases.length, 24);
   assert.deepEqual(
