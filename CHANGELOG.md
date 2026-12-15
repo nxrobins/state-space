@@ -109,6 +109,9 @@ date of the last change in the section.
 
 ### Changed
 
+- Share the browser replay and reporting code for Volume Lab, Crossing and
+  Cavern while keeping each demo's reference format and acceptance checks (#171).
+
 - Share Element Fighter special move definitions, neutral action defaults and
   test fighter setup while retaining distinct command directions (#170).
 
