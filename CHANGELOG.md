@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share geometry query dispatch and outgoing message construction across
+  the reactive and tactical workers (#194).
 - Share frame comparisons and restart points across the crossing mission,
   multi-turn and two-unit replay checks (#193).
 - Share tactical branch setup, paused driver steps and rollback checks in
