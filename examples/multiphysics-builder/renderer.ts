@@ -1,11 +1,7 @@
 /** Oriented multiphysics renderer. One submit and completion per frame; caller owns the device. */
+import { createInstancedRenderer } from '../shared/instanced-renderer.js';
 import { TACTICAL_CAMERA_WGSL_3D } from 'state-space-engine/experimental/3d/tactical-renderer';
-import {
-  INSTANCE_FLOATS,
-  MAX_INSTANCES,
-  type BuilderScene,
-  type BuilderCamera,
-} from './presentation.js';
+import { INSTANCE_FLOATS, MAX_INSTANCES, type BuilderScene } from './presentation.js';
 const SHADER =
   TACTICAL_CAMERA_WGSL_3D +
   `
@@ -54,188 +50,35 @@ fn rotate(q:vec4f,v:vec3f)->vec3f { let t=2.*cross(q.xyz,v); return v+q.w*t+cros
  return vec4f(v.color.rgb*shade*outline,1.);
 }
 `;
-export async function createBuilderRenderer(device: GPUDevice, format: GPUTextureFormat) {
-  const owned: GPUBuffer[] = [],
-    buffer = (size: number, usage: GPUBufferUsageFlags) => {
-      const b = device.createBuffer({ size, usage });
-      owned.push(b);
-      return b;
-    };
-  let flight: Promise<string> | null = null,
-    closed = false,
-    closing: Promise<void> | null = null,
-    failure: string | null = null,
-    uploaded: string | null = null,
-    frames = 0,
-    worstFrameMs = 0,
-    setupScope = true;
-  const timings: number[] = [];
-  device.pushErrorScope('validation');
-  try {
-    const module = device.createShaderModule({ code: SHADER }),
-      info = await module.getCompilationInfo();
-    if (info.messages.some((m) => m.type === 'error'))
-      throw Error(info.messages.map((m) => m.message).join('\n'));
-    const cameraLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
-    });
-    const instanceLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-      ],
-    });
-    const pipeline = await device.createRenderPipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [cameraLayout, instanceLayout] }),
-      vertex: { module, entryPoint: 'vertex' },
-      fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
-      primitive: { topology: 'triangle-list' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    });
-    const uniform = buffer(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
-      instances = buffer(
-        MAX_INSTANCES * INSTANCE_FLOATS * 4,
-        GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      );
-    const cameraBind = device.createBindGroup({
-        layout: cameraLayout,
-        entries: [{ binding: 0, resource: { buffer: uniform } }],
-      }),
-      instanceBind = device.createBindGroup({
-        layout: instanceLayout,
-        entries: [{ binding: 0, resource: { buffer: instances } }],
-      });
-    setupScope = false;
-    const error = await device.popErrorScope();
-    if (error) throw Error(error.message);
-    void device.lost.then((lost) => {
-      if (!closed) failure = `Device lost: ${lost.message}`;
-    });
-    return {
+export function createBuilderRenderer(device: GPUDevice, format: GPUTextureFormat) {
+  return createInstancedRenderer(device, format, {
+    shader: SHADER,
+    fragment: 'fragment',
+    clear: [0.035, 0.05, 0.075, 1],
+    maxInstances: MAX_INSTANCES,
+    stride: INSTANCE_FLOATS * 4,
+    history: 512,
+    drawEmpty: false,
+    invalidTarget: 'Invalid builder render targets.',
+    data: (scene: BuilderScene) => scene,
+    instances: (scene) => scene.instances,
+    cacheKey: (scene) => scene.identity,
+    metrics: (stats) => ({
       /** Completed-frame durations (encode through GPU completion), most recent 512. */
       get timings() {
-        return [...timings];
+        return [...stats.times];
       },
       get worstFrameMs() {
-        return worstFrameMs;
+        return stats.worst;
       },
       get frameCount() {
-        return frames;
+        return stats.frames;
       },
       resetTimings() {
-        timings.length = 0;
-        worstFrameMs = 0;
+        stats.times.length = 0;
+        stats.worst = 0;
       },
-      async render(
-        scene: BuilderScene,
-        camera: BuilderCamera,
-        color: GPUTexture,
-        depth: GPUTexture,
-      ): Promise<string> {
-        if (closed || closing || flight || failure)
-          throw Error(failure ?? 'Renderer unavailable or a frame is already outstanding.');
-        if (
-          scene.count > MAX_INSTANCES ||
-          color.width !== depth.width ||
-          color.height !== depth.height ||
-          color.format !== format ||
-          depth.format !== 'depth32float'
-        )
-          throw Error('Invalid builder render targets.');
-        const start = performance.now(),
-          bytes = new ArrayBuffer(96),
-          tan = Math.tan(camera.fovY / 2);
-        new Float32Array(bytes).set([
-          ...camera.eye,
-          0,
-          ...camera.right,
-          0,
-          ...camera.up,
-          0,
-          ...camera.forward,
-          0,
-          (tan * color.width) / color.height,
-          tan,
-          camera.far / (camera.far - camera.near),
-          (-camera.near * camera.far) / (camera.far - camera.near),
-        ]);
-        const work = Promise.resolve().then(async () => {
-          device.pushErrorScope('validation');
-          let error: unknown;
-          try {
-            device.queue.writeBuffer(uniform, 0, bytes);
-            if (uploaded !== scene.identity && scene.count)
-              device.queue.writeBuffer(instances, 0, scene.instances);
-            const encoder = device.createCommandEncoder(),
-              pass = encoder.beginRenderPass({
-                colorAttachments: [
-                  {
-                    view: color.createView(),
-                    clearValue: [0.035, 0.05, 0.075, 1],
-                    loadOp: 'clear',
-                    storeOp: 'store',
-                  },
-                ],
-                depthStencilAttachment: {
-                  view: depth.createView(),
-                  depthClearValue: 1,
-                  depthLoadOp: 'clear',
-                  depthStoreOp: 'store',
-                },
-              });
-            pass.setPipeline(pipeline);
-            pass.setBindGroup(0, cameraBind);
-            pass.setBindGroup(1, instanceBind);
-            if (scene.count) pass.draw(36, scene.count);
-            pass.end();
-            device.queue.submit([encoder.finish()]);
-          } catch (e) {
-            error = e;
-          }
-          const results = await Promise.allSettled([
-            device.popErrorScope(),
-            device.queue.onSubmittedWorkDone(),
-          ]);
-          for (const result of results)
-            if (result.status === 'rejected') error ??= result.reason;
-            else if (result.value) error ??= Error(result.value.message);
-          if (failure) error ??= Error(failure);
-          if (error) {
-            failure = error instanceof Error ? error.message : 'Render failed.';
-            throw Error(failure);
-          }
-          uploaded = scene.identity;
-          frames++;
-          const elapsed = performance.now() - start;
-          worstFrameMs = Math.max(worstFrameMs, elapsed);
-          timings.push(elapsed);
-          if (timings.length > 512) timings.shift();
-          return scene.identity;
-        });
-        flight = work;
-        try {
-          return await work;
-        } finally {
-          flight = null;
-        }
-      },
-      close() {
-        closing ??= (async () => {
-          try {
-            await flight;
-          } catch {
-            /* render drained its submission */
-          } finally {
-            closed = true;
-            for (const b of owned) b.destroy();
-          }
-        })();
-        return closing;
-      },
-    };
-  } catch (error) {
-    if (setupScope) await device.popErrorScope().catch(() => {});
-    for (const b of owned) b.destroy();
-    throw error;
-  }
+    }),
+  });
 }
 export type BuilderRenderer = Awaited<ReturnType<typeof createBuilderRenderer>>;

@@ -2,7 +2,7 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 /** Actual conservative edits and bound geometry; no material runtime. */
 import { describe, expect, test } from 'vitest';
 import { MAT } from '../3d.js';
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 
 import { createTacticalSession3D } from '../tactical-session.js';
 import { createMaterialTransport3D } from './material-transport.js';
@@ -14,7 +14,7 @@ import {
 import type { TacticalSessionPolicy3D } from '../tactical/tactical-session-view.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 function fixture(identical = false) {
-  const w = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, identical ? MAT.STEAM : MAT.SAND, identical ? 110 : 20);
   w.setCell(2, 1, 1, MAT.STEAM, 110);
   const terrain = w.snapshot(),
@@ -29,12 +29,7 @@ function fixture(identical = false) {
   const actions: Parameters<NonNullable<TacticalSessionPolicy3D<Game>['reduceTranslation']>>[0][] =
     [];
   const session = createTacticalSession3D(
-    {
-      worldId: 'transport-translation',
-      gameRulesVersion: 'test-1',
-      terrain,
-      game: { wind: memory },
-    },
+    tacticalInput('transport-translation', 'test-1', terrain, { wind: memory }),
     {
       validateGame({ game, terrain: s }) {
         restore(s, game.wind);

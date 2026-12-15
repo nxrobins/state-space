@@ -1,21 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PROFILE_STORAGE_KEY, createDefaultProfile, loadProfile, resetProfile, saveProfile, type StorageLike } from './profile';
-
-class MemoryStorage implements StorageLike {
-  private values = new Map<string, string>();
-
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.values.delete(key);
-  }
-}
+import { PROFILE_STORAGE_KEY, createDefaultProfile, loadProfile, resetProfile, saveProfile } from './profile';
+import { MemoryStorage } from '../test-support/memory-storage';
 
 describe('profile persistence', () => {
   it('creates and saves a durable profile with starter unlocks', () => {

@@ -1,4 +1,7 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny executed-path checks. Old M5, native and GPU execution remain held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -7,7 +10,6 @@ import { reactiveTickMovementSource3D, bindReactiveTickMovement3D } from './reac
 import { REACTIVE_EVOLUTION_RULES_3D, startReactiveEvolutionJob3D } from './reactive-evolution.js';
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
   createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   createReactiveWorldSnapshot3D as world,
@@ -35,18 +37,12 @@ holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, warm: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
   warm = await createReactiveMaterialRegistry3D();
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
 });
-const shape = { width: 3, height: 3, depth: 1 },
+const shape = gridSize(3, 3, 1),
   capture: ReactiveTickOptions3D = { motion: { maxEntries: 8192 } };
-const place = (
-  x = 0,
-  y = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z: 0, material, thermal });
+const place = (x = 0, y = 0, material: number = MAT.STONE, thermal = 70) =>
+  fixtures.place(x, y, 0, material, thermal);
 const state = (
   edits: ReactiveMaterialEdit3D[] = [place()],
   absoluteTick = 0,
@@ -54,18 +50,13 @@ const state = (
   registry = r,
 ) => {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return world(registry, edit(registry, block(registry, dimensions), edits).block, absoluteTick);
+  return fixtures.world(registry, dimensions, edits, absoluteTick);
 };
 function finish<J extends { progress(): { status: string }; advance(work?: number): unknown }>(
   job: J,
   work = 7,
 ): J {
-  let calls = 0;
-  while (job.progress().status === 'running') {
-    if (++calls > 10000) throw Error('Tiny job work bound');
-    job.advance(work);
-  }
-  return job;
+  return fixtures.finishJob(job, work, 10000, 'Tiny job work bound');
 }
 const run = (s = state(), options = capture, work = 7, registry = r) =>
   finish(tick(registry, s, options), work);
@@ -80,23 +71,16 @@ const apply = (b: ReactiveMaterialBlock3D, trace: ReactiveMotionReport3D) => {
   return out;
 };
 function input(absoluteTick = 0, edits: ReactiveMaterialEdit3D[] = [place()]) {
-  return {
-    worldId: 'motion-world',
-    gameRulesVersion: 'motion-game-1',
-    domains: domains(r, state(edits, absoluteTick), [
-      { id: 'flask', world: state([], absoluteTick) },
-    ]),
-    game: { ap: 2, turn: 0 },
-  };
+  return fixtures.sessionInput(
+    'motion-world',
+    'motion-game-1',
+    domains(r, state(edits, absoluteTick), [{ id: 'flask', world: state([], absoluteTick) }]),
+    { ap: 2, turn: 0 },
+  );
 }
 type Game = ReturnType<typeof input>['game'];
 function ready(b: ReactiveBranch3D<Game>, work = 7) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny branch work bound');
-    b.advance(work);
-  }
-  return b;
+  return fixtures.finishBranch(b, work, 10000, 'Tiny branch work bound');
 }
 
 describe('executed reactive motion and bounded preview provenance', () => {
@@ -201,7 +185,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     const before = state(
       [place(0, 0), place(0, 1), { kind: 'bond', x: 0, y: 0, z: 0, direction: 3, bonded: true }],
       0,
-      { width: 1, height: 3, depth: 1 },
+      gridSize(1, 3, 1),
     );
     expect(run(before).motion().passes[28].segments).toEqual([
       { origin: 0, from: 0, to: 1, mode: 'linear', component: 0 },
@@ -210,19 +194,10 @@ describe('executed reactive motion and bounded preview provenance', () => {
     ]);
   });
   test('structural capture includes the distant bridge released by a removed support', () => {
-    const edits: ReactiveMaterialEdit3D[] = [
-      ...Array.from({ length: 5 }, (_, x) => place(x)),
-      ...Array.from({ length: 4 }, (_, x) => ({
-        kind: 'bond' as const,
-        x,
-        y: 0,
-        z: 0,
-        direction: 1,
-        bonded: true,
-      })),
-    ];
-    const j = run(state(edits, 0, { width: 5, height: 2, depth: 1 })),
+    const edits: ReactiveMaterialEdit3D[] = fixtures.bondedStoneRow(0, 70);
+    const j = run(state(edits, 0, gridSize(5, 2, 1))),
       segments = j.motion().passes[28].segments;
+    recordComparison('inputs-walkway-motion', [edits, segments]);
     expect(segments.filter((s) => s.mode === 'linear').map((s) => s.from)).toEqual([0, 1, 2, 3, 4]);
     expect(segments.find((s) => s.from === 4)).toMatchObject({ to: 9, component: 0 });
   });
@@ -230,7 +205,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     const before = state(
         [place(0, 0, MAT.STONE, 150), place(1, 0, MAT.STONE, 20)],
         0,
-        { width: 2, height: 1, depth: 1 },
+        gridSize(2, 1, 1),
         warm,
       ),
       j = run(before, capture, 7, warm),
@@ -245,13 +220,13 @@ describe('executed reactive motion and bounded preview provenance', () => {
     expect(b).toEqual(j.result().state.block);
   });
   test('freezing occurs at the recorded phase boundary without invented movement', () => {
-    const before = state([place(0, 1, MAT.WATER, 0)], 0, { width: 1, height: 2, depth: 1 }),
+    const before = state([place(0, 1, MAT.WATER, 0)], 0, gridSize(1, 2, 1)),
       trace = run(before).motion();
     expect(trace.passes[26].changes.some((c) => (c.packed & 255) === MAT.ICE)).toBe(true);
     expect(trace.passes[26].segments).toEqual([]);
   });
   test('combustion transformations appear after phase changes and conserve the captured energy', () => {
-    const before = state([place(0, 1, MAT.WOOD, 181)], 0, { width: 1, height: 2, depth: 1 }),
+    const before = state([place(0, 1, MAT.WOOD, 181)], 0, gridSize(1, 2, 1)),
       j = run(before),
       trace = j.motion();
     expect(j.result().report.evolution.reactions.reactedPairs.length).toBe(1);
@@ -290,7 +265,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     }
   });
   test('a melting held cell retires canonically before the structural pass', () => {
-    const before = state([place(0, 0, MAT.ICE, 60)], 0, { width: 1, height: 2, depth: 1 }),
+    const before = state([place(0, 0, MAT.ICE, 60)], 0, gridSize(1, 2, 1)),
       owner = createReactiveWorld3D(r, before.block);
     owner.hold({ id: 'ice', cells: [[0, 0, 0]], expiresAtTick: 2 });
     const saved = owner.snapshot(),
@@ -318,18 +293,18 @@ describe('executed reactive motion and bounded preview provenance', () => {
     expect(c.result()).toEqual(a.result());
   });
   test('dense odd-volume capture remains bounded and exactly matches uncaptured physics', () => {
-    const before = state([place(0, 0, MAT.SAND), place(2, 0), place(1, 2, MAT.WATER, 40)], 1, {
-        width: 5,
-        height: 5,
-        depth: 5,
-      }),
+    const before = state(
+        [place(0, 0, MAT.SAND), place(2, 0), place(1, 2, MAT.WATER, 40)],
+        1,
+        cube(5),
+      ),
       j = run(before);
     expect(j.motion().entries).toBeLessThanOrEqual(8192);
     expect(apply(before.block, j.motion())).toEqual(j.result().state.block);
     expect(j.result()).toEqual(run(before, {}).result());
   });
   test('a budget counts empty pass headers exactly and one fewer entry overflows', () => {
-    const before = state([], 0, { width: 1, height: 1, depth: 1 });
+    const before = state([], 0, cube(1));
     expect(run(before, { motion: { maxEntries: 29 } }).motion()).toMatchObject({
       status: 'complete',
       entries: 29,
@@ -361,11 +336,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     }
   });
   test('random captures equal full block diffs at every boundary and overflow at the exact pass', () => {
-    let seed = 4242;
-    const next = (n: number) => {
-      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-      return Math.floor((seed / 4294967296) * n);
-    };
+    const next = fixtures.randomIndex(4242);
     const ids = warm.materialIds,
       diff = (from: ReactiveMaterialBlock3D, to: ReactiveMaterialBlock3D) =>
         to.packedCells.flatMap((packed, index) =>
@@ -377,7 +348,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
         );
     let overflowed = 0;
     for (let k = 0; k < 24; k++) {
-      const size = { width: 1 + next(5), height: 1 + next(5), depth: 1 + next(5) };
+      const size = gridSize(1 + next(5), 1 + next(5), 1 + next(5));
       let b = block(warm, size);
       for (let e = 8 + next(32); e > 0; e--) {
         const at = { x: next(size.width), y: next(size.height), z: next(size.depth) },
@@ -416,6 +387,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
         ),
         trace = full.motion();
       boundaries.push(full.result().state.block);
+      recordComparison(`inputs-motion-${k}`, [before, trace]);
       expect(trace.status).toBe('complete');
       expect(trace.passes.map((p) => p.changes)).toEqual(
         boundaries.slice(1).map((x, i) => diff(boundaries[i], x)),
@@ -470,7 +442,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
   });
   test('capture options are owned before the caller can mutate their budget', () => {
     const opts = { motion: { maxEntries: 29 } },
-      j = tick(r, state([], 0, { width: 1, height: 1, depth: 1 }), opts);
+      j = tick(r, state([], 0, cube(1)), opts);
     opts.motion.maxEntries = 0;
     finish(j);
     expect(j.motion().status).toBe('complete');
@@ -517,7 +489,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     expect(() => owner.commitTick(stale)).toThrow(/stale/);
   });
   test('reservoirs share one aggregate entry budget and overflow clears earlier domain traces', () => {
-    const empty = state([], 0, { width: 1, height: 1, depth: 1 }),
+    const empty = state([], 0, cube(1)),
       all = domains(r, empty, [{ id: 'flask', world: empty }]);
     const complete = finish(domainTick(r, all, { motion: { maxEntries: 58 } }));
     expect(complete.motion()).toMatchObject({ status: 'complete', entries: 58 });
@@ -532,7 +504,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
     expect(overflow.result()).toEqual(complete.result());
   });
   test('eight domains cannot multiply the capture budget and disabled domain capture stays empty', () => {
-    const empty = state([], 0, { width: 1, height: 1, depth: 1 }),
+    const empty = state([], 0, cube(1)),
       all = domains(
         r,
         empty,
@@ -638,6 +610,7 @@ describe('executed reactive motion and bounded preview provenance', () => {
       b.advance(7);
     }
     const prior = b.lastMovement();
+    recordComparison('partial-tick', prior);
     b.advance(1);
     b.advance(1);
     expect(b.lastMovement()).toEqual(prior);

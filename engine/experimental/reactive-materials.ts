@@ -84,14 +84,7 @@ export {
   type ReactiveWorldTickProgress3D,
   type ReactiveWorldTickJob3D,
 } from './reactive/reactive-world-tick.js';
-export {
-  createReactiveWorld3D,
-  type ReactiveWorld3D,
-  type ReactiveWorldTickCommit3D,
-  type ReactiveWorldEditCommit3D,
-  type ReactiveWorldTranslationCommit3D,
-  type ReactiveWorldHoldCommit3D,
-} from './reactive/reactive-world.js';
+export * from './reactive/reactive-world.js';
 export {
   REACTIVE_HOLD_RULES_3D,
   REACTIVE_HOLD_LIMITS_3D,
@@ -110,20 +103,7 @@ export {
   type ReactiveSessionSnapshot3D,
   type ReactiveSessionRevision3D,
 } from './reactive/reactive-session-state.js';
-export {
-  createReactiveSession3D,
-  type ReactiveSession3D,
-  type ReactiveSessionCommand3D,
-  type ReactiveSessionPolicy3D,
-  type ReactiveSessionQueryAccess3D,
-  type ReactiveSessionMovementAccess3D,
-  type ReactiveBranchStatus3D,
-  type ReactiveBranchProgress3D,
-  type ReactiveSessionBoundary3D,
-  type ReactiveSessionPreview3D,
-  type ReactiveBranch3D,
-  type ReactiveSessionCommit3D,
-} from './reactive/reactive-session.js';
+export * from './reactive/reactive-session.js';
 export {
   REACTIVE_GEOMETRY_RULES_3D,
   type ReactiveGeometryStamp3D,
@@ -148,56 +128,10 @@ export {
   type ReactiveTranslationPaths3D,
   type ReactiveTranslationMovement3D,
 } from './reactive/reactive-translation-motion.js';
-export {
-  REACTIVE_TRANSLATION_DISPLACEMENT_RULES_3D,
-  REACTIVE_TRANSLATION_DISPLACEMENT_LIMITS_3D,
-  createReactiveTranslationDisplacement3D,
-  type ReactiveTranslationCarry3D,
-  type ReactiveTranslationDisplacementOptions3D,
-  type ReactiveTranslationDisplacementResult3D,
-  type ReactiveTranslationDisplacement3D,
-} from './reactive/reactive-translation-displacement.js';
-export type { ReactiveSessionTranslationAccess3D } from './reactive/reactive-session.js';
-export {
-  REACTIVE_ACTOR_GROUP_RULES_3D,
-  REACTIVE_ACTOR_GROUP_LIMITS_3D,
-  REACTIVE_ACTOR_MOVEMENT_RULES_3D,
-  REACTIVE_ACTOR_MOVEMENT_LIMITS_3D,
-  createReactiveActorGroup3D,
-  createReactiveTranslatedActorGroup3D,
-  moveReactiveActors3D,
-  type NamedReactiveBody3D,
-  type ReactiveActorGroupOptions3D,
-  type ReactiveActorPeerContact3D,
-  type ReactiveActorGroupResult3D,
-  type ReactiveActorGroup3D,
-  type ReactiveActorMovementCommand3D,
-  type ReactiveActorMovementContact3D,
-  type ReactiveActorFooting3D,
-  type ReactiveActorMovementResponse3D,
-  type ReactiveActorMovementResult3D,
-} from './reactive/reactive-actor-group.js';
-export {
-  REACTIVE_BODY_RULES_3D,
-  REACTIVE_BODY_LIMITS_3D,
-  createReactiveBody3D,
-  readReactiveBody3D,
-  stepReactiveBody3D,
-  type ReactiveBody3D,
-  type ReactiveBodyInitial3D,
-  type ReactiveBodyCommand3D,
-  type ReactiveBodyResolution3D,
-} from './reactive/reactive-body.js';
-export {
-  REACTIVE_DISPLACEMENT_RULES_3D,
-  REACTIVE_DISPLACEMENT_LIMITS_3D,
-  createReactiveDisplacement3D,
-  type ReactiveDisplacement3D,
-  type ReactiveDisplacementOptions3D,
-  type ReactiveDisplacementContact3D,
-  type ReactiveDisplacementResult3D,
-  type ReactiveCarry3D,
-} from './reactive/reactive-displacement.js';
+export * from './reactive/reactive-translation-displacement.js';
+export * from './reactive/reactive-actor-group.js';
+export * from './reactive/reactive-body.js';
+export * from './reactive/reactive-displacement.js';
 export {
   GEOMETRY_SCALE_3D,
   GEOMETRY_LIMITS_3D,
@@ -220,39 +154,9 @@ export {
   type ReactiveReservoir3D,
   type ReactiveDomainsSnapshot3D,
 } from './reactive/reactive-domain-state.js';
-export {
-  createReactiveDomainSet3D,
-  createReactiveDomainsTickJob3D,
-  type ReactiveDomainSet3D,
-  type ReactiveDomainCommit3D,
-  type ReactiveDomainsTickReport3D,
-  type ReactiveDomainsTickResult3D,
-  type ReactiveDomainsTickProgress3D,
-  type ReactiveDomainsTickJob3D,
-  type ReactiveDomainsMotion3D,
-} from './reactive/reactive-domains.js';
-export {
-  REACTIVE_TRANSFER_RULES_3D,
-  REACTIVE_TRANSFER_LIMITS_3D,
-  createReactiveTransferJob3D,
-  type ReactiveTransferRequest3D,
-  type ReactiveTransferReceipt3D,
-  type ReactiveTransferResult3D,
-  type ReactiveTransferProgress3D,
-  type ReactiveTransferJob3D,
-} from './reactive/reactive-transfer.js';
-export {
-  createReactiveTranslationJob3D,
-  REACTIVE_TRANSLATION_RULES_3D,
-  REACTIVE_TRANSLATION_LIMITS_3D,
-  type ReactiveTranslationCoordinate3D,
-  type ReactiveTranslationRequest3D,
-  type ReactiveTranslationStep3D,
-  type ReactiveTranslationReceipt3D,
-  type ReactiveTranslationResult3D,
-  type ReactiveTranslationProgress3D,
-  type ReactiveTranslationJob3D,
-} from './reactive/reactive-translation.js';
+export * from './reactive/reactive-domains.js';
+export * from './reactive/reactive-transfer.js';
+export * from './reactive/reactive-translation.js';
 export {
   REACTIVE_TRANSPORT_RULES_3D,
   REACTIVE_TRANSPORT_SCHEMA_3D,
@@ -285,19 +189,7 @@ export {
   type ReactiveTransportPaths3D,
   type ReactiveTransportMovement3D,
 } from './reactive/reactive-transport-motion.js';
-export {
-  REACTIVE_TRANSPORT_DISPLACEMENT_RULES_3D,
-  REACTIVE_TRANSPORT_DISPLACEMENT_LIMITS_3D,
-  createReactiveTransportDisplacement3D,
-  type ReactiveTransportDisplacement3D,
-  type ReactiveTransportDisplacementResult3D,
-} from './reactive/reactive-transport-displacement.js';
-export { createReactiveTransportedActorGroup3D } from './reactive/reactive-actor-group.js';
-export type {
-  ReactiveTransportCommand3D,
-  ReactiveTransportCommandResult3D,
-  ReactiveSessionTransportAccess3D,
-} from './reactive/reactive-session.js';
+export * from './reactive/reactive-transport-displacement.js';
 export {
   REACTIVE_WORKER_PROTOCOL_3D,
   REACTIVE_WORKER_LIMITS_3D,
@@ -305,16 +197,7 @@ export {
   type ReactiveWorkerPreviewOptions3D,
 } from './reactive/reactive-worker-wire.js';
 export { createReactiveWorkerHost3D } from './reactive/reactive-worker-host.js';
-export {
-  createReactiveWorkerClient3D,
-  reactiveBrowserWorkerTransport3D,
-  type ReactiveWorkerClient3D,
-  type ReactiveWorkerState3D,
-  type ReactiveWorkerClientOptions3D,
-  type ReactiveWorkerTicket3D,
-  type ReactiveWorkerOutcome3D,
-  type ReactiveWorkerInspectionProgress3D,
-} from './reactive/reactive-worker-client.js';
+export * from './reactive/reactive-worker-client.js';
 export {
   REACTIVE_CHANGE_RULES_3D,
   REACTIVE_CHANGE_LIMITS_3D,
@@ -335,8 +218,4 @@ export {
   type ReactiveWorkerQueryBatch3D,
   type ReactiveQueryProgress3D,
 } from './reactive/reactive-worker-queries.js';
-export {
-  createThermalMaterialRegistry3D,
-  THERMAL_MATERIAL_PACK_3D,
-  THERMAL_MAT_3D,
-} from './reactive/thermal-materials.js';
+export * from './reactive/thermal-materials.js';

@@ -1,15 +1,10 @@
 /** Supervised CPU regression for two successive crossing decisions. */
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
-import { runCrossingCheckpoint } from './crossing_checkpoint.mjs';
+import { runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
 import { at } from './crossing_reference.mjs';
 import { complete, logReplay } from './crossing_order_replay.mjs';
 import { createCrossingSession, standingOn } from './commanded_crossing_turn.mjs';
 import { ticks, twoUnitCrossingScene } from './moving_crossing_scene.mjs';
-import { hash } from './liquid_contact_engine.mjs';
 
 const orders = {
   setup: { engineer: 'move-into-range', unit: 'wait' },
@@ -165,17 +160,19 @@ function exercise(api, profiles, initial, digest, folder, summary) {
     else {
       const measured = qualify(api, id, before, frames, final);
       const frameHashes = frames.map((f) => digest(f));
-      const packet = gzipSync(
-        serialize({ initial: before, order: savedOrders[id], frames, final }),
-      );
-      writeFileSync(resolve(folder, id + '.ticks.v8.gz'), packet);
+      const packetSHA256 = savePacket(folder, id, {
+        initial: before,
+        order: savedOrders[id],
+        frames,
+        final,
+      });
       summary.cases[id] = {
         ...measured,
         initialSHA256: digest(before),
         frameHashes,
         historySHA256: digest(frameHashes),
         finalSHA256: digest(final),
-        packetSHA256: hash(packet),
+        packetSHA256,
       };
       records[id] = { start: before, frames, final };
     }

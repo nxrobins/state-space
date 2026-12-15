@@ -13,20 +13,14 @@ import {
 } from '../terrain/terrain-body.js';
 import type { NamedTerrainBody3D } from '../terrain/terrain-body-group.js';
 import { createTacticalSession3D } from '../tactical-session.js';
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 
 import { MAT } from '../3d.js';
 import { GEOMETRY_SCALE_3D as Q, type GameplayGeometry3D } from './gameplay-geometry.js';
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 type V = [number, number, number];
-const world = () => new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
-const session = (w = world()) =>
-  createTacticalSession3D({
-    worldId: 'air-room',
-    gameRulesVersion: 'air-game-1',
-    terrain: w.snapshot(),
-    game: null,
-  });
+const session = (w = structuralCube(8)) =>
+  createTacticalSession3D(tacticalInput('air-room', 'air-game-1', w.snapshot(), null));
 function actor(
   view: GameplayGeometry3D,
   id: string,
@@ -44,7 +38,7 @@ const vector = (axis: number, value: number) => {
 };
 const axes = [0, 1, 2];
 function floor() {
-  const w = world();
+  const w = structuralCube(8);
   for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) w.setCell(x, 7, z, MAT.STONE);
   return w;
 }
@@ -57,12 +51,7 @@ function gameSession(reject = false) {
     view = session(w).queries(),
     units = [actor(view, 'air', [Q, 6 * Q, Q]), actor(view, 'ally', [5 * Q, 6 * Q, Q])];
   return createTacticalSession3D(
-    {
-      worldId: 'air-room',
-      gameRulesVersion: 'air-game-1',
-      terrain: w.snapshot(),
-      game: { ap: 2, rng: 123, units },
-    },
+    tacticalInput('air-room', 'air-game-1', w.snapshot(), { ap: 2, rng: 123, units }),
     { validateGame: (c) => !reject || c.game.ap === 2 },
   );
 }
@@ -164,7 +153,7 @@ describe('bounded serial actor movement', () => {
     }
   });
   test('terrain wins an exact-distance tie against a nonoverlapping peer', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 1, 1, MAT.STONE);
     const view = session(w).queries();
     const units = [
@@ -294,7 +283,7 @@ describe('bounded serial actor movement', () => {
     expect(r.footingAfter.actors).toEqual([]);
   });
   test('the final body reports water depth and temperature without changing the water', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 2, 1, MAT.WATER, 80);
     const s = session(w),
       view = s.queries(),
@@ -355,7 +344,7 @@ describe('bounded serial actor movement', () => {
     expect(units).toEqual(before);
   });
   test('a late outside or embedded actor leaves every original body and clock intact', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(4, 1, 1, MAT.STONE);
     const view = session(w).queries(),
       a = actor(view, 'a', [Q, Q, Q], [Q, 0, 0]),

@@ -4,7 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
 import * as translations from '../gameplay/translation-displacement.js';
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import { createTacticalSessionCore3D } from '../tactical/tactical-session-core.js';
 import { createTerrainBody3D } from './terrain-body.js';
@@ -29,16 +29,11 @@ const request: TranslationRequest3D = {
   path: [[0, -1, 0]],
 };
 function fixture(ceiling = false) {
-  const w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
+  const w = structuralCube(8);
   w.setCell(1, 3, 3, MAT.STONE);
   w.setCell(3, 3, 3, MAT.STONE);
   if (ceiling) w.setCell(3, 1, 3, MAT.STONE);
-  const initial = {
-      worldId: 'group-world',
-      gameRulesVersion: 'group-1',
-      terrain: w.snapshot(),
-      game: { ap: 2 },
-    },
+  const initial = tacticalInput('group-world', 'group-1', w.snapshot(), { ap: 2 }),
     s = createTacticalSession3D(initial);
   const units: NamedTerrainBody3D[] = [1, 3].map((x, i) => ({
     id: i ? 'z' : 'a',

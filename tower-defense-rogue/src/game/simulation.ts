@@ -1,3 +1,5 @@
+import { byAxis, tracks, type AxisTrack } from './axis-tracks';
+import { withIds } from './catalog';
 import {
   BASE_DECK,
   BUILD_PADS,
@@ -23,7 +25,6 @@ import {
   cardPoolForUnlocks,
   isBuildPad,
   isInsideGrid,
-  pointKey,
   type CardId,
   type CoreAxisId,
   type GridPoint,
@@ -49,6 +50,7 @@ import {
 } from '../../../engine/browser_state_space';
 import {
   addUnique,
+  createDefaultCoreAxes,
   getProfileStorage,
   loadProfile,
   resetProfile,
@@ -62,29 +64,9 @@ export type RunPhase = 'planning' | 'wave' | 'reward' | 'route' | 'paused' | 'de
 export type RewardType = 'card' | 'relic' | 'heroPower' | 'axisMastery' | 'axisKeystone' | 'axisProtocol';
 export type InspectTarget = { kind: 'tower'; id: string } | { kind: 'hero'; id: string } | { kind: 'cell'; point: GridPoint } | null;
 export type HeroDirective = 'balanced' | 'attack' | 'guard' | 'service';
-export type AxisMasteryId =
-  | 'fieldcraft_flowChannels'
-  | 'fieldcraft_combustionLens'
-  | 'engineering_reinforcedPads'
-  | 'engineering_machineShop'
-  | 'command_vanguardSignal'
-  | 'command_relayGuard'
-  | 'archive_deepScry'
-  | 'archive_routeLedger';
-export type AxisTrialId =
-  | 'fieldcraft_volatileFront'
-  | 'engineering_armoredColumn'
-  | 'command_splitAssault'
-  | 'archive_relicAudit';
-export type AxisKeystoneId =
-  | 'fieldcraft_reactionBloom'
-  | 'fieldcraft_thermalSiphon'
-  | 'engineering_autoForge'
-  | 'engineering_millNetwork'
-  | 'command_battleStandard'
-  | 'command_heroCouncil'
-  | 'archive_fateMarket'
-  | 'archive_deckScribe';
+export type AxisMasteryId = AxisTrack['masteries'][number][0];
+export type AxisTrialId = AxisTrack['trial']['id'];
+export type AxisKeystoneId = AxisTrack['keystones'][number][0];
 export type AxisResonanceId =
   | 'fieldcraft_engineering'
   | 'fieldcraft_command'
@@ -178,34 +160,28 @@ export interface RewardChoice {
   description: string;
 }
 
-export interface AxisMasteryDef {
-  id: AxisMasteryId;
+interface AxisPerk {
   axis: CoreAxisId;
   name: string;
   description: string;
 }
 
-export interface AxisTrialDef {
+export interface AxisMasteryDef extends AxisPerk {
+  id: AxisMasteryId;
+}
+
+export interface AxisTrialDef extends AxisPerk {
   id: AxisTrialId;
-  axis: CoreAxisId;
-  name: string;
-  description: string;
   threat: number;
   reward: string;
 }
 
-export interface AxisTechniqueDef {
-  axis: CoreAxisId;
-  name: string;
-  description: string;
+export interface AxisTechniqueDef extends AxisPerk {
   cost: number;
 }
 
-export interface AxisKeystoneDef {
+export interface AxisKeystoneDef extends AxisPerk {
   id: AxisKeystoneId;
-  axis: CoreAxisId;
-  name: string;
-  description: string;
 }
 
 export interface AxisResonanceDef {
@@ -215,55 +191,38 @@ export interface AxisResonanceDef {
   description: string;
 }
 
-export interface AxisBreakthroughDef {
-  axis: CoreAxisId;
+export interface AxisBreakthroughDef extends AxisPerk {
   tier: number;
   threshold: number;
-  name: string;
-  description: string;
 }
 
-export interface CoreAxisProtocolDef {
-  axis: CoreAxisId;
+export interface CoreAxisProtocolDef extends AxisPerk {
   tier: number;
   rank: number;
-  name: string;
-  description: string;
 }
 
-export interface AxisFocusDef {
-  axis: CoreAxisId;
-  name: string;
-  description: string;
+export interface AxisFocusDef extends AxisPerk {
   pressure: number;
 }
 
-export interface AxisProtocolRewardDef {
-  axis: CoreAxisId;
+export interface AxisProtocolRewardDef extends AxisPerk {}
+
+interface EnemyModifier {
   name: string;
   description: string;
+  budget: number;
+  hpMultiplier: number;
+  speedMultiplier: number;
+  armorBonus: number;
+  rewardBonus: number;
 }
 
-export interface EnemyAffixDef {
+export interface EnemyAffixDef extends EnemyModifier {
   id: EnemyAffixId;
-  name: string;
-  description: string;
-  budget: number;
-  hpMultiplier: number;
-  speedMultiplier: number;
-  armorBonus: number;
-  rewardBonus: number;
 }
 
-export interface MinibossVariantDef {
+export interface MinibossVariantDef extends EnemyModifier {
   id: MinibossVariantId;
-  name: string;
-  description: string;
-  budget: number;
-  hpMultiplier: number;
-  speedMultiplier: number;
-  armorBonus: number;
-  rewardBonus: number;
 }
 
 export interface PackSynergyDef {
@@ -344,6 +303,30 @@ export interface AxisDirectiveState {
   completed: boolean;
 }
 
+const initialStats = {
+  kills: 0,
+  cardsPlayed: 0,
+  towersBuilt: 0,
+  heroesRecruited: 0,
+  routesTaken: 0,
+  reactionsTriggered: 0,
+  fieldCardsPlayed: 0,
+  towersUpgraded: 0,
+  machinesBuilt: 0,
+  commandsIssued: 0,
+  rewardsClaimed: 0,
+  axisDirectivesCompleted: 0,
+  axisSurgesEarned: 0,
+  axisSurgesSpent: 0,
+  axisMasteriesClaimed: 0,
+  axisKeystonesClaimed: 0,
+  axisMomentumGained: 0,
+  axisTechniquesUsed: 0,
+  axisBreakthroughsUnlocked: 0,
+  axisTrialsTaken: 0,
+  axisTrialsCleared: 0,
+};
+
 export interface RunState {
   seed: string;
   mapId: MapId;
@@ -397,29 +380,7 @@ export interface RunState {
   impacts: ImpactEvent[];
   physicsEvents: string[];
   log: string[];
-  stats: {
-    kills: number;
-    cardsPlayed: number;
-    towersBuilt: number;
-    heroesRecruited: number;
-    routesTaken: number;
-    reactionsTriggered: number;
-    fieldCardsPlayed: number;
-    towersUpgraded: number;
-    machinesBuilt: number;
-    commandsIssued: number;
-    rewardsClaimed: number;
-    axisDirectivesCompleted: number;
-    axisSurgesEarned: number;
-    axisSurgesSpent: number;
-    axisMasteriesClaimed: number;
-    axisKeystonesClaimed: number;
-    axisMomentumGained: number;
-    axisTechniquesUsed: number;
-    axisBreakthroughsUnlocked: number;
-    axisTrialsTaken: number;
-    axisTrialsCleared: number;
-  };
+  stats: typeof initialStats;
 }
 
 export interface AppSnapshot {
@@ -429,28 +390,27 @@ export interface AppSnapshot {
 
 export type Listener = (snapshot: AppSnapshot) => void;
 
-interface PathSegment {
-  start: { x: number; y: number };
-  end: { x: number; y: number };
-  length: number;
-  startDistance: number;
+function buildPath(points: readonly GridPoint[]) {
+  const pixels = points.map(gridToWorld);
+  let distance = 0;
+  const segments = pixels.slice(0, -1).map((start, index) => {
+    const end = pixels[index + 1];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    const startDistance = distance;
+    distance += length;
+    return { start, dx, dy, length, startDistance, endDistance: distance, angle: Math.atan2(dy, dx) };
+  });
+  return { segments, length: distance };
 }
 
-const PATH_PIXELS = PATH.map((point) => gridToWorld(point));
+const { segments: PATH_SEGMENTS, length: PATH_LENGTH } = buildPath(PATH);
+type PathSegment = (typeof PATH_SEGMENTS)[number];
 const PHYSICS_CELLS_PER_TILE = 4;
 const PHYSICS_WIDTH = GRID_COLUMNS * PHYSICS_CELLS_PER_TILE;
 const PHYSICS_HEIGHT = GRID_ROWS * PHYSICS_CELLS_PER_TILE;
 const AXIS_MOMENTUM_MAX = 6;
-const PATH_SEGMENTS: PathSegment[] = PATH_PIXELS.slice(0, -1).map((start, index) => {
-  const end = PATH_PIXELS[index + 1];
-  const length = Math.hypot(end.x - start.x, end.y - start.y);
-  const startDistance = PATH_PIXELS.slice(0, index).reduce((total, current, segmentIndex) => {
-    const next = PATH_PIXELS[segmentIndex + 1];
-    return total + Math.hypot(next.x - current.x, next.y - current.y);
-  }, 0);
-  return { start, end, length, startDistance };
-});
-const PATH_LENGTH = PATH_SEGMENTS.reduce((total, segment) => total + segment.length, 0);
 const HERO_POWER_POOL: Record<HeroKind, Array<{ id: string; name: string; description: string }>> = {
   kiteRanger: [
     { id: 'splitArrow', name: 'Split Arrow', description: 'Kite Ranger hits one extra nearby target.' },
@@ -488,9 +448,8 @@ const ENEMY_BUDGET: Record<EnemyKind, number> = {
   relicEater: 10,
 };
 
-export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = {
+export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = withIds({
   plated: {
-    id: 'plated',
     name: 'Plated',
     description: 'Extra armor and a modest health lift.',
     budget: 2,
@@ -500,7 +459,6 @@ export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = {
     rewardBonus: 1,
   },
   hastened: {
-    id: 'hastened',
     name: 'Hastened',
     description: 'Faster movement with a light health lift.',
     budget: 2,
@@ -510,7 +468,6 @@ export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = {
     rewardBonus: 1,
   },
   volatileCore: {
-    id: 'volatileCore',
     name: 'Volatile Core',
     description: 'Leaves a fire burst when destroyed.',
     budget: 3,
@@ -520,7 +477,6 @@ export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = {
     rewardBonus: 2,
   },
   regenerator: {
-    id: 'regenerator',
     name: 'Regenerator',
     description: 'Regains health unless exposed by terrain or command pressure.',
     budget: 3,
@@ -529,11 +485,10 @@ export const ENEMY_AFFIX_DEFS: Record<EnemyAffixId, EnemyAffixDef> = {
     armorBonus: 1,
     rewardBonus: 2,
   },
-};
+});
 
-export const MINIBOSS_VARIANT_DEFS: Record<MinibossVariantId, MinibossVariantDef> = {
+export const MINIBOSS_VARIANT_DEFS: Record<MinibossVariantId, MinibossVariantDef> = withIds({
   bulwarkPrime: {
-    id: 'bulwarkPrime',
     name: 'Bulwark Prime',
     description: 'Armored miniboss that anchors a heavy pack.',
     budget: 6,
@@ -543,7 +498,6 @@ export const MINIBOSS_VARIANT_DEFS: Record<MinibossVariantId, MinibossVariantDef
     rewardBonus: 6,
   },
   phaseHerald: {
-    id: 'phaseHerald',
     name: 'Phase Herald',
     description: 'Fast miniboss that accelerates fractured packs.',
     budget: 6,
@@ -553,7 +507,6 @@ export const MINIBOSS_VARIANT_DEFS: Record<MinibossVariantId, MinibossVariantDef
     rewardBonus: 5,
   },
   siphonMaw: {
-    id: 'siphonMaw',
     name: 'Siphon Maw',
     description: 'Material-eating miniboss that punishes overbuilt terrain.',
     budget: 7,
@@ -562,477 +515,110 @@ export const MINIBOSS_VARIANT_DEFS: Record<MinibossVariantId, MinibossVariantDef
     armorBonus: 2,
     rewardBonus: 7,
   },
-};
+});
 
-export const PACK_SYNERGY_DEFS: Record<PackSynergyId, PackSynergyDef> = {
+export const PACK_SYNERGY_DEFS: Record<PackSynergyId, PackSynergyDef> = withIds({
   armoredVanguard: {
-    id: 'armoredVanguard',
     name: 'Armored Vanguard',
     description: 'Armored bodies screen a fast follow-up pack.',
     budget: 3,
   },
   volatileScreen: {
-    id: 'volatileScreen',
     name: 'Volatile Screen',
     description: 'Oil, smoke, and ash packs create a burning cover problem.',
     budget: 3,
   },
   fractureRush: {
-    id: 'fractureRush',
     name: 'Fracture Rush',
     description: 'Glass and frost packs force quick conductive or steam answers.',
     budget: 3,
   },
   bossEscort: {
-    id: 'bossEscort',
     name: 'Boss Escort',
     description: 'The boss wave receives a plated escort and faster pressure.',
     budget: 4,
   },
-};
+});
 
-export const AXIS_MASTERY_DEFS: Record<AxisMasteryId, AxisMasteryDef> = {
-  fieldcraft_flowChannels: {
-    id: 'fieldcraft_flowChannels',
-    axis: 'fieldcraft',
-    name: 'Flow Channels',
-    description: 'Field cards paint wider and recover 1 charge when played.',
-  },
-  fieldcraft_combustionLens: {
-    id: 'fieldcraft_combustionLens',
-    axis: 'fieldcraft',
-    name: 'Combustion Lens',
-    description: 'Damaging terrain reactions hit 25% harder.',
-  },
-  engineering_reinforcedPads: {
-    id: 'engineering_reinforcedPads',
-    axis: 'engineering',
-    name: 'Reinforced Pads',
-    description: 'Tower builds cost 1 less scrap and start 1 level higher.',
-  },
-  engineering_machineShop: {
-    id: 'engineering_machineShop',
-    axis: 'engineering',
-    name: 'Machine Shop',
-    description: 'Aether machines produce twice as much scrap and charge after waves.',
-  },
-  command_vanguardSignal: {
-    id: 'command_vanguardSignal',
-    axis: 'command',
-    name: 'Vanguard Signal',
-    description: 'Heroes gain extra cadence and damage while acting under command.',
-  },
-  command_relayGuard: {
-    id: 'command_relayGuard',
-    axis: 'command',
-    name: 'Relay Guard',
-    description: 'Raise base relay life and strengthen defensive command play.',
-  },
-  archive_deepScry: {
-    id: 'archive_deepScry',
-    axis: 'archive',
-    name: 'Deep Scry',
-    description: 'Reward drafts include one additional choice.',
-  },
-  archive_routeLedger: {
-    id: 'archive_routeLedger',
-    axis: 'archive',
-    name: 'Route Ledger',
-    description: 'Route drafts include one additional node and routes grant setup scrap.',
-  },
-};
+// Keep the public catalogs independently mutable and in seeded draw order.
+function indexAxisChoices() {
+  const masteries = {} as Record<AxisMasteryId, AxisMasteryDef>;
+  const keystones = {} as Record<AxisKeystoneId, AxisKeystoneDef>;
+  const trials = {} as Record<AxisTrialId, AxisTrialDef>;
+  for (const axis of Object.keys(tracks) as CoreAxisId[]) {
+    const track = tracks[axis];
+    for (const [id, name, description] of track.masteries) {
+      masteries[id] = { id, axis, name, description };
+    }
+    for (const [id, name, description] of track.keystones) {
+      keystones[id] = { id, axis, name, description };
+    }
+    const { id, name, description, threat, reward } = track.trial;
+    trials[id] = { id, axis, name, description, threat, reward };
+  }
+  return { masteries, keystones, trials };
+}
 
-export const AXIS_TRIAL_DEFS: Record<AxisTrialId, AxisTrialDef> = {
-  fieldcraft_volatileFront: {
-    id: 'fieldcraft_volatileFront',
-    axis: 'fieldcraft',
-    name: 'Volatile Front',
-    description: 'The route opens with burning oil and volatile bodies in the lane.',
-    threat: 2,
-    reward: '+2 Fieldcraft Momentum and a Fieldcraft Surge if cleared.',
-  },
-  engineering_armoredColumn: {
-    id: 'engineering_armoredColumn',
-    axis: 'engineering',
-    name: 'Armored Column',
-    description: 'Armored machines enter with extra plating and elite pressure.',
-    threat: 2,
-    reward: '+2 Engineering Momentum, 2 scrap, and an Engineering Surge if cleared.',
-  },
-  command_splitAssault: {
-    id: 'command_splitAssault',
-    axis: 'command',
-    name: 'Split Assault',
-    description: 'Fast enemies arrive in staggered packs that test hero coverage.',
-    threat: 2,
-    reward: '+2 Command Momentum, 1 relay life, and a Command Surge if cleared.',
-  },
-  archive_relicAudit: {
-    id: 'archive_relicAudit',
-    axis: 'archive',
-    name: 'Relic Audit',
-    description: 'Archive phantoms and relic eaters pressure your unlocked economy.',
-    threat: 3,
-    reward: '+2 Archive Momentum, relic scouting, and an Archive Surge if cleared.',
-  },
-};
+const choices = indexAxisChoices();
+export const AXIS_MASTERY_DEFS = choices.masteries;
+export const AXIS_TRIAL_DEFS = choices.trials;
+export const AXIS_TECHNIQUE_DEFS = byAxis<AxisTechniqueDef>((axis, { technique: [name, description] }) => ({
+  axis, name, description, cost: 3,
+}));
+export const AXIS_KEYSTONE_DEFS = choices.keystones;
 
-export const AXIS_TECHNIQUE_DEFS: Record<CoreAxisId, AxisTechniqueDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Catalyze Front',
-    description: 'Spend 3 momentum to ignite and expose the lead pack while seeding volatile terrain.',
-    cost: 3,
-  },
-  engineering: {
-    axis: 'engineering',
-    name: 'Emergency Fabrication',
-    description: 'Spend 3 momentum to tune towers, overclock the relay, and recover setup scrap.',
-    cost: 3,
-  },
-  command: {
-    axis: 'command',
-    name: 'Rally Standard',
-    description: 'Spend 3 momentum to rally heroes, recruit a ranger if needed, and brace relay life.',
-    cost: 3,
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Reindex Hand',
-    description: 'Spend 3 momentum to draw cards, gain planning energy, and bias the next relic draft.',
-    cost: 3,
-  },
-};
-
-export const AXIS_KEYSTONE_DEFS: Record<AxisKeystoneId, AxisKeystoneDef> = {
-  fieldcraft_reactionBloom: {
-    id: 'fieldcraft_reactionBloom',
-    axis: 'fieldcraft',
-    name: 'Reaction Bloom',
-    description: 'Field cards trigger an extra reaction pulse and recover charge.',
-  },
-  fieldcraft_thermalSiphon: {
-    id: 'fieldcraft_thermalSiphon',
-    axis: 'fieldcraft',
-    name: 'Thermal Siphon',
-    description: 'Field cards can convert stored charge into planning energy.',
-  },
-  engineering_autoForge: {
-    id: 'engineering_autoForge',
-    axis: 'engineering',
-    name: 'Auto Forge',
-    description: 'New towers start one level higher and branch work hits harder.',
-  },
-  engineering_millNetwork: {
-    id: 'engineering_millNetwork',
-    axis: 'engineering',
-    name: 'Mill Network',
-    description: 'Aether machines produce an extra scrap and charge cycle after waves.',
-  },
-  command_battleStandard: {
-    id: 'command_battleStandard',
-    axis: 'command',
-    name: 'Battle Standard',
-    description: 'Command cards brace relay life and refresh hero attacks.',
-  },
-  command_heroCouncil: {
-    id: 'command_heroCouncil',
-    axis: 'command',
-    name: 'Hero Council',
-    description: 'New recruits enter with a council vow and immediate action tempo.',
-  },
-  archive_fateMarket: {
-    id: 'archive_fateMarket',
-    axis: 'archive',
-    name: 'Fate Market',
-    description: 'Reward drafts gain another choice and lean toward relic scouting.',
-  },
-  archive_deckScribe: {
-    id: 'archive_deckScribe',
-    axis: 'archive',
-    name: 'Deck Scribe',
-    description: 'Card rewards add a second copy into the run deck.',
-  },
-};
-
-export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = {
+export const AXIS_RESONANCE_DEFS: Record<AxisResonanceId, AxisResonanceDef> = withIds({
   fieldcraft_engineering: {
-    id: 'fieldcraft_engineering',
     axes: ['fieldcraft', 'engineering'],
     name: 'Elemental Machinery',
     description: 'Towers hit harder, and fabrication charges conductive terrain around tuned towers.',
   },
   fieldcraft_command: {
-    id: 'fieldcraft_command',
     axes: ['fieldcraft', 'command'],
     name: 'Living Frontline',
     description: 'Catalyzed terrain rallies heroes into an immediate attack directive.',
   },
   fieldcraft_archive: {
-    id: 'fieldcraft_archive',
     axes: ['fieldcraft', 'archive'],
     name: 'Terrain Index',
     description: 'Reward drafts deepen when field mastery and archive scouting overlap.',
   },
   engineering_command: {
-    id: 'engineering_command',
     axes: ['engineering', 'command'],
     name: 'War Rig',
     description: 'Towers gain tempo, and rallies overclock nearby fortifications.',
   },
   engineering_archive: {
-    id: 'engineering_archive',
     axes: ['engineering', 'archive'],
     name: 'Blueprint Ledger',
     description: 'Route drafts gain another branch as archive scouting catalogs machine options.',
   },
   command_archive: {
-    id: 'command_archive',
     axes: ['command', 'archive'],
     name: 'Strategic Ledger',
     description: 'Planning starts with an extra card and energy when command intent is indexed.',
   },
-};
+});
 
-export const AXIS_BREAKTHROUGH_DEFS: Record<CoreAxisId, AxisBreakthroughDef[]> = {
-  fieldcraft: [
-    {
-      axis: 'fieldcraft',
-      tier: 1,
-      threshold: 2,
-      name: 'Primer Mesh',
-      description: 'Field cards paint wider and recover charge as the terrain network wakes up.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 2,
-      threshold: 4,
-      name: 'Reaction Current',
-      description: 'Terrain reactions hit harder and Catalyze Front becomes cheaper.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 3,
-      threshold: 6,
-      name: 'Living Front',
-      description: 'Field techniques and reactions seed stronger volatile zones.',
-    },
-  ],
-  engineering: [
-    {
-      axis: 'engineering',
-      tier: 1,
-      threshold: 2,
-      name: 'Fast Rigging',
-      description: 'Towers gain more range and tempo from the axis lattice.',
-    },
-    {
-      axis: 'engineering',
-      tier: 2,
-      threshold: 4,
-      name: 'Machine Rhythm',
-      description: 'Machines produce extra income and fabrication becomes cheaper.',
-    },
-    {
-      axis: 'engineering',
-      tier: 3,
-      threshold: 6,
-      name: 'Relay Foundry',
-      description: 'Tower damage and emergency fabrication spike during hard waves.',
-    },
-  ],
-  command: [
-    {
-      axis: 'command',
-      tier: 1,
-      threshold: 2,
-      name: 'Rally Cadence',
-      description: 'Hero directives brace relay life and improve hero tempo.',
-    },
-    {
-      axis: 'command',
-      tier: 2,
-      threshold: 4,
-      name: 'Vanguard Chain',
-      description: 'Hero commands last longer and Rally Standard becomes cheaper.',
-    },
-    {
-      axis: 'command',
-      tier: 3,
-      threshold: 6,
-      name: 'Dual Standard',
-      description: 'Rallies can field a defensive bulwark and push heroes harder.',
-    },
-  ],
-  archive: [
-    {
-      axis: 'archive',
-      tier: 1,
-      threshold: 2,
-      name: 'Route Index',
-      description: 'Route drafts deepen and archive gains can prime relic scouting.',
-    },
-    {
-      axis: 'archive',
-      tier: 2,
-      threshold: 4,
-      name: 'Reward Loom',
-      description: 'Reward drafts deepen and Reindex Hand becomes cheaper.',
-    },
-    {
-      axis: 'archive',
-      tier: 3,
-      threshold: 6,
-      name: 'Deep Ledger',
-      description: 'Planning draws deeper and starts with extra energy.',
-    },
-  ],
-};
+export const AXIS_BREAKTHROUGH_DEFS = byAxis<AxisBreakthroughDef[]>((axis, { breakthroughs }) =>
+  breakthroughs.map(([name, description], index) => ({
+    axis, tier: index + 1, threshold: (index + 1) * 2, name, description,
+  })),
+);
 
-export const CORE_AXIS_PROTOCOL_DEFS: Record<CoreAxisId, CoreAxisProtocolDef[]> = {
-  fieldcraft: [
-    {
-      axis: 'fieldcraft',
-      tier: 1,
-      rank: 2,
-      name: 'Primer Lattice',
-      description: 'Field cards recover charge and pulse exposed terrain pressure into nearby enemies.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 2,
-      rank: 4,
-      name: 'Reaction Relay',
-      description: 'Field pulses slow and expose a wider pack when you paint the state-space field.',
-    },
-    {
-      axis: 'fieldcraft',
-      tier: 3,
-      rank: 6,
-      name: 'Living Biome',
-      description: 'Field pulses deal direct reaction damage and count as extra reaction work.',
-    },
-  ],
-  engineering: [
-    {
-      axis: 'engineering',
-      tier: 1,
-      rank: 2,
-      name: 'Blueprint Ticks',
-      description: 'Towers periodically tune themselves after sustained fire.',
-    },
-    {
-      axis: 'engineering',
-      tier: 2,
-      rank: 4,
-      name: 'Auto-Assembler',
-      description: 'Blueprint ticks add tower levels and feed charge back into the relay.',
-    },
-    {
-      axis: 'engineering',
-      tier: 3,
-      rank: 6,
-      name: 'Adaptive Foundry',
-      description: 'Blueprint ticks also grow the weakest tower branch during combat.',
-    },
-  ],
-  command: [
-    {
-      axis: 'command',
-      tier: 1,
-      rank: 2,
-      name: 'Standing Orders',
-      description: 'New heroes enter ready and directives last longer.',
-    },
-    {
-      axis: 'command',
-      tier: 2,
-      rank: 4,
-      name: 'Veteran Muster',
-      description: 'New heroes start with a role power that immediately sharpens their specialty.',
-    },
-    {
-      axis: 'command',
-      tier: 3,
-      rank: 6,
-      name: 'Dual Standard',
-      description: 'Command cards can muster the missing specialist that matches the order.',
-    },
-  ],
-  archive: [
-    {
-      axis: 'archive',
-      tier: 1,
-      rank: 2,
-      name: 'Opening Index',
-      description: 'Planning starts with a wider hand and route scouting deepens.',
-    },
-    {
-      axis: 'archive',
-      tier: 2,
-      rank: 4,
-      name: 'Reward Table',
-      description: 'Reward drafts gain another slot and keep more deck-building options visible.',
-    },
-    {
-      axis: 'archive',
-      tier: 3,
-      rank: 6,
-      name: 'Deep Ledger',
-      description: 'Planning starts with extra energy and reward drafts keep relic scouting live.',
-    },
-  ],
-};
+export const CORE_AXIS_PROTOCOL_DEFS = byAxis<CoreAxisProtocolDef[]>((axis, { protocols }) =>
+  protocols.map(([name, description], index) => ({
+    axis, tier: index + 1, rank: (index + 1) * 2, name, description,
+  })),
+);
 
-export const AXIS_PROTOCOL_REWARD_DEFS: Record<CoreAxisId, AxisProtocolRewardDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Fieldcraft Infusion',
-    description: 'Bank charge, seed the lane, and pulse active Fieldcraft protocol pressure through the front.',
-  },
-  engineering: {
-    axis: 'engineering',
-    name: 'Engineering Infusion',
-    description: 'Recover scrap, tune the tower line, and accelerate auto-assembly pressure.',
-  },
-  command: {
-    axis: 'command',
-    name: 'Command Infusion',
-    description: 'Brace relay life, ready heroes, and muster a missing specialist when the protocol is mature.',
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Archive Infusion',
-    description: 'Index the deck with scout tools and bias the next reward toward relic knowledge.',
-  },
-};
+export const AXIS_PROTOCOL_REWARD_DEFS = byAxis<AxisProtocolRewardDef>((axis, track) => ({
+  axis, name: `${track.name} Infusion`, description: track.infusion,
+}));
 
-export const AXIS_FOCUS_DEFS: Record<CoreAxisId, AxisFocusDef> = {
-  fieldcraft: {
-    axis: 'fieldcraft',
-    name: 'Fieldcraft Focus',
-    description: 'Seed volatile terrain and bank charge before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-  engineering: {
-    axis: 'engineering',
-    name: 'Engineering Focus',
-    description: 'Tune towers and recover setup scrap before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-  command: {
-    axis: 'command',
-    name: 'Command Focus',
-    description: 'Brace the relay and ready heroes before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-  archive: {
-    axis: 'archive',
-    name: 'Archive Focus',
-    description: 'Index extra cards and bias relic scouting before the wave. Adds pressure to the next director plan.',
-    pressure: 1,
-  },
-};
+export const AXIS_FOCUS_DEFS = byAxis<AxisFocusDef>((axis, track) => ({
+  axis, name: `${track.name} Focus`, description: track.focus, pressure: 1,
+}));
 
 export function gridToWorld(point: GridPoint): { x: number; y: number } {
   return {
@@ -1050,14 +636,12 @@ export function worldToGrid(x: number, y: number): GridPoint {
 
 export function pathPosition(distance: number): { x: number; y: number; angle: number } {
   const clamped = Math.max(0, Math.min(distance, PATH_LENGTH));
-  const segment = PATH_SEGMENTS.find((candidate) => clamped <= candidate.startDistance + candidate.length) ?? PATH_SEGMENTS[PATH_SEGMENTS.length - 1];
+  const segment = PATH_SEGMENTS.find((part) => clamped <= part.endDistance) ?? PATH_SEGMENTS[PATH_SEGMENTS.length - 1];
   const local = Math.max(0, Math.min(1, (clamped - segment.startDistance) / segment.length));
-  const x = segment.start.x + (segment.end.x - segment.start.x) * local;
-  const y = segment.start.y + (segment.end.y - segment.start.y) * local;
   return {
-    x,
-    y,
-    angle: Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x),
+    x: segment.start.x + segment.dx * local,
+    y: segment.start.y + segment.dy * local,
+    angle: segment.angle,
   };
 }
 
@@ -1087,34 +671,26 @@ function distanceBetween(a: { x: number; y: number }, b: { x: number; y: number 
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function distanceToSegment(point: { x: number; y: number }, start: { x: number; y: number }, end: { x: number; y: number }): number {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
+function distanceToSegment(point: { x: number; y: number }, segment: PathSegment, ends: 'clamp' | 'reject'): number {
+  const { start, dx, dy } = segment;
   const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared === 0) return distanceBetween(point, start);
-  const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+  if (lengthSquared === 0) return ends === 'clamp' ? distanceBetween(point, start) : Infinity;
+  const projection = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+  // Terrain generation uses the closest endpoint. Tile artwork stops at the end of the segment.
+  if (ends === 'reject' && (projection < 0 || projection > 1)) return Infinity;
+  const t = Math.max(0, Math.min(1, projection));
   return distanceBetween(point, { x: start.x + dx * t, y: start.y + dy * t });
 }
 
 function distanceToPathTiles(point: GridPoint): number {
-  const cellCenter = gridToWorld(point);
-  return Math.min(...PATH_SEGMENTS.map((segment) => distanceToSegment(cellCenter, segment.start, segment.end))) / TILE_SIZE;
+  const center = gridToWorld(point);
+  return Math.min(...PATH_SEGMENTS.map((segment) => distanceToSegment(center, segment, 'clamp'))) / TILE_SIZE;
 }
 
 function createCoreAxisSnapshot(profile: Profile): Record<CoreAxisId, number> {
   return CORE_AXIS_IDS.reduce(
     (axes, axis) => {
       axes[axis] = Math.max(0, Math.min(CORE_AXIS_DEFS[axis].cap, profile.coreAxes?.[axis] ?? 0));
-      return axes;
-    },
-    {} as Record<CoreAxisId, number>,
-  );
-}
-
-function createAxisCounter(value = 0): Record<CoreAxisId, number> {
-  return CORE_AXIS_IDS.reduce(
-    (axes, axis) => {
-      axes[axis] = value;
       return axes;
     },
     {} as Record<CoreAxisId, number>,
@@ -1146,31 +722,34 @@ export function axisBreakthroughTier(run: RunState, axis: CoreAxisId): number {
   return run.axisBreakthroughs[axis] ?? 0;
 }
 
-function axisResonanceIds(): AxisResonanceId[] {
-  return Object.keys(AXIS_RESONANCE_DEFS) as AxisResonanceId[];
+function resonanceActive(run: RunState, resonance: AxisResonanceDef): boolean {
+  return resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2);
 }
 
 export function activeAxisResonances(run: RunState): AxisResonanceDef[] {
-  return axisResonanceIds()
-    .map((resonanceId) => AXIS_RESONANCE_DEFS[resonanceId])
-    .filter((resonance) => resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2));
+  return Object.values(AXIS_RESONANCE_DEFS).filter((resonance) => resonanceActive(run, resonance));
 }
 
 function hasAxisResonance(run: RunState, resonanceId: AxisResonanceId): boolean {
-  const resonance = AXIS_RESONANCE_DEFS[resonanceId];
-  return resonance.axes.every((axis) => axisBreakthroughTier(run, axis) >= 2);
+  return resonanceActive(run, AXIS_RESONANCE_DEFS[resonanceId]);
 }
 
 export function axisTechniqueCost(run: RunState, axis: CoreAxisId): number {
   const baseCost = AXIS_TECHNIQUE_DEFS[axis].cost;
-  const discount =
-    (axis === 'fieldcraft' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'engineering' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'command' && axisBreakthroughTier(run, axis) >= 2) ||
-    (axis === 'archive' && axisBreakthroughTier(run, axis) >= 2)
-      ? 1
-      : 0;
+  const discount = axisBreakthroughTier(run, axis) >= 2 ? 1 : 0;
   return Math.max(1, baseCost - discount);
+}
+
+function buffTowers(run: RunState, until: number): void {
+  for (const tower of run.towers) {
+    tower.buffUntil = Math.max(tower.buffUntil, until);
+  }
+}
+
+function readyHeroes(run: RunState, cooldown: number): void {
+  for (const hero of run.heroes) {
+    hero.cooldown = Math.min(hero.cooldown, cooldown);
+  }
 }
 
 function applyAxisBreakthroughImmediate(run: RunState, axis: CoreAxisId, tier: number): void {
@@ -1179,9 +758,7 @@ function applyAxisBreakthroughImmediate(run: RunState, axis: CoreAxisId, tier: n
     addImpact(run, gridToWorld(CORE_CELL), 'shock', '+field');
   } else if (axis === 'engineering') {
     run.scrap += tier === 1 ? 1 : 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 3 + tier);
-    }
+    buffTowers(run, run.time + 3 + tier);
     addImpact(run, gridToWorld(CORE_CELL), 'shock', '+rig');
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 5, run.lives + 1);
@@ -1244,16 +821,8 @@ function hasAxisMastery(run: RunState, masteryId: AxisMasteryId): boolean {
   return run.axisMasteries.includes(masteryId);
 }
 
-function hasAxisMasteryForAxis(run: RunState, axis: CoreAxisId): boolean {
-  return run.axisMasteries.some((masteryId) => AXIS_MASTERY_DEFS[masteryId].axis === axis);
-}
-
 function hasAxisKeystone(run: RunState, keystoneId: AxisKeystoneId): boolean {
   return run.axisKeystones.includes(keystoneId);
-}
-
-function hasAxisKeystoneForAxis(run: RunState, axis: CoreAxisId): boolean {
-  return run.axisKeystones.some((keystoneId) => AXIS_KEYSTONE_DEFS[keystoneId].axis === axis);
 }
 
 export function axisSurgeForCard(cardId: CardId): CoreAxisId | null {
@@ -1279,61 +848,39 @@ export function canUseAxisTechnique(run: RunState, axis: CoreAxisId): boolean {
   return (run.phase === 'planning' || run.phase === 'wave') && axisMomentum(run, axis) >= axisTechniqueCost(run, axis);
 }
 
-function axisMasteriesForAxis(axis: CoreAxisId): AxisMasteryDef[] {
-  return (Object.keys(AXIS_MASTERY_DEFS) as AxisMasteryId[])
-    .map((masteryId) => AXIS_MASTERY_DEFS[masteryId])
-    .filter((mastery) => mastery.axis === axis);
+function rewardChoice(wave: number, type: RewardType, rewardId: RewardId, name: string, description: string): RewardChoice {
+  // Protocol and hero reward IDs already include their category.
+  const key = type === 'axisProtocol' || type === 'heroPower' ? rewardId : `${type}:${rewardId}`;
+  return { choiceId: `${key}:${wave}`, type, rewardId, name, description };
 }
 
-function axisKeystonesForAxis(axis: CoreAxisId): AxisKeystoneDef[] {
-  return (Object.keys(AXIS_KEYSTONE_DEFS) as AxisKeystoneId[])
-    .map((keystoneId) => AXIS_KEYSTONE_DEFS[keystoneId])
-    .filter((keystone) => keystone.axis === axis);
-}
+function axisBranchChoices(run: RunState, rng: Rng, type: 'axisMastery' | 'axisKeystone'): RewardChoice[] {
+  const pending = CORE_AXIS_IDS.find((axis) => {
+    if (type === 'axisMastery') {
+      const complete = run.axisDirectives.some((directive) => directive.axis === axis && directive.completed);
+      return complete && !run.axisMasteries.some((id) => AXIS_MASTERY_DEFS[id].axis === axis);
+    }
+    return axisBreakthroughTier(run, axis) >= 2 && !run.axisKeystones.some((id) => AXIS_KEYSTONE_DEFS[id].axis === axis);
+  });
+  if (!pending) return [];
 
-function makeAxisMasteryRewardChoices(run: RunState, rng: Rng): RewardChoice[] {
-  const pendingAxis = CORE_AXIS_IDS.find(
-    (axis) => run.axisDirectives.some((directive) => directive.axis === axis && directive.completed) && !hasAxisMasteryForAxis(run, axis),
+  const definitions = type === 'axisMastery' ? Object.values(AXIS_MASTERY_DEFS) : Object.values(AXIS_KEYSTONE_DEFS);
+  const branches = definitions.filter((branch) => branch.axis === pending);
+  return rng.shuffle(branches).map(({ id, axis, name, description }) =>
+    rewardChoice(run.wave, type, id, `${CORE_AXIS_DEFS[axis].name}: ${name}`, description),
   );
-  if (!pendingAxis) return [];
-
-  return rng.shuffle(axisMasteriesForAxis(pendingAxis)).map((mastery) => ({
-    choiceId: `axisMastery:${mastery.id}:${run.wave}`,
-    type: 'axisMastery',
-    rewardId: mastery.id,
-    name: `${CORE_AXIS_DEFS[mastery.axis].name}: ${mastery.name}`,
-    description: mastery.description,
-  }));
-}
-
-function makeAxisKeystoneRewardChoices(run: RunState, rng: Rng): RewardChoice[] {
-  const pendingAxis = CORE_AXIS_IDS.find((axis) => axisBreakthroughTier(run, axis) >= 2 && !hasAxisKeystoneForAxis(run, axis));
-  if (!pendingAxis) return [];
-
-  return rng.shuffle(axisKeystonesForAxis(pendingAxis)).map((keystone) => ({
-    choiceId: `axisKeystone:${keystone.id}:${run.wave}`,
-    type: 'axisKeystone',
-    rewardId: keystone.id,
-    name: `${CORE_AXIS_DEFS[keystone.axis].name}: ${keystone.name}`,
-    description: keystone.description,
-  }));
 }
 
 function makeAxisProtocolRewardChoices(run: RunState, rng: Rng): RewardChoice[] {
-  return rng
-    .shuffle(CORE_AXIS_IDS.filter((axis) => coreAxisProtocolTier(run, axis) > 0))
-    .map((axis) => {
-      const tier = coreAxisProtocolTier(run, axis);
-      const def = AXIS_PROTOCOL_REWARD_DEFS[axis];
-      const protocol = CORE_AXIS_PROTOCOL_DEFS[axis].find((candidate) => candidate.tier === tier);
-      return {
-        choiceId: `axisProtocol:${axis}:${run.wave}`,
-        type: 'axisProtocol',
-        rewardId: `axisProtocol:${axis}` as AxisProtocolRewardId,
-        name: `${CORE_AXIS_DEFS[axis].name}: ${def.name}`,
-        description: `${def.description} Active protocol: ${protocol?.name ?? 'Protocol'} P${tier}.`,
-      };
-    });
+  const active = CORE_AXIS_IDS.filter((axis) => coreAxisProtocolTier(run, axis) > 0);
+  return rng.shuffle(active).map((axis) => {
+    const tier = coreAxisProtocolTier(run, axis);
+    const def = AXIS_PROTOCOL_REWARD_DEFS[axis];
+    const protocol = CORE_AXIS_PROTOCOL_DEFS[axis].find((candidate) => candidate.tier === tier);
+    const name = `${CORE_AXIS_DEFS[axis].name}: ${def.name}`;
+    const description = `${def.description} Active protocol: ${protocol?.name ?? 'Protocol'} P${tier}.`;
+    return rewardChoice(run.wave, 'axisProtocol', `axisProtocol:${axis}`, name, description);
+  });
 }
 
 function applyAxisMastery(run: RunState, masteryId: AxisMasteryId): void {
@@ -1372,9 +919,7 @@ function applyAxisKeystone(run: RunState, keystoneId: AxisKeystoneId): void {
     run.charge += keystoneId === 'fieldcraft_reactionBloom' ? 2 : 1;
   } else if (keystone.axis === 'engineering') {
     run.scrap += keystoneId === 'engineering_millNetwork' ? 3 : 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5);
-    }
+    buffTowers(run, run.time + 5);
   } else if (keystone.axis === 'command') {
     run.lives = Math.min(run.baseLives + 5, run.lives + 2);
     for (const hero of run.heroes) {
@@ -1393,6 +938,36 @@ function applyAxisKeystone(run: RunState, keystoneId: AxisKeystoneId): void {
   log(run, `Axis Keystone claimed: ${CORE_AXIS_DEFS[keystone.axis].name} / ${keystone.name}.`);
 }
 
+function interiorPathIndex(rng: Rng): number {
+  return Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
+}
+
+function upgradeWeakestBranch(tower: TowerState): void {
+  const candidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
+  const branch = candidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
+  tower.branches[branch] += 1;
+}
+
+function tuneTowerLine(run: RunState, rng: Rng, core: ReturnType<typeof gridToWorld>, source: 'protocol' | 'focus', power: number): void {
+  const protocol = source === 'protocol';
+  const count = (protocol ? 2 : 1) + Math.floor(power / 2);
+  const tuned = run.towers.slice(0, count);
+  for (const tower of tuned) {
+    tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + power);
+    tower.cooldown = Math.min(tower.cooldown, 0);
+    if (power >= (protocol ? 2 : 3)) tower.level += 1;
+    if (protocol && power >= 3) upgradeWeakestBranch(tower);
+  }
+  if (tuned.length > 0) {
+    run.stats.towersUpgraded += tuned.length;
+    addImpact(run, gridToWorld(tuned[0]), 'shock', `E${power}`);
+  } else {
+    const offset = protocol ? 2000 : 4000;
+    run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + offset, rng));
+    addImpact(run, core, 'reward', '+tool');
+  }
+}
+
 function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): void {
   const tier = coreAxisProtocolTier(run, axis);
   if (tier <= 0) return;
@@ -1401,8 +976,7 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
   const core = gridToWorld(CORE_CELL);
 
   if (axis === 'fieldcraft') {
-    const point = PATH[Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))))];
-    const position = gridToWorld(point);
+    const position = gridToWorld(PATH[interiorPathIndex(rng)]);
     run.charge += 1 + tier;
     paintFieldCircle(run, position, fieldRadius(run, 0.62 + tier * 0.08), MAT.OIL, 74, FLAG.PRESSURIZED | FLAG.PLAYER_OWNED);
     if (tier >= 2) {
@@ -1412,26 +986,7 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
     run.stats.reactionsTriggered += 1;
   } else if (axis === 'engineering') {
     run.scrap += 2 + tier;
-    const tuned = run.towers.slice(0, 2 + Math.floor(tier / 2));
-    for (const tower of tuned) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + tier);
-      tower.cooldown = Math.min(tower.cooldown, 0);
-      if (tier >= 2) {
-        tower.level += 1;
-      }
-      if (tier >= 3) {
-        const branchCandidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
-        const branch = branchCandidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
-        tower.branches[branch] += 1;
-      }
-    }
-    if (tuned.length > 0) {
-      run.stats.towersUpgraded += tuned.length;
-      addImpact(run, gridToWorld(tuned[0]), 'shock', `E${tier}`);
-    } else {
-      run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + 2000, rng));
-      addImpact(run, core, 'reward', '+tool');
-    }
+    tuneTowerLine(run, rng, core, 'protocol', tier);
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 6, run.lives + 1 + tier);
     const musterKind: HeroKind =
@@ -1440,23 +995,8 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
         : tier >= 2 && !run.heroes.some((hero) => hero.kind === 'fieldMechanic')
           ? 'fieldMechanic'
           : 'kiteRanger';
-    if (!run.heroes.some((hero) => hero.kind === musterKind)) {
-      const before = run.heroes.length;
-      const home = heroHome(musterKind);
-      const powerups = tier >= 2 ? [COMMAND_PROTOCOL_POWER[musterKind]] : [];
-      run.heroes.push({
-        id: nextId(`hero-${musterKind}`, run),
-        kind: musterKind,
-        x: home.x,
-        y: home.y,
-        cooldown: -0.5,
-        powerups,
-      });
-      if (run.heroes.length > before) run.stats.heroesRecruited += 1;
-    }
-    for (const hero of run.heroes) {
-      hero.cooldown = Math.min(hero.cooldown, -0.35);
-    }
+    musterHero(run, musterKind, tier);
+    readyHeroes(run, -0.35);
     run.heroDirective = 'guard';
     run.heroDirectiveUntil = Number.POSITIVE_INFINITY;
     addImpact(run, core, 'hero', `C${tier}`);
@@ -1477,16 +1017,18 @@ function applyAxisProtocolReward(run: RunState, axis: CoreAxisId, rng: Rng): voi
   log(run, `${CORE_AXIS_DEFS[axis].name} Protocol infused: ${AXIS_PROTOCOL_REWARD_DEFS[axis].name}.`);
 }
 
-function recruitFocusedHero(run: RunState, heroKind: HeroKind, tier: number): void {
+function musterHero(run: RunState, heroKind: HeroKind, tier: number): void {
   if (run.heroes.some((hero) => hero.kind === heroKind)) return;
-  const home = heroHome(heroKind);
   const powerups = tier >= 2 ? [COMMAND_PROTOCOL_POWER[heroKind]] : [];
+  recruitHero(run, heroKind, -0.5, powerups);
+}
+
+function recruitHero(run: RunState, kind: HeroKind, cooldown: number, powerups: string[]): void {
   run.heroes.push({
-    id: nextId(`hero-${heroKind}`, run),
-    kind: heroKind,
-    x: home.x,
-    y: home.y,
-    cooldown: -0.5,
+    id: nextId(`hero-${kind}`, run),
+    kind,
+    ...heroHome(kind),
+    cooldown,
     powerups,
   });
   run.stats.heroesRecruited += 1;
@@ -1501,8 +1043,7 @@ function applyAxisFocusWaveStart(run: RunState, rng: Rng): void {
   const core = gridToWorld(CORE_CELL);
 
   if (axis === 'fieldcraft') {
-    const pathIndex = Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
-    const position = gridToWorld(PATH[pathIndex]);
+    const position = gridToWorld(PATH[interiorPathIndex(rng)]);
     run.charge += power;
     paintFieldCircle(run, position, fieldRadius(run, 0.62 + power * 0.05), MAT.OIL, 76, FLAG.PRESSURIZED | FLAG.PLAYER_OWNED);
     if (power >= 2) {
@@ -1515,28 +1056,14 @@ function applyAxisFocusWaveStart(run: RunState, rng: Rng): void {
     logPhysics(run, `${AXIS_FOCUS_DEFS.fieldcraft.name} primed the lane before the wave.`);
   } else if (axis === 'engineering') {
     run.scrap += Math.max(1, Math.floor(power / 2));
-    const tuned = run.towers.slice(0, 1 + Math.floor(power / 2));
-    for (const tower of tuned) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5 + power);
-      tower.cooldown = Math.min(tower.cooldown, 0);
-      if (power >= 3) tower.level += 1;
-    }
-    if (tuned.length > 0) {
-      run.stats.towersUpgraded += tuned.length;
-      addImpact(run, gridToWorld(tuned[0]), 'shock', `E${power}`);
-    } else {
-      run.discardPile.push(seededCardInstance('field_spanner', run.stats.cardsPlayed + run.discardPile.length + 4000, rng));
-      addImpact(run, core, 'reward', '+tool');
-    }
+    tuneTowerLine(run, rng, core, 'focus', power);
     log(run, `${AXIS_FOCUS_DEFS.engineering.name} tuned the line before the wave.`);
   } else if (axis === 'command') {
     run.lives = Math.min(run.baseLives + 6, run.lives + 1 + Math.floor(power / 2));
     if (power >= 3 && run.heroes.length === 0) {
-      recruitFocusedHero(run, 'kiteRanger', coreAxisProtocolTier(run, 'command'));
+      musterHero(run, 'kiteRanger', coreAxisProtocolTier(run, 'command'));
     }
-    for (const hero of run.heroes) {
-      hero.cooldown = Math.min(hero.cooldown, -0.25);
-    }
+    readyHeroes(run, -0.25);
     run.heroDirective = 'guard';
     run.heroDirectiveUntil = Math.max(run.heroDirectiveUntil, run.time + 10 + power * 2);
     addImpact(run, core, 'hero', `C${power}`);
@@ -1569,9 +1096,7 @@ function completeAxisTrial(run: RunState): void {
     run.charge += 2;
   } else if (trial.axis === 'engineering') {
     run.scrap += 2;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 5);
-    }
+    buffTowers(run, run.time + 5);
   } else if (trial.axis === 'command') {
     run.lives = Math.min(run.baseLives + 4, run.lives + 1);
     if (run.heroes.length > 0) {
@@ -1591,7 +1116,7 @@ function completeAxisTrial(run: RunState): void {
 function applyAxisTrialWaveStart(run: RunState, rng: Rng): void {
   if (!run.activeTrial) return;
   const trial = AXIS_TRIAL_DEFS[run.activeTrial];
-  const pathIndex = Math.max(1, Math.min(PATH.length - 2, 1 + rng.int(Math.max(1, PATH.length - 2))));
+  const pathIndex = interiorPathIndex(rng);
   const point = PATH[pathIndex];
   const world = gridToWorld(point);
 
@@ -1617,57 +1142,17 @@ function applyAxisTrialWaveStart(run: RunState, rng: Rng): void {
   log(run, `Axis Trial active: ${CORE_AXIS_DEFS[trial.axis].name} / ${trial.name}.`);
 }
 
-function axisDirectiveTarget(axis: CoreAxisId, rank: number): number {
-  const rankPressure = Math.min(3, Math.floor(rank / 2));
-  if (axis === 'engineering') return 2 + rankPressure;
-  if (axis === 'archive') return 2 + rankPressure;
-  return 3 + rankPressure;
-}
-
 function createAxisDirectives(coreAxes: Record<CoreAxisId, number>): AxisDirectiveState[] {
   return CORE_AXIS_IDS.map((axis) => {
-    const def = CORE_AXIS_DEFS[axis];
-    const target = axisDirectiveTarget(axis, coreAxes[axis] ?? 0);
-    if (axis === 'fieldcraft') {
-      return {
-        axis,
-        name: `${def.name}: Shape the Field`,
-        description: 'Play field cards or trigger material reactions.',
-        reward: '+2 charge',
-        progress: 0,
-        target,
-        completed: false,
-      };
-    }
-    if (axis === 'engineering') {
-      return {
-        axis,
-        name: `${def.name}: Build the Line`,
-        description: 'Build, branch, tune, or install structures.',
-        reward: '+3 scrap and tower tune',
-        progress: 0,
-        target,
-        completed: false,
-      };
-    }
-    if (axis === 'command') {
-      return {
-        axis,
-        name: `${def.name}: Direct the Crew`,
-        description: 'Recruit heroes, issue commands, or take routes.',
-        reward: '+1 relay life',
-        progress: 0,
-        target,
-        completed: false,
-      };
-    }
+    const rankPressure = Math.min(3, Math.floor((coreAxes[axis] ?? 0) / 2));
+    const [base, name, description, reward] = tracks[axis].directive;
     return {
       axis,
-      name: `${def.name}: Read the Pattern`,
-      description: 'Claim rewards and choose route nodes.',
-      reward: '+1 energy and relic-scout',
+      name: `${CORE_AXIS_DEFS[axis].name}: ${name}`,
+      description,
+      reward,
       progress: 0,
-      target,
+      target: base + rankPressure,
       completed: false,
     };
   });
@@ -1699,9 +1184,7 @@ function grantAxisDirectiveReward(run: RunState, directive: AxisDirectiveState, 
     addImpact(run, origin, 'shock', '+2');
   } else if (directive.axis === 'engineering') {
     run.scrap += 3;
-    for (const tower of run.towers) {
-      tower.buffUntil = Math.max(tower.buffUntil, run.time + 4);
-    }
+    buffTowers(run, run.time + 4);
     addImpact(run, origin, 'reward', '+3');
   } else if (directive.axis === 'command') {
     run.lives = Math.min(run.baseLives + 4, run.lives + 1);
@@ -1887,7 +1370,7 @@ export function generateStartingTerrain(mapId: MapId, rng: Rng): GeneratedTerrai
   };
 }
 
-function createDefenseField(mapId: MapId = 'woodlandRelay', pockets: readonly MapPocket[] = MAP_DEFS[mapId].pockets): StateSpaceField {
+function createDefenseField(pockets: readonly MapPocket[]): StateSpaceField {
   const field = createStateSpaceField(PHYSICS_WIDTH, PHYSICS_HEIGHT, MAT.AIR);
   for (let x = 0; x < PHYSICS_WIDTH; x += 1) {
     field.setCell(x, 0, MAT.STONE);
@@ -1999,9 +1482,9 @@ function makeDeck(profile: Profile, rng: Rng): CardInstance[] {
   return rng.shuffle(cards).map((cardId, index) => seededCardInstance(cardId, index, rng));
 }
 
-function emptyDifficultyDirectorState(wave = 1): DifficultyDirectorState {
+function emptyDifficultyDirectorState(): DifficultyDirectorState {
   return {
-    wave,
+    wave: 1,
     authoredBudget: 0,
     directorBudget: 0,
     spentBudget: 0,
@@ -2027,54 +1510,40 @@ function uniqueSorted<T extends string>(values: Iterable<T>): T[] {
   return [...new Set(values)].sort();
 }
 
-function spawnAffixes(spawn: SpawnItem): EnemyAffixId[] {
-  return spawn.affixes ?? [];
-}
-
-function enemyAffixes(enemy: EnemyState): EnemyAffixId[] {
-  return enemy.affixes ?? [];
+function affixesOf(unit: SpawnItem | EnemyState): EnemyAffixId[] {
+  return unit.affixes ?? [];
 }
 
 function hasEnemyAffix(enemy: EnemyState, affix: EnemyAffixId): boolean {
-  return enemyAffixes(enemy).includes(affix);
+  return enemy.affixes?.includes(affix) ?? false;
 }
 
 function spawnHpMultiplier(spawn: SpawnItem): number {
-  const affixMultiplier = spawnAffixes(spawn).reduce((multiplier, affix) => multiplier * ENEMY_AFFIX_DEFS[affix].hpMultiplier, 1);
-  const minibossMultiplier = spawn.miniboss ? MINIBOSS_VARIANT_DEFS[spawn.miniboss].hpMultiplier : 1;
-  return affixMultiplier * minibossMultiplier;
+  const hp = affixesOf(spawn).reduce((value, affix) => value * ENEMY_AFFIX_DEFS[affix].hpMultiplier, 1);
+  return hp * (spawn.miniboss ? MINIBOSS_VARIANT_DEFS[spawn.miniboss].hpMultiplier : 1);
 }
 
+// Movement reads speed on every frame. Keep the property access specific to this loop.
 function enemySpeedMultiplier(enemy: EnemyState): number {
-  const affixMultiplier = enemyAffixes(enemy).reduce((multiplier, affix) => multiplier * ENEMY_AFFIX_DEFS[affix].speedMultiplier, 1);
-  const minibossMultiplier = enemy.miniboss ? MINIBOSS_VARIANT_DEFS[enemy.miniboss].speedMultiplier : 1;
-  return affixMultiplier * minibossMultiplier;
+  const speed = affixesOf(enemy).reduce((value, affix) => value * ENEMY_AFFIX_DEFS[affix].speedMultiplier, 1);
+  return speed * (enemy.miniboss ? MINIBOSS_VARIANT_DEFS[enemy.miniboss].speedMultiplier : 1);
 }
 
-function enemyArmorBonus(enemy: EnemyState): number {
-  const affixArmor = enemyAffixes(enemy).reduce((total, affix) => total + ENEMY_AFFIX_DEFS[affix].armorBonus, 0);
-  const minibossArmor = enemy.miniboss ? MINIBOSS_VARIANT_DEFS[enemy.miniboss].armorBonus : 0;
-  return affixArmor + minibossArmor;
-}
-
-function enemyRewardBonus(enemy: EnemyState): number {
-  const affixReward = enemyAffixes(enemy).reduce((total, affix) => total + ENEMY_AFFIX_DEFS[affix].rewardBonus, 0);
-  const minibossReward = enemy.miniboss ? MINIBOSS_VARIANT_DEFS[enemy.miniboss].rewardBonus : 0;
-  return affixReward + minibossReward;
+function enemyBonus(unit: SpawnItem | EnemyState, stat: 'armorBonus' | 'rewardBonus' | 'budget', base = 0): number {
+  const sum = affixesOf(unit).reduce((value, affix) => value + ENEMY_AFFIX_DEFS[affix][stat], 0);
+  return base + sum + (unit.miniboss ? MINIBOSS_VARIANT_DEFS[unit.miniboss][stat] : 0);
 }
 
 function enemyPressureName(enemy: EnemyState): string {
   const def = ENEMY_DEFS[enemy.kind];
   const minibossName = enemy.miniboss ? `${MINIBOSS_VARIANT_DEFS[enemy.miniboss].name} ` : '';
-  const affixNames = enemyAffixes(enemy).map((affix) => ENEMY_AFFIX_DEFS[affix].name);
+  const affixNames = affixesOf(enemy).map((affix) => ENEMY_AFFIX_DEFS[affix].name);
   const affixText = affixNames.length > 0 ? `${affixNames.join(' ')} ` : '';
   return `${enemy.elite ? 'Elite ' : ''}${affixText}${minibossName}${def.name}`.trim();
 }
 
 function spawnBudget(spawn: SpawnItem): number {
-  const affixBudget = spawnAffixes(spawn).reduce((total, affix) => total + ENEMY_AFFIX_DEFS[affix].budget, 0);
-  const minibossBudget = spawn.miniboss ? MINIBOSS_VARIANT_DEFS[spawn.miniboss].budget : 0;
-  return ENEMY_BUDGET[spawn.kind] + (spawn.elite ? 3 : 0) + affixBudget + minibossBudget;
+  return enemyBonus(spawn, 'budget', ENEMY_BUDGET[spawn.kind] + (spawn.elite ? 3 : 0));
 }
 
 function scheduleBudget(schedule: SpawnItem[]): number {
@@ -2288,7 +1757,7 @@ function scheduleDirectedWave(run: RunState, rng: Rng): SpawnItem[] {
     const affix = chooseDirectorAffix(run, detectedSynergies, rng);
     const cost = ENEMY_AFFIX_DEFS[affix].budget;
     if (remainingBudget < cost) continue;
-    const candidates = rng.shuffle(schedule.filter((spawn) => spawn.kind !== 'relicEater' && !spawn.miniboss && !spawnAffixes(spawn).includes(affix)));
+    const candidates = rng.shuffle(schedule.filter((spawn) => spawn.kind !== 'relicEater' && !spawn.miniboss && !affixesOf(spawn).includes(affix)));
     const target = candidates[0];
     if (!target || !addAffixToSpawn(target, affix)) continue;
     target.source = target.source ?? 'director';
@@ -2324,7 +1793,7 @@ function scheduleDirectedWave(run: RunState, rng: Rng): SpawnItem[] {
   if (activeSynergies.size > 0) summaryParts.push(`${activeSynergies.size} synergy`);
   if (activeMinibosses.size > 0) summaryParts.push(`${activeMinibosses.size} miniboss`);
   if (run.axisFocus) summaryParts.push(`${CORE_AXIS_DEFS[run.axisFocus].name.toLowerCase()} focus +${focusPressure}`);
-  const scheduledAffixes = new Set<EnemyAffixId>([...activeAffixes, ...schedule.flatMap((spawn) => spawnAffixes(spawn))]);
+  const scheduledAffixes = new Set<EnemyAffixId>([...activeAffixes, ...schedule.flatMap(affixesOf)]);
   const scheduledMinibosses = new Set<MinibossVariantId>([
     ...activeMinibosses,
     ...schedule.map((spawn) => spawn.miniboss).filter((miniboss): miniboss is MinibossVariantId => Boolean(miniboss)),
@@ -2460,9 +1929,8 @@ function createRun(profile: Profile, seed: string, requestedMapId?: MapId): RunS
   const rng = createRng(seed);
   const mapId = chooseMapForRun(profile, rng, requestedMapId);
   const terrainProfile = generateStartingTerrain(mapId, createRng(`${seed}:terrain:${mapId}`));
-  const stateSpace = createDefenseField(mapId, terrainProfile.pockets);
+  const stateSpace = createDefenseField(terrainProfile.pockets);
   const fieldSummary = summarizeField(stateSpace);
-  const relics: RelicId[] = [];
   const deck = makeDeck(profile, rng);
   const coreAxes = createCoreAxisSnapshot(profile);
   const baseLives = 14 + Math.floor(coreAxes.command / 2);
@@ -2491,21 +1959,21 @@ function createRun(profile: Profile, seed: string, requestedMapId?: MapId): RunS
     enemies: [],
     projectiles: [],
     machines: [],
-    relics,
+    relics: [],
     rewardChoices: [],
     routeChoices: [],
     activeRoute: 'standard',
     nextRoute: 'standard',
     activeTrial: null,
     nextTrial: null,
-    difficultyDirector: emptyDifficultyDirectorState(1),
+    difficultyDirector: emptyDifficultyDirectorState(),
     coreAxes,
     axisDirectives: createAxisDirectives(coreAxes),
-    axisSurges: createAxisCounter(),
+    axisSurges: createDefaultCoreAxes(),
     axisMasteries: [],
     axisKeystones: [],
-    axisMomentum: createAxisCounter(),
-    axisBreakthroughs: createAxisCounter(),
+    axisMomentum: createDefaultCoreAxes(),
+    axisBreakthroughs: createDefaultCoreAxes(),
     axisFocus: null,
     spawnQueue: [],
     overclockUntil: 0,
@@ -2519,29 +1987,7 @@ function createRun(profile: Profile, seed: string, requestedMapId?: MapId): RunS
     impacts: [],
     physicsEvents: [`State-space field online: ${MAP_DEFS[mapId].name} / ${terrainProfile.name}.`],
     log: [`Run initialized on ${MAP_DEFS[mapId].name} with ${terrainProfile.name}. Core axes loaded into the relay.`],
-    stats: {
-      kills: 0,
-      cardsPlayed: 0,
-      towersBuilt: 0,
-      heroesRecruited: 0,
-      routesTaken: 0,
-      reactionsTriggered: 0,
-      fieldCardsPlayed: 0,
-      towersUpgraded: 0,
-      machinesBuilt: 0,
-      commandsIssued: 0,
-      rewardsClaimed: 0,
-      axisDirectivesCompleted: 0,
-      axisSurgesEarned: 0,
-      axisSurgesSpent: 0,
-      axisMasteriesClaimed: 0,
-      axisKeystonesClaimed: 0,
-      axisMomentumGained: 0,
-      axisTechniquesUsed: 0,
-      axisBreakthroughsUnlocked: 0,
-      axisTrialsTaken: 0,
-      axisTrialsCleared: 0,
-    },
+    stats: { ...initialStats },
   };
   beginPlanning(run, rng);
   return run;
@@ -2644,11 +2090,11 @@ function damageEnemy(run: RunState, enemy: EnemyState, rawDamage: number): void 
   const def = ENEMY_DEFS[enemy.kind];
   const exposedMultiplier = enemy.exposedUntil > run.time ? 1.28 : 1;
   const eliteReduction = enemy.elite ? 0.88 : 1;
-  const damage = Math.max(1, rawDamage * exposedMultiplier * eliteReduction - (def.armor + enemyArmorBonus(enemy)));
+  const damage = Math.max(1, rawDamage * exposedMultiplier * eliteReduction - (def.armor + enemyBonus(enemy, 'armorBonus')));
   enemy.hp -= damage;
   if (enemy.hp <= 0 && !enemy.bountyPaid) {
     enemy.bountyPaid = true;
-    const bounty = def.reward + (enemy.elite ? 4 : 0) + (run.activeRoute === 'cache' ? 1 : 0) + enemyRewardBonus(enemy);
+    const bounty = def.reward + (enemy.elite ? 4 : 0) + (run.activeRoute === 'cache' ? 1 : 0) + enemyBonus(enemy, 'rewardBonus');
     run.scrap += bounty;
     run.stats.kills += 1;
     if (hasEnemyAffix(enemy, 'volatileCore')) {
@@ -2723,11 +2169,7 @@ function applyEngineeringProtocolShot(run: RunState, tower: TowerState, target: 
     run.charge += 1;
     run.stats.towersUpgraded += 1;
   }
-  if (tier >= 3) {
-    const branchCandidates: Array<keyof TowerState['branches']> = ['damage', 'range', 'tempo'];
-    const branch = branchCandidates.sort((a, b) => tower.branches[a] - tower.branches[b])[0];
-    tower.branches[branch] += 1;
-  }
+  if (tier >= 3) upgradeWeakestBranch(tower);
 
   addImpact(run, target, 'shock', `E${tier}`);
   logPhysics(run, `${CORE_AXIS_PROTOCOL_DEFS.engineering[tier - 1].name} tuned ${TOWER_DEFS[tower.kind].name} after sustained fire.`);
@@ -3042,7 +2484,8 @@ function spawnEnemies(run: RunState): void {
     const base = ENEMY_DEFS[spawn.kind];
     const routeThreat = ROUTE_NODE_DEFS[run.activeRoute].threat;
     const trialThreat = run.activeTrial ? AXIS_TRIAL_DEFS[run.activeTrial].threat : 0;
-    const hpScale = (1 + (run.wave - 1) * 0.23 + routeThreat * 0.08 + trialThreat * 0.06 + (spawn.elite ? 0.65 : 0)) * spawnHpMultiplier(spawn);
+    const waveScale = 1 + (run.wave - 1) * 0.23 + routeThreat * 0.08 + trialThreat * 0.06 + (spawn.elite ? 0.65 : 0);
+    const hpScale = waveScale * spawnHpMultiplier(spawn);
     const maxHp = Math.ceil(base.hp * hpScale);
     const enemy: EnemyState = {
       id: nextId(`enemy-${spawn.kind}`, run),
@@ -3059,7 +2502,7 @@ function spawnEnemies(run: RunState): void {
       bountyPaid: false,
     };
     run.enemies.push(enemy);
-    if (spawn.elite || enemyAffixes(enemy).length > 0 || enemy.miniboss) {
+    if (spawn.elite || affixesOf(enemy).length > 0 || enemy.miniboss) {
       log(run, `${enemyPressureName(enemy)} entered the line.`);
     }
   }
@@ -3075,15 +2518,9 @@ function machineIncome(run: RunState): { scrap: number; charge: number } {
   return { scrap: mills * multiplier, charge: mills * multiplier };
 }
 
-function rewardDescriptionFor(choice: RewardChoice): string {
-  return `${choice.name}: ${choice.description}`;
-}
-
 function makeRewardChoices(run: RunState, profile: Profile, rng: Rng): RewardChoice[] {
-  const choices: RewardChoice[] = makeAxisMasteryRewardChoices(run, rng);
-  if (choices.length === 0) {
-    choices.push(...makeAxisKeystoneRewardChoices(run, rng));
-  }
+  const choices = axisBranchChoices(run, rng, 'axisMastery');
+  if (choices.length === 0) choices.push(...axisBranchChoices(run, rng, 'axisKeystone'));
   const archiveProtocol = coreAxisProtocolTier(run, 'archive');
   const rewardCount =
     (axisRank(run, 'archive') >= 3 ? 4 : 3) +
@@ -3110,39 +2547,23 @@ function makeRewardChoices(run: RunState, profile: Profile, rng: Rng): RewardCho
   for (const cardId of orderedPool) {
     if (choices.length >= Math.min(3, rewardCount - 1)) break;
     const def = CARD_DEFS[cardId];
-    choices.push({
-      choiceId: `card:${cardId}:${run.wave}`,
-      type: 'card',
-      rewardId: cardId,
-      name: def.name,
-      description: `Add this ${def.type} card to your deck. ${def.description}`,
-    });
+    const description = `Add this ${def.type} card to your deck. ${def.description}`;
+    choices.push(rewardChoice(run.wave, 'card', cardId, def.name, description));
   }
 
   const availableRelics = profile.unlockedRelics.filter((relicId) => !run.relics.includes(relicId));
   if (run.forceRelicNextReward || rewardBias === 'relic' || choices.length < rewardCount || archiveProtocol >= 3) {
     const relicId = rng.pick(availableRelics.length > 0 ? availableRelics : profile.unlockedRelics);
     const relic = RELIC_DEFS[relicId];
-    choices.push({
-      choiceId: `relic:${relicId}:${run.wave}`,
-      type: 'relic',
-      rewardId: relicId,
-      name: relic.name,
-      description: relic.description,
-    });
+    choices.push(rewardChoice(run.wave, 'relic', relicId, relic.name, relic.description));
   }
 
   const heroKinds = rng.shuffle(profile.unlockedHeroes);
   const heroKind = run.heroes[0]?.kind ?? heroKinds[0];
   if (heroKind && choices.length < rewardCount + 1) {
     const power = rng.pick(HERO_POWER_POOL[heroKind]);
-    choices.push({
-      choiceId: `heroPower:${heroKind}:${power.id}:${run.wave}`,
-      type: 'heroPower',
-      rewardId: `heroPower:${heroKind}:${power.id}`,
-      name: `${HERO_DEFS[heroKind].name}: ${power.name}`,
-      description: power.description,
-    });
+    const name = `${HERO_DEFS[heroKind].name}: ${power.name}`;
+    choices.push(rewardChoice(run.wave, 'heroPower', `heroPower:${heroKind}:${power.id}`, name, power.description));
   }
 
   return choices.slice(0, rewardCount);
@@ -3180,61 +2601,44 @@ function enterReward(run: RunState, profile: Profile, rng: Rng): void {
 function grantRunProfileUnlocks(run: RunState, profile: Profile): string[] {
   const unlocked: string[] = [];
 
-  function unlockCard(cardId: CardId): void {
-    if (addUnique(profile.unlockedCards, cardId)) unlocked.push(`Card unlocked: ${CARD_DEFS[cardId].name}`);
+  function unlock<Id extends string>(kind: string, owned: Id[], defs: Record<Id, { name: string }>) {
+    return (...ids: Id[]) => {
+      for (const id of ids) {
+        if (addUnique(owned, id)) unlocked.push(`${kind} unlocked: ${defs[id].name}`);
+      }
+    };
   }
 
-  function unlockRelic(relicId: RelicId): void {
-    if (addUnique(profile.unlockedRelics, relicId)) unlocked.push(`Relic unlocked: ${RELIC_DEFS[relicId].name}`);
-  }
-
-  function unlockHero(heroId: HeroKind): void {
-    if (addUnique(profile.unlockedHeroes, heroId)) unlocked.push(`Hero unlocked: ${HERO_DEFS[heroId].name}`);
-  }
-
-  function unlockMap(mapId: MapId): void {
-    if (addUnique(profile.unlockedMaps, mapId)) unlocked.push(`Map unlocked: ${MAP_DEFS[mapId].name}`);
-  }
+  const unlockCard = unlock('Card', profile.unlockedCards, CARD_DEFS);
+  const unlockRelic = unlock('Relic', profile.unlockedRelics, RELIC_DEFS);
+  const unlockHero = unlock('Hero', profile.unlockedHeroes, HERO_DEFS);
+  const unlockMap = unlock('Map', profile.unlockedMaps, MAP_DEFS);
 
   if (run.wave >= 2 || run.stats.kills >= 18) {
-    unlockCard('build_volt');
-    unlockCard('oil_slick');
-    unlockCard('command_attack');
+    unlockCard('build_volt', 'oil_slick', 'command_attack');
     unlockRelic('livingLedger');
   }
   if (run.wave >= 3) {
     unlockHero('bulwark');
-    unlockRelic('wardenBell');
-    unlockRelic('pressureCrown');
-    unlockCard('seed_barrier');
-    unlockCard('sand_berm');
-    unlockCard('command_guard');
+    unlockRelic('wardenBell', 'pressureCrown');
+    unlockCard('seed_barrier', 'sand_berm', 'command_guard');
     unlockMap('floodedBasin');
   }
   if (run.wave >= 4) {
     unlockHero('fieldMechanic');
-    unlockCard('upgrade_tempo');
-    unlockCard('conductor_rail');
-    unlockCard('salvage_cache');
+    unlockCard('upgrade_tempo', 'conductor_rail', 'salvage_cache');
     unlockRelic('sparkScrip');
     unlockMap('oilworks');
   }
   if (run.wave >= 5) {
     unlockHero('cinderChemist');
-    unlockCard('build_sun');
-    unlockCard('recruit_chemist');
-    unlockCard('cryo_seed');
-    unlockCard('vent_smoke');
-    unlockCard('command_service');
-    unlockRelic('echoCore');
-    unlockRelic('glassHeart');
+    unlockCard('build_sun', 'recruit_chemist', 'cryo_seed', 'vent_smoke', 'command_service');
+    unlockRelic('echoCore', 'glassHeart');
     unlockMap('glassFoundry');
   }
   if (run.phase === 'victory') {
-    unlockCard('aether_mill');
-    unlockCard('relic_probe');
-    unlockRelic('seedVault');
-    unlockRelic('biomeAtlas');
+    unlockCard('aether_mill', 'relic_probe');
+    unlockRelic('seedVault', 'biomeAtlas');
   }
 
   return unlocked;
@@ -3362,8 +2766,9 @@ export class GameModel {
 
   update(deltaMs: number): void {
     const run = this.run;
-    if (!run || run.phase !== 'wave') {
-      updateProjectiles(run ?? emptyRun(), deltaMs / 1000);
+    if (!run) return;
+    if (run.phase !== 'wave') {
+      updateProjectiles(run, deltaMs / 1000);
       return;
     }
 
@@ -3533,18 +2938,14 @@ export class GameModel {
       log(run, `Deck gained ${CARD_DEFS[cardId].name}.`);
     } else if (choice.type === 'relic') {
       const relicId = choice.rewardId as RelicId;
-      if (!run.relics.includes(relicId)) {
-        run.relics.push(relicId);
-      }
+      addUnique(run.relics, relicId);
       this.profile.seenRelics = [...new Set([...this.profile.seenRelics, relicId])];
       log(run, `Relic equipped: ${RELIC_DEFS[relicId].name}.`);
     } else if (choice.type === 'heroPower') {
       const [, heroKind, powerId] = choice.rewardId.split(':') as ['heroPower', HeroKind, string];
       const hero = run.heroes.find((candidate) => candidate.kind === heroKind);
       if (hero) {
-        if (!hero.powerups.includes(powerId)) {
-          hero.powerups.push(powerId);
-        }
+        addUnique(hero.powerups, powerId);
       } else {
         this.addHero(run, heroKind);
         const addedHero = run.heroes.find((candidate) => candidate.kind === heroKind);
@@ -3644,9 +3045,7 @@ export class GameModel {
       if (hasAxisResonance(run, 'fieldcraft_command')) {
         run.heroDirective = 'attack';
         run.heroDirectiveUntil = run.phase === 'planning' ? Number.POSITIVE_INFINITY : Math.max(run.heroDirectiveUntil, run.time + 8 + fieldTier);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, -0.2);
-        }
+        readyHeroes(run, -0.2);
         log(run, `${AXIS_RESONANCE_DEFS.fieldcraft_command.name} rallied heroes through the burning line.`);
       }
     } else if (axis === 'engineering') {
@@ -3684,13 +3083,9 @@ export class GameModel {
       run.heroDirective = run.enemies.some((enemy) => enemy.hp > 0) ? 'attack' : 'guard';
       run.heroDirectiveUntil = run.phase === 'planning' ? Number.POSITIVE_INFINITY : Math.max(run.heroDirectiveUntil, run.time + 16 + commandTier * 2);
       run.lives = Math.min(run.baseLives + 5, run.lives + 2 + Math.floor(commandTier / 2));
-      for (const hero of run.heroes) {
-        hero.cooldown = Math.min(hero.cooldown, -0.35);
-      }
+      readyHeroes(run, -0.35);
       if (hasAxisResonance(run, 'engineering_command')) {
-        for (const tower of run.towers) {
-          tower.buffUntil = Math.max(tower.buffUntil, run.time + 8 + commandTier);
-        }
+        buffTowers(run, run.time + 8 + commandTier);
         if (run.towers.length > 0) {
           addImpact(run, gridToWorld(run.towers[0]), 'shock', 'war rig');
         }
@@ -3731,21 +3126,11 @@ export class GameModel {
   }
 
   private addHero(run: RunState, heroKind: HeroKind): void {
-    const home = heroHome(heroKind);
     const commandProtocol = coreAxisProtocolTier(run, 'command');
-    const powerups = hasAxisKeystone(run, 'command_heroCouncil') ? ['councilVow'] : [];
-    if (commandProtocol >= 2 && !powerups.includes(COMMAND_PROTOCOL_POWER[heroKind])) {
-      powerups.push(COMMAND_PROTOCOL_POWER[heroKind]);
-    }
-    run.heroes.push({
-      id: nextId(`hero-${heroKind}`, run),
-      kind: heroKind,
-      x: home.x,
-      y: home.y,
-      cooldown: commandProtocol >= 1 || hasAxisKeystone(run, 'command_heroCouncil') ? -0.5 : 0,
-      powerups,
-    });
-    run.stats.heroesRecruited += 1;
+    const council = hasAxisKeystone(run, 'command_heroCouncil');
+    const powerups = council ? ['councilVow'] : [];
+    if (commandProtocol >= 2) addUnique(powerups, COMMAND_PROTOCOL_POWER[heroKind]);
+    recruitHero(run, heroKind, commandProtocol >= 1 || council ? -0.5 : 0, powerups);
     if (commandProtocol >= 1) {
       run.lives = Math.min(run.baseLives + 5, run.lives + 1);
     }
@@ -3915,15 +3300,11 @@ export class GameModel {
         run.phase === 'planning' ? Number.POSITIVE_INFINITY : run.time + (surgedAxis === 'command' ? 18 : 12) + (relayGuard ? 4 : 0) + commandProtocol * 2;
       if (surgedAxis === 'command') {
         run.lives = Math.min(run.baseLives + 4, run.lives + 1);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, 0);
-        }
+        readyHeroes(run, 0);
       }
       if (hasAxisKeystone(run, 'command_battleStandard')) {
         run.lives = Math.min(run.baseLives + 5, run.lives + 1);
-        for (const hero of run.heroes) {
-          hero.cooldown = Math.min(hero.cooldown, -0.2);
-        }
+        readyHeroes(run, -0.2);
       }
       if (relayGuard && run.heroDirective === 'guard') {
         run.lives = Math.min(run.baseLives + 4, run.lives + 1);
@@ -4012,114 +3393,16 @@ export class GameModel {
     this.profile.memoryShards += Math.max(1, run.wave) + Math.floor(run.stats.kills / 10) + (run.phase === 'victory' ? 5 : 0);
     const unlocks = [...grantRunProfileUnlocks(run, this.profile), ...advanceCoreAxes(run, this.profile)];
     run.runUnlocks = unlocks;
-    if (unlocks.length > 0) {
-      for (const unlock of unlocks) {
-        log(run, unlock);
-      }
-    }
+    for (const unlock of unlocks) log(run, unlock);
     this.save();
   }
-}
-
-function emptyRun(): RunState {
-  const terrainProfile = generateStartingTerrain('woodlandRelay', createRng('empty:terrain:woodlandRelay'));
-  const stateSpace = createDefenseField('woodlandRelay', terrainProfile.pockets);
-  return {
-    seed: 'empty',
-    mapId: 'woodlandRelay',
-    terrainProfile,
-    phase: 'paused',
-    previousPhase: null,
-    time: 0,
-    wave: 1,
-    waveTime: 0,
-    lives: 0,
-    baseLives: 0,
-    scrap: 0,
-    charge: 0,
-    energy: 0,
-    firstCardRefundAvailable: false,
-    selectedCardInstanceId: null,
-    inspectTarget: null,
-    drawPile: [],
-    hand: [],
-    discardPile: [],
-    towers: [],
-    heroes: [],
-    enemies: [],
-    projectiles: [],
-    machines: [],
-    relics: [],
-    rewardChoices: [],
-    routeChoices: [],
-    activeRoute: 'standard',
-    nextRoute: 'standard',
-    activeTrial: null,
-    nextTrial: null,
-    difficultyDirector: emptyDifficultyDirectorState(1),
-    coreAxes: { fieldcraft: 0, engineering: 0, command: 0, archive: 0 },
-    axisDirectives: createAxisDirectives({ fieldcraft: 0, engineering: 0, command: 0, archive: 0 }),
-    axisSurges: createAxisCounter(),
-    axisMasteries: [],
-    axisKeystones: [],
-    axisMomentum: createAxisCounter(),
-    axisBreakthroughs: createAxisCounter(),
-    axisFocus: null,
-    spawnQueue: [],
-    overclockUntil: 0,
-    heroDirective: 'balanced',
-    heroDirectiveUntil: 0,
-    forceRelicNextReward: false,
-    runUnlocks: [],
-    stateSpace,
-    physicsAccumulator: 0,
-    fieldSummary: summarizeField(stateSpace),
-    impacts: [],
-    physicsEvents: [],
-    log: [],
-    stats: {
-      kills: 0,
-      cardsPlayed: 0,
-      towersBuilt: 0,
-      heroesRecruited: 0,
-      routesTaken: 0,
-      reactionsTriggered: 0,
-      fieldCardsPlayed: 0,
-      towersUpgraded: 0,
-      machinesBuilt: 0,
-      commandsIssued: 0,
-      rewardsClaimed: 0,
-      axisDirectivesCompleted: 0,
-      axisSurgesEarned: 0,
-      axisSurgesSpent: 0,
-      axisMasteriesClaimed: 0,
-      axisKeystonesClaimed: 0,
-      axisMomentumGained: 0,
-      axisTechniquesUsed: 0,
-      axisBreakthroughsUnlocked: 0,
-      axisTrialsTaken: 0,
-      axisTrialsCleared: 0,
-    },
-  };
 }
 
 export function terrainFrameForCell(point: GridPoint): number {
   if (pointEquals(point, CORE_CELL)) return 5;
   if (BUILD_PADS.some((pad) => pointEquals(pad, point))) return 4;
-  const onPath = PATH_SEGMENTS.some((segment) => {
-    const cellCenter = gridToWorld(point);
-    const segmentVector = { x: segment.end.x - segment.start.x, y: segment.end.y - segment.start.y };
-    const cellVector = { x: cellCenter.x - segment.start.x, y: cellCenter.y - segment.start.y };
-    const segmentLengthSq = segmentVector.x * segmentVector.x + segmentVector.y * segmentVector.y;
-    const dot = (cellVector.x * segmentVector.x + cellVector.y * segmentVector.y) / segmentLengthSq;
-    if (dot < 0 || dot > 1) return false;
-    const closest = {
-      x: segment.start.x + segmentVector.x * dot,
-      y: segment.start.y + segmentVector.y * dot,
-    };
-    return distanceBetween(cellCenter, closest) < TILE_SIZE * 0.45;
-  });
-  if (onPath) return 1;
+  const center = gridToWorld(point);
+  if (PATH_SEGMENTS.some((segment) => distanceToSegment(center, segment, 'reject') < TILE_SIZE * 0.45)) return 1;
   if ((point.x + point.y) % 11 === 0) return 6;
   if (point.x === 0 || point.y === 0 || point.x === GRID_COLUMNS - 1 || point.y === GRID_ROWS - 1) return 2;
   if ((point.x * 3 + point.y * 7) % 17 === 0) return 3;
@@ -4139,5 +3422,5 @@ export function inspectTower(run: RunState | null): TowerState | null {
 }
 
 export function rewardLabel(choice: RewardChoice): string {
-  return rewardDescriptionFor(choice);
+  return `${choice.name}: ${choice.description}`;
 }

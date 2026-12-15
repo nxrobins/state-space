@@ -7,7 +7,6 @@ import {
   GRID_ROWS,
   HERO_DEFS,
   PATH,
-  TILE_SIZE,
   TOWER_DEFS,
   WORLD_HEIGHT,
   WORLD_WIDTH,

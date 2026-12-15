@@ -1,14 +1,12 @@
+import { previewDrivers } from '../../test-support/tactical-driver.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
-import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { MAT } from '../3d.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
+import { createTacticalSessionCore3D } from './tactical-session-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalPreviewQueue3D,
@@ -23,28 +21,19 @@ type Game = { ap: number; label: string; ticks: number; data: number[] };
 type Command = { label: string; data: number[] };
 const command = (label: string): Command => ({ label, data: [7] });
 function initial() {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const world = structuralCube(4);
   world.setCell(1, 1, 1, MAT.STONE, 160);
   world.setIntegrity(1, 1, 1, 73);
-  return {
-    worldId: 'preview-world',
-    gameRulesVersion: 'preview-game-1',
-    terrain: world.snapshot(),
-    game: { ap: 2, label: '', ticks: 0, data: [0] },
-  };
+  return tacticalInput('preview-world', 'preview-game-1', world.snapshot(), {
+    ap: 2,
+    label: '',
+    ticks: 0,
+    data: [0],
+  });
 }
 function stage(editor: TacticalPreviewEditor3D<Game>, value: Command) {
   editor.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
   editor.setGame({ ...editor.inspect().game, ap: 1, label: value.label, data: value.data });
-}
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
 }
 function fixture(
   overrides: {
@@ -52,28 +41,7 @@ function fixture(
     close?: () => Promise<void> | void;
   } = {},
 ) {
-  const made = vi.fn(),
-    stepped = vi.fn(),
-    closed = vi.fn();
-  const factory: TacticalSimulationFactory3D = (snapshot) => {
-    made();
-    let state = structuredClone(snapshot);
-    return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      async step() {
-        stepped();
-        await overrides.step?.(state);
-        state.tick++;
-      },
-      snapshot: () => state,
-      async close() {
-        closed();
-        await overrides.close?.();
-      },
-    };
-  };
+  const { made, stepped, closed, factory } = previewDrivers(overrides);
   const session = createTacticalSessionCore3D(
     initial(),
     factory,
@@ -236,6 +204,7 @@ describe('supersedable previews with inert drivers', () => {
     expect(f.closed).toHaveBeenCalledTimes(1);
     expect(f.session.snapshot()).toEqual(original);
     expect(() => queue.commit(ticket)).toThrow();
+    recordComparison('driver-cancel', [f.closed.mock.calls, f.session.snapshot()]);
     await queue.close();
   });
   test('close waits for active cleanup and rejects new work', async () => {

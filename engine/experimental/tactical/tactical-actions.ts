@@ -1,4 +1,5 @@
 /** Authoritative intervention layer; the underlying M5 law is unchanged. */
+import { assertDenseArray } from '../../portable-data.js';
 import { checkedInteger } from '../../validation.js';
 import { MAX_ENERGY_Q } from '../../thermal.js';
 import { ANCHOR_3D, structuralEligible } from '../structural-mechanics.js';
@@ -48,17 +49,12 @@ function record(value: object, names: string[]): void {
     throw Error('Invalid intervention record.');
 }
 function dense(value: readonly unknown[], max: number): void {
-  if (
-    !Array.isArray(value) ||
-    value.length > max ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Invalid bounded intervention array.');
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable)
-      throw Error('Intervention arrays must be dense data.');
-  }
+  assertDenseArray(
+    value,
+    max,
+    'Invalid bounded intervention array.',
+    'Intervention arrays must be dense data.',
+  );
 }
 function holdId(id: string): string {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(id))
