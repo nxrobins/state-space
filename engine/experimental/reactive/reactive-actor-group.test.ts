@@ -1,6 +1,7 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
+import { twoStepsX } from '../../test-support/translation-routes.js';
 /** Real tiny reactive paths and shared actor arithmetic; native/M5 stepping held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
@@ -135,12 +136,7 @@ function tick(edits: ReactiveMaterialEdit3D[] = [], dimensions = shape, enabled 
     actor: (id: string, minQ: V, sizeQ?: V) => actor(before, id, minQ, sizeQ),
   };
 }
-function crossing(
-  path: V[] = [
-    [1, 0, 0],
-    [1, 0, 0],
-  ],
-) {
+function crossing(path: V[] = twoStepsX()) {
   const f = translated({ ...platform, path });
   return { ...f, units: [f.actor('a'), f.actor('b', vec(3.25, 2.25, 2.25))] };
 }
@@ -450,14 +446,17 @@ describe('reactive terrain and peer groups', () => {
     ).toEqual(expected);
   });
 });
-function translationGroupFixture() {
-  const f = translated({
+function liftPair(): ReactiveTranslationRequest3D {
+  return {
     cells: [
       [1, 3, 1],
       [3, 3, 3],
     ],
     path: [[0, -1, 0]],
-  });
+  };
+}
+function translationGroupFixture() {
+  const f = translated(liftPair());
   return {
     group: f.group,
     units: [f.actor('a', vec(1.25, 2.5, 1.25)), f.actor('b', vec(3.25, 2.5, 3.25))],
@@ -731,15 +730,7 @@ describe('group policies and exact application transactions', () => {
       game: { ...before.game, ap: 1, commands: [{ id: 'a', impulseQ: [0, 0, 1] }] },
     });
     b.enqueue(fixtures.worldEnergy(1, 3, 2, before.domains.world.block.energyQ[66] + 256));
-    b.enqueue(
-      fixtures.worldTranslation({
-        ...platform,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
-      }),
-    );
+    b.enqueue(fixtures.worldTranslation({ ...platform, path: twoStepsX() }));
     expect(() => finish(b)).toThrow(/peer-contact/);
     expect(s.snapshot()).toEqual(before);
     expect(s.energyBalance().driftQ).toBe(0n);
@@ -766,15 +757,7 @@ describe('group policies and exact application transactions', () => {
     const s = session(registry, input, policy),
       b = s.branch({ horizonTicks: 1, translation: {}, motion: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue(
-      fixtures.worldTranslation({
-        cells: [
-          [1, 3, 1],
-          [3, 3, 3],
-        ],
-        path: [[0, -1, 0]],
-      }),
-    );
+    b.enqueue(fixtures.worldTranslation(liftPair()));
     finish(b);
     s.commit(b);
     const resumed = session(registry, input, policy);

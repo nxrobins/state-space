@@ -27,6 +27,7 @@ import {
   type ReactiveMaterialEdit3D,
   type ReactiveMaterialParcelSeed3D,
   type ReactiveMaterialTransportMemory3D,
+  type ReactiveSessionCommand3D,
   type ReactiveSessionPolicy3D,
   type ReactiveBranch3D,
   type NamedReactiveBody3D,
@@ -206,32 +207,30 @@ function observed(
     movement: context.transport()!.movement,
   };
 }
+function expectRollback(
+  s: ReturnType<typeof session<Game>>,
+  reason: RegExp | undefined,
+  ...commands: ReactiveSessionCommand3D<Game>[]
+) {
+  const before = s.snapshot(),
+    b = fixtures.stage(s, 0, ...commands);
+  if (reason) expect(() => finish(b)).toThrow(reason);
+  else expect(() => finish(b)).toThrow();
+  expect(s.snapshot()).toEqual(before);
+}
+
+function looseStone(): ReactiveMaterialEdit3D[] {
+  return [place(undefined, MAT.STONE), { kind: 'integrity', x: 1, y: 3, z: 2, integrity: 0 }];
+}
+function rider(view: Parameters<typeof body>[0], minQ: V, sizeQ: V = [Q / 2, Q / 2, Q / 2]) {
+  return body(view, { minQ, sizeQ, gravityQ: 0 });
+}
 function withRider(extra: ReactiveMaterialEdit3D[] = [], peer = false) {
-  const f = fixture([
-    place(undefined, MAT.STONE),
-    { kind: 'integrity', x: 1, y: 3, z: 2, integrity: 0 },
-    ...extra,
-  ]);
+  const f = fixture([...looseStone(), ...extra]);
   const view = f.s.queries();
-  f.initial.game.units = [
-    {
-      id: 'a',
-      body: body(view, {
-        minQ: [1.25 * Q, 2.5 * Q, 2.25 * Q],
-        sizeQ: [Q / 2, Q / 2, Q / 2],
-        gravityQ: 0,
-      }),
-    },
-  ];
+  f.initial.game.units = [{ id: 'a', body: rider(view, [1.25 * Q, 2.5 * Q, 2.25 * Q]) }];
   if (peer)
-    f.initial.game.units.push({
-      id: 'b',
-      body: body(view, {
-        minQ: [2.25 * Q, 2.25 * Q, 2.25 * Q],
-        sizeQ: [Q / 2, Q / 2, Q / 2],
-        gravityQ: 0,
-      }),
-    });
+    f.initial.game.units.push({ id: 'b', body: rider(view, [2.25 * Q, 2.25 * Q, 2.25 * Q]) });
   return { ...f, s: session(r, f.initial, policy) };
 }
 
@@ -377,9 +376,7 @@ describe('atomic named transport commands', () => {
   });
   test('impulses are applied once to current memory and survive a later command', () => {
     const f = fixture(undefined, [seed(undefined, [0, 0, 0])]),
-      b = f.s.branch({ horizonTicks: 0 });
-    b.enqueue(command([{ id: 'p', impulseQ: [Q, 0, 0] }]));
-    b.enqueue(command());
+      b = fixtures.stage(f.s, 0, command([{ id: 'p', impulseQ: [Q, 0, 0] }]), command());
     finish(b);
     expect(b.inspect().state.game.controls.wind.parcels[0]).toMatchObject({
       cell: 68,
@@ -402,12 +399,7 @@ describe('atomic named transport commands', () => {
       { readTransport: policy.readTransport },
       { reduceCommand: policy.reduceCommand },
     ]) {
-      const f = fixture(undefined, undefined, p),
-        before = f.s.snapshot(),
-        b = f.s.branch({ horizonTicks: 0 });
-      b.enqueue(command());
-      expect(() => finish(b)).toThrow(/selector/);
-      expect(f.s.snapshot()).toEqual(before);
+      expectRollback(fixture(undefined, undefined, p).s, /selector/, command());
     }
   });
   test('a prior game command can acquire control used by the next command', () => {
@@ -415,9 +407,7 @@ describe('atomic named transport commands', () => {
       acquired = copy(f.initial.game),
       empty = { ...f.initial, game: { ...acquired, controls: {} } },
       s = session<Game>(r, empty, policy),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'game', game: acquired });
-    b.enqueue(command());
+      b = fixtures.stage(s, 0, { kind: 'game', game: acquired }, command());
     finish(b);
     expect(s.commit(b).snapshot.game.controls.wind.cycle).toBe(1);
   });
@@ -470,9 +460,7 @@ describe('atomic named transport commands', () => {
   test('late invalid impulse rolls back an earlier completed transport', () => {
     const f = fixture(),
       before = f.s.snapshot(),
-      b = f.s.branch({ horizonTicks: 0 });
-    b.enqueue(command());
-    b.enqueue(command([{ id: 'missing', impulseQ: [Q, 0, 0] }]));
+      b = fixtures.stage(f.s, 0, command(), command([{ id: 'missing', impulseQ: [Q, 0, 0] }]));
     expect(() => finish(b)).toThrow(/Unknown/);
     expect(b.progress().status).toBe('failed');
     expect(f.s.snapshot()).toEqual(before);
@@ -480,13 +468,8 @@ describe('atomic named transport commands', () => {
   test('insufficient AP rejects after physical staging without publishing any prefix', () => {
     const f = fixture(),
       initial = { ...f.initial, game: { ...f.initial.game, ap: 1 } },
-      s = session(r, initial, policy),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(command());
-    b.enqueue(command());
-    expect(() => finish(b)).toThrow(/AP/);
-    expect(s.snapshot()).toEqual(before);
+      s = session(r, initial, policy);
+    expectRollback(s, /AP/, command(), command());
   });
   test('invalid game and async selector or reducer leave the committed world untouched', () => {
     const badPolicies: ReactiveSessionPolicy3D<Game>[] = [
@@ -496,12 +479,7 @@ describe('atomic named transport commands', () => {
       { ...policy, readTransport: (() => null) as never },
     ];
     for (const p of badPolicies) {
-      const f = fixture(undefined, undefined, p),
-        before = f.s.snapshot(),
-        b = f.s.branch({ horizonTicks: 0 });
-      b.enqueue(command());
-      expect(() => finish(b)).toThrow();
-      expect(f.s.snapshot()).toEqual(before);
+      expectRollback(fixture(undefined, undefined, p).s, undefined, command());
     }
   });
   test('swallowed selector and reducer reentry poison the entire mutation', () => {
@@ -524,11 +502,7 @@ describe('atomic named transport commands', () => {
         };
       const f = fixture(undefined, undefined, p);
       s = f.s;
-      const before = s.snapshot(),
-        b = s.branch({ horizonTicks: 0 });
-      b.enqueue(command());
-      expect(() => finish(b)).toThrow(/reentry/);
-      expect(s.snapshot()).toEqual(before);
+      expectRollback(s, /reentry/, command());
     }
   });
   test('policy accessor and malformed command fields reject without invoking getters', () => {
@@ -547,8 +521,7 @@ describe('atomic named transport commands', () => {
     for (let advances = 0; advances < 3; advances++) {
       const f = fixture(),
         before = f.s.snapshot(),
-        b = f.s.branch({ horizonTicks: 0 });
-      b.enqueue(command());
+        b = fixtures.stage(f.s, 0, command());
       for (let i = 0; i < advances; i++) b.advance();
       expect(b.discard()).toBe(true);
       recordComparison(`transport-cancel-${advances}`, f.s.snapshot());
@@ -559,8 +532,7 @@ describe('atomic named transport commands', () => {
   test('a competing commit or restore invalidates a partial transport', () => {
     for (const mode of ['commit', 'restore']) {
       const f = fixture(),
-        b = f.s.branch({ horizonTicks: 0 });
-      b.enqueue(command());
+        b = fixtures.stage(f.s, 0, command());
       b.advance();
       b.advance();
       if (mode === 'commit') f.s.commit(finish(f.s.branch({ horizonTicks: 0 })));
@@ -582,16 +554,12 @@ describe('atomic named transport commands', () => {
     expect(b.progress().status).toBe('ready');
   });
   test('new holds reject remembered loose debris instead of silently releasing it', () => {
-    const f = fixture([
-        place(undefined, MAT.STONE),
-        { kind: 'integrity', x: 1, y: 3, z: 2, integrity: 0 },
-      ]),
-      before = f.s.snapshot(),
-      b = f.s.branch({ horizonTicks: 0 });
-    b.enqueue(fixtures.worldHold({ id: 'hold', cells: [[1, 3, 2]], expiresAtTick: 2 }));
-    b.enqueue(command());
-    expect(() => finish(b)).toThrow();
-    expect(f.s.snapshot()).toEqual(before);
+    expectRollback(
+      fixture(looseStone()).s,
+      undefined,
+      fixtures.worldHold({ id: 'hold', cells: [[1, 3, 2]], expiresAtTick: 2 }),
+      command(),
+    );
   });
   test('accounted heat survives repeated transport staging and a complete tick', () => {
     const f = fixture(
@@ -626,8 +594,7 @@ describe('atomic named transport commands', () => {
       bottle: capture(r, control(r, temporary.queries('bottle'), [seed()])),
     };
     const s = session(r, initial, policy),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(command(undefined, 'bottle', 'bottle'));
+      b = fixtures.stage(s, 0, command(undefined, 'bottle', 'bottle'));
     finish(b);
     s.commit(b);
     expect(s.snapshot().domains.world).toEqual(initial.domains.world);
@@ -636,12 +603,7 @@ describe('atomic named transport commands', () => {
   });
   test('an unknown control or wrong domain never silently acquires or reseeds it', () => {
     for (const request of [command(undefined, 'missing'), command(undefined, 'wind', 'missing')]) {
-      const f = fixture(),
-        before = f.s.snapshot(),
-        b = f.s.branch({ horizonTicks: 0 });
-      b.enqueue(request);
-      expect(() => finish(b)).toThrow();
-      expect(f.s.snapshot()).toEqual(before);
+      expectRollback(fixture().s, undefined, request);
     }
   });
 });
@@ -781,11 +743,7 @@ describe('executed transport paths and actor consequences', () => {
         const v: V = [0, 0, 0];
         v[axis] = sign * Q;
         const f = observed([place([2, 2, 2])], [seed([2, 2, 2], v)]);
-        const actor = body(f.before, {
-            minQ: [2.25 * Q, 1.5 * Q, 2.25 * Q],
-            sizeQ: [Q / 2, Q / 2, Q / 2],
-            gravityQ: 0,
-          }),
+        const actor = rider(f.before, [2.25 * Q, 1.5 * Q, 2.25 * Q]),
           out = displace(f.before, f.after, f.movement).resolve(actor);
         expect(out.status).toBe('resolved');
         expect(out.movedQ).toEqual(v);
@@ -795,11 +753,7 @@ describe('executed transport paths and actor consequences', () => {
   });
   test('a stationary controlled support cannot hitchhike on another parcel motion', () => {
     const f = observed([place(), place([3, 3, 2])], [seed(), seed([3, 3, 2], [0, 0, 0], 'z')]);
-    const actor = body(f.before, {
-        minQ: [1.25 * Q, 2.5 * Q, 2.25 * Q],
-        sizeQ: [2.5 * Q, Q / 2, Q / 2],
-        gravityQ: 0,
-      }),
+    const actor = rider(f.before, [1.25 * Q, 2.5 * Q, 2.25 * Q], [2.5 * Q, Q / 2, Q / 2]),
       out = displace(f.before, f.after, f.movement).resolve(actor);
     expect(out.status).toBe('resolved');
     expect(out.movedQ).toEqual([0, 0, 0]);
@@ -807,21 +761,13 @@ describe('executed transport paths and actor consequences', () => {
   });
   test('stationary terrain clips carry and opposed constraints reject a crush', () => {
     const f = observed([place(), place([2, 2, 2], MAT.STONE)]),
-      actor = body(f.before, {
-        minQ: [1.25 * Q, 1.5 * Q, 2.25 * Q],
-        sizeQ: [Q / 2, 1.5 * Q, Q / 2],
-        gravityQ: 0,
-      });
+      actor = rider(f.before, [1.25 * Q, 1.5 * Q, 2.25 * Q], [Q / 2, 1.5 * Q, Q / 2]);
     expect(displace(f.before, f.after, f.movement).resolve(actor).movedQ[0]).toBe(Q / 4);
     const g = observed(
         [place([2, 3, 2]), place([2, 1, 2], MAT.STONE)],
         [seed([2, 3, 2], [0, -Q, 0])],
       ),
-      trapped = body(g.before, {
-        minQ: [2.25 * Q, 2 * Q, 2.25 * Q],
-        sizeQ: [Q / 2, Q, Q / 2],
-        gravityQ: 0,
-      });
+      trapped = rider(g.before, [2.25 * Q, 2 * Q, 2.25 * Q], [Q / 2, Q, Q / 2]);
     expect(displace(g.before, g.after, g.movement).resolve(trapped)).toMatchObject({
       status: 'crushed',
       body: trapped,
@@ -835,10 +781,7 @@ describe('executed transport paths and actor consequences', () => {
     b.enqueue(command());
     expect(() => finish(b)).toThrow(/peer-contact/);
     expect(f.s.snapshot()).toEqual(before);
-    const o = observed([
-      place(undefined, MAT.STONE),
-      { kind: 'integrity', x: 1, y: 3, z: 2, integrity: 0 },
-    ]);
+    const o = observed(looseStone());
     const out = group(o.before, o.after, o.movement).resolve(f.initial.game.units);
     expect(out.peerContact).toMatchObject({ pass: 0, time: { numerator: 1, denominator: 2 } });
     expect(out.bodies).toEqual(f.initial.game.units);
@@ -892,16 +835,7 @@ describe('executed transport paths and actor consequences', () => {
       3,
     );
     const view = f.s.queries();
-    f.initial.game.units = [
-      {
-        id: 'rider',
-        body: body(view, {
-          minQ: [1.25 * Q, Q / 2, Q / 4],
-          sizeQ: [Q / 2, Q / 2, Q / 2],
-          gravityQ: 0,
-        }),
-      },
-    ];
+    f.initial.game.units = [{ id: 'rider', body: rider(view, [1.25 * Q, Q / 2, Q / 4]) }];
     const a = session(r, f.initial, policy),
       first = a.branch({ horizonTicks: 1, transport: {}, motion: {} });
     first.enqueue(command());

@@ -10,6 +10,8 @@ import {
   MAT,
   PHASE,
   type ReactiveBranch3D,
+  type ReactiveSession3D,
+  type ReactiveSessionCommand3D,
   type ReactiveDomainsSnapshot3D,
   type ReactiveGameValue3D,
   type ReactiveHoldRequest3D,
@@ -165,6 +167,28 @@ export function worldHold(request: ReactiveHoldRequest3D) {
 
 export function worldTranslation(request: ReactiveTranslationRequest3D) {
   return { kind: 'translate' as const, domain: null, request };
+}
+
+export function storeInFlask(cells: Cell[], offset: Cell = [0, 0, 0]) {
+  return { kind: 'transfer' as const, request: { from: null, to: 'flask', cells, offset } };
+}
+
+export function storePair() {
+  return storeInFlask([
+    [0, 0, 0],
+    [1, 0, 0],
+  ]);
+}
+
+// Queue ordinary commands without advancing. Tests of enqueue timing use the branch directly.
+export function stage<T extends ReactiveGameValue3D>(
+  owner: ReactiveSession3D<T>,
+  horizonTicks: number,
+  ...commands: ReactiveSessionCommand3D<T>[]
+) {
+  const branch = owner.branch({ horizonTicks });
+  for (const command of commands) branch.enqueue(command);
+  return branch;
 }
 
 // Branches can still accept commands during preparation. Jobs start directly in 'running'.

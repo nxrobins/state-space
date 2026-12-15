@@ -66,6 +66,7 @@ function initial(
 type Game = ReturnType<typeof initial>['game'];
 const session = (input = initial(), policy: ReactiveSessionPolicy3D<Game> = {}) =>
   create(r, input, policy);
+const spend = (ap: number) => ({ kind: 'game' as const, game: { ap, turn: 0 } });
 const finish = (b: ReactiveBranch3D<Game>) => {
   return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture work bound').inspect();
 };
@@ -320,9 +321,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   });
   test('preview commands change queries only at complete boundaries with truthful stamps', () => {
     const s = session(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
-    b.enqueue(fixtures.worldEdit(place()));
+      b = fixtures.stage(s, 0, spend(1), fixtures.worldEdit(place()));
     expect(b.queries().stamp).toMatchObject({
       kind: 'preview',
       completedCommands: 0,
@@ -344,19 +343,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
   });
   test('partial conservative transfers remain invisible to source and destination queries', () => {
     const s = session(initial([place(), place(1)])),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue({
-      kind: 'transfer',
-      request: {
-        from: null,
-        to: 'flask',
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-        offset: [0, 0, 0],
-      },
-    });
+      b = fixtures.stage(s, 0, fixtures.storePair());
     b.advance(1);
     b.advance(1);
     expect(b.queries().fit({ box: cellBox }).fits).toBe(false);
@@ -524,8 +511,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
         },
       }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue({ kind: 'game', game: { ap: 0, turn: 0 } });
+      b = fixtures.stage(s, 1, spend(0));
     b.enqueue(fixtures.worldEnergy(0, 0, 0, before.domains.world.block.energyQ[0] + 7));
     expect(() => finish(b)).toThrow(/Teammate trapped/);
     expect(s.snapshot()).toEqual(before);
@@ -540,8 +526,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
         },
       }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue({ kind: 'game', game: { ap: 1, turn: 0 } });
+      b = fixtures.stage(s, 1, spend(1));
     expect(() => finish(b)).toThrow(/reservoir/);
     expect(s.snapshot()).toEqual(before);
   });
@@ -551,10 +536,7 @@ describe('reactive gameplay geometry and exact preview boundaries', () => {
       b = s.branch({ horizonTicks: 1 }),
       far = box([4, 0, 0], [5, 1, 1]);
     expect(s.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBe(0);
-    b.enqueue({
-      kind: 'transfer',
-      request: { from: null, to: 'flask', cells: [[0, 2, 0]], offset: [0, -2, 0] },
-    });
+    b.enqueue(fixtures.storeInFlask([[0, 2, 0]], [0, -2, 0]));
     finish(b);
     expect(b.queries().support({ box: far, maxDropQ: 0 }).distanceQ).toBeNull();
     expect(b.queries().support({ box: far, maxDropQ: S }).distanceQ).toBe(S);

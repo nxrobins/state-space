@@ -1,5 +1,6 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { twoStepsX } from '../../test-support/translation-routes.js';
 import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny speculative gameplay over exact reactive kernels; old runtime remains trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
@@ -72,10 +73,7 @@ const spend = (ap = 1): ReactiveSessionCommand3D<Game> => ({
   kind: 'game',
   game: { ...game(), ap },
 });
-const transfer = (): ReactiveSessionCommand3D<Game> => ({
-  kind: 'transfer',
-  request: { from: null, to: 'flask', cells: [[0, 0, 0]], offset: [0, 0, 0] },
-});
+const transfer = (): ReactiveSessionCommand3D<Game> => fixtures.storeInFlask([[0, 0, 0]]);
 const move = (path: [number, number, number][] = [[1, 0, 0]]): ReactiveSessionCommand3D<Game> =>
   fixtures.worldTranslation({ cells: [[0, 0, 0]], path });
 const nextGame = ({ game: g }: { game: Game }): Game => ({
@@ -88,8 +86,7 @@ const complete = (
   horizon = 0,
   commands: ReactiveSessionCommand3D<Game>[] = [],
 ) => {
-  const b = s.branch({ horizonTicks: horizon });
-  for (const c of commands) b.enqueue(c);
+  const b = fixtures.stage(s, horizon, ...commands);
   finish(b);
   return s.commit(b);
 };
@@ -111,8 +108,7 @@ describe('atomic reactive ability previews', () => {
   test('a zero-horizon paid edit publishes game terrain and energy accounting together', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 0, spend());
     b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 17));
     const preview = finish(b);
     expect(s.snapshot()).toEqual(before);
@@ -132,8 +128,7 @@ describe('atomic reactive ability previews', () => {
         { ...p, kind: 'integrity', integrity: 73 },
       ]),
       s = session(input),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 2, spend());
     b.enqueue(
       fixtures.worldTranslation({
         cells: [
@@ -157,9 +152,7 @@ describe('atomic reactive ability previews', () => {
   test('preview physics equals direct domain execution with the same ordered intervention and ticks', () => {
     const input = initial([place(0, 0, MAT.WATER, 40)]),
       s = session(input, { reduceTick: nextGame }),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 2, spend(), transfer());
     const preview = finish(b, 1),
       direct = domainOwner(r, input.domains.world, input.domains.reservoirs),
       request = transfer();
@@ -203,12 +196,7 @@ describe('atomic reactive ability previews', () => {
     const input = { ...initial(), domains: domains(r, a, initial().domains.reservoirs) },
       s = session(input),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'transfer',
-      request: { from: null, to: 'flask', cells: [[0, 1, 0]], offset: [0, -1, 0] },
-    });
+      b = fixtures.stage(s, 1, spend(), fixtures.storeInFlask([[0, 1, 0]], [0, -1, 0]));
     finish(b);
     const last = b.lastBoundary();
     expect(last?.kind).toBe('tick');
@@ -228,18 +216,7 @@ describe('atomic reactive ability previews', () => {
       game: { ...game(), ap: 0, units: [{ id: 'earth', x: 2, y: 1, z: 0 }] },
     });
     b.enqueue(originEnergy(before.domains.world.block.energyQ[0] + 9));
-    b.enqueue({
-      kind: 'transfer',
-      request: {
-        from: null,
-        to: 'flask',
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-        offset: [0, 0, 0],
-      },
-    });
+    b.enqueue(fixtures.storePair());
     b.advance(1);
     b.advance(1);
     b.advance(1);
@@ -254,17 +231,9 @@ describe('atomic reactive ability previews', () => {
   test('a late translation collision discards an earlier anchor release and game cost', () => {
     const s = session(initial([place(), place(2), { ...p, kind: 'anchor', anchored: true }])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend(0));
+      b = fixtures.stage(s, 0, spend(0));
     b.enqueue(
-      fixtures.worldTranslation({
-        cells: [[0, 0, 0]],
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
-        anchors: 'release',
-      }),
+      fixtures.worldTranslation({ cells: [[0, 0, 0]], path: twoStepsX(), anchors: 'release' }),
     );
     expect(() => finish(b)).toThrow(/obstructed/);
     expect(s.snapshot()).toEqual(before);
@@ -273,9 +242,7 @@ describe('atomic reactive ability previews', () => {
   test('a late invalid edit batch rejects the whole paid command sequence', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
-    b.enqueue(fixtures.worldEdit(place(1), place(99)));
+      b = fixtures.stage(s, 0, spend(), fixtures.worldEdit(place(1), place(99)));
     expect(() => finish(b)).toThrow();
     expect(b.progress().status).toBe('failed');
     expect(s.snapshot()).toEqual(before);
@@ -336,9 +303,7 @@ describe('atomic reactive ability previews', () => {
     expect(s.snapshot().game.turn).toBe(0);
   });
   test('latest-boundary sequence advances per complete command and tick without retaining a history list', () => {
-    const b = session().branch({ horizonTicks: 2 });
-    b.enqueue(spend());
-    b.enqueue(fixtures.worldEdit());
+    const b = fixtures.stage(session(), 2, spend(), fixtures.worldEdit());
     expect(b.lastBoundary()).toBeNull();
     b.advance();
     expect(b.lastBoundary()).toMatchObject({
@@ -356,20 +321,7 @@ describe('atomic reactive ability previews', () => {
   test('discarding a partially executed transfer releases the entire private transaction', () => {
     const s = session(initial([place(), place(1)])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
-    b.enqueue({
-      kind: 'transfer',
-      request: {
-        from: null,
-        to: 'flask',
-        cells: [
-          [0, 0, 0],
-          [1, 0, 0],
-        ],
-        offset: [0, 0, 0],
-      },
-    });
+      b = fixtures.stage(s, 0, spend(), fixtures.storePair());
     b.advance(1);
     b.advance(1);
     b.advance(1);
@@ -391,8 +343,7 @@ describe('atomic reactive ability previews', () => {
   test('discarding a ready candidate spends nothing and frees branch capacity', () => {
     const s = session(),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 2, spend());
     finish(b);
     b.discard();
     expect(s.snapshot()).toEqual(before);
@@ -466,8 +417,7 @@ describe('atomic reactive ability previews', () => {
   });
   test('an incomplete commit rejects without discarding the candidate', () => {
     const s = session(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 1, spend());
     expect(() => s.commit(b)).toThrow(/ready/);
     finish(b);
     s.commit(b);
@@ -492,9 +442,7 @@ describe('atomic reactive ability previews', () => {
         },
       }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 3 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 3, spend(), transfer());
     expect(() => finish(b)).toThrow(/application failure/);
     expect(count).toBe(2);
     expect(s.snapshot()).toEqual(before);
@@ -530,9 +478,7 @@ describe('atomic reactive ability previews', () => {
     const reducer = vi.fn(nextGame),
       s = session(initial(), { reduceTick: reducer }),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 2 });
-    b.enqueue(spend(-1));
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 2, spend(-1), transfer());
     expect(() => finish(b)).toThrow(/policy rejected/);
     expect(reducer).toHaveBeenCalledTimes(2);
     expect(s.snapshot()).toEqual(before);
@@ -614,8 +560,7 @@ describe('atomic reactive ability previews', () => {
       },
     });
     const before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
-    b.enqueue(spend());
+      b = fixtures.stage(s, 0, spend());
     armed = true;
     expect(() => finish(b)).toThrow(/reentry/);
     expect(s.snapshot()).toEqual(before);
@@ -764,16 +709,12 @@ describe('atomic reactive ability previews', () => {
   });
   test('held material requires an explicit queued release before a paid move', () => {
     const s = session(),
-      before = s.snapshot(),
-      bad = s.branch({ horizonTicks: 0 });
-    bad.enqueue(spend());
-    bad.enqueue(fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] }));
-    bad.enqueue(move());
+      before = s.snapshot();
+    const hold = () => fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] });
+    const bad = fixtures.stage(s, 0, spend(), hold(), move());
     expect(() => finish(bad)).toThrow(/hold/);
     expect(s.snapshot()).toEqual(before);
-    const good = s.branch({ horizonTicks: 0 });
-    good.enqueue(spend());
-    good.enqueue(fixtures.worldHold({ id: 'h', expiresAtTick: 2, cells: [[0, 0, 0]] }));
+    const good = fixtures.stage(s, 0, spend(), hold());
     good.enqueue({ kind: 'releaseHold', domain: null, id: 'h' });
     good.enqueue(move());
     finish(good);
@@ -783,9 +724,7 @@ describe('atomic reactive ability previews', () => {
   test('a paid storage and cooling preview freezes water with conserved matter and accounted energy', () => {
     const s = session(initial([place(0, 0, MAT.WATER, 40)])),
       before = s.snapshot(),
-      b = s.branch({ horizonTicks: 1 });
-    b.enqueue(spend());
-    b.enqueue(transfer());
+      b = fixtures.stage(s, 1, spend(), transfer());
     b.enqueue({ kind: 'edit', domain: 'flask', edits: [{ ...p, kind: 'energy', energyQ: 0 }] });
     const preview = finish(b);
     expect(
