@@ -200,10 +200,11 @@ date of the last change in the section.
 
 - `python -m engine.verify` runs the release gate as four supervised stages (`cpu`, `native`,
   `clients`, `evaluation`), one supervisor job each, and is started outside a verification
-  job. `--only` runs chosen stages as a preflight that is never a release result. The gate
-  report, the SDK report and the evaluation output default to the ignored
-  `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py` and
-  `test_invariants.py` run in the Python suite instead of as gate commands (#154).
+  job. Before each later stage it waits, five minutes at most, until the host passes the
+  supervisor's preflight check. `--only` runs chosen stages as a preflight that is never a
+  release result. The gate report, the SDK report and the evaluation output default to the
+  ignored `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py`
+  and `test_invariants.py` run in the Python suite instead of as gate commands (#154).
 
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).

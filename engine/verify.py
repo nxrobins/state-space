@@ -31,8 +31,10 @@ STEP_OVERHEAD_SECONDS = 15
 STAGE_RESERVE_SECONDS = 60
 # A step that cannot have this long is not started.
 MINIMUM_STEP_SECONDS = 10
-# The supervisor's preflight refuses a busy host, and the previous stage has only just stopped.
+# The previous stage has only just stopped. The gate waits this long before each look at the host.
 STAGE_SETTLE_SECONDS = 5
+# How long the gate waits for a host that the next stage's preflight would refuse.
+STAGE_SETTLE_LIMIT_SECONDS = 300
 
 
 def run_with_heartbeat(run, heartbeat=HEARTBEAT_SECONDS, stream=None, limit=None):
@@ -251,13 +253,46 @@ def launch_stage(stage: Stage, report_path: Path, run_directory: Path, browser_c
     return subprocess.call(command, cwd=ROOT)
 
 
-def stage_record(stage: Stage, code: int | None, receipt_directory: Path | None, checks: list) -> dict:
+def wait_for_host(stage: Stage) -> dict:
+    """Wait until the supervisor's preflight would accept this host for the stage's job.
+
+    A job may run with the GPU at up to 75 C and the processor busy. The next job's preflight
+    refuses a GPU at 65 C or in use, and a processor more than half busy, and a refusal ends the
+    gate. So the gate applies the supervisor's own preflight check to the same readings every
+    STAGE_SETTLE_SECONDS, for STAGE_SETTLE_LIMIT_SECONDS at most. It never decides for the
+    supervisor: when the time is up, or a reading cannot be taken, the stage's job is started
+    and its preflight accepts or refuses the host.
+    """
+    from scripts.verification_health import HostHealth, gpu_sample, health_error
+    started = time.monotonic()
+    waited_for, ready = [], False
+    try:
+        health = HostHealth()
+        health.sample()  # Each later sample gives the processor's use since the one before it.
+        while not ready:
+            time.sleep(STAGE_SETTLE_SECONDS)
+            refusal = health_error(health.sample(), gpu_sample() if stage.kind in ("gpu", "frames") else None, preflight=True)
+            ready = refusal is None
+            if refusal and refusal not in waited_for:
+                waited_for.append(refusal)
+                print(f"Stage {stage.name} waits for the host, {STAGE_SETTLE_LIMIT_SECONDS} s at most: {refusal}", flush=True)
+            if time.monotonic() - started >= STAGE_SETTLE_LIMIT_SECONDS:
+                break
+    except Exception as error:  # The supervisor takes its own readings and refuses the job without them.
+        waited_for.append(scrub(f"host readings unavailable: {error}"))
+    return {"seconds": round(time.monotonic() - started, 1), "ready": ready, "waitedFor": waited_for}
+
+
+def stage_record(stage: Stage, code: int | None, receipt_directory: Path | None, checks: list,
+                 host_wait: dict | None = None) -> dict:
     """What the gate keeps about one stage's job; the receipt folder holds the rest.
 
-    Without a receipt folder the stage was not started.
+    Without a receipt folder the stage was not started. hostWait is what wait_for_host returned
+    before the job; the first stage of a run has none.
     """
     record = {"name": stage.name, "kind": stage.kind, "timeoutSeconds": stage.timeout, "steps": len(stage.steps),
-              "recorded": sum(check["stage"] == stage.name for check in checks), "supervisorExitCode": code, "receipt": None}
+              "recorded": sum(check["stage"] == stage.name for check in checks), "hostWait": host_wait,
+              "supervisorExitCode": code, "receipt": None}
     if receipt_directory is None:
         return record
     try:
@@ -321,15 +356,14 @@ def main() -> int:
             report["stages"].append({**stage_record(stage, None, None, report["checks"]),
                                      "notStarted": f"the {stopped} stage did not run to its own exit"})
             continue
-        if report["stages"]:
-            time.sleep(STAGE_SETTLE_SECONDS)
+        host_wait = wait_for_host(stage) if report["stages"] else None
         print(f"Stage {stage.name}: {len(stage.steps)} commands in one {stage.kind} job, {stage.timeout} s at most", flush=True)
         code = launch_stage(stage, report_path, run_directory, args.browser_cli)
         try:
             report = load_report(report_path)
         except (OSError, ValueError):
             pass  # Keep the report as this process last saved it; the stage record shows what is missing.
-        record = stage_record(stage, code, run_directory / stage.name, report["checks"])
+        record = stage_record(stage, code, run_directory / stage.name, report["checks"], host_wait)
         report["stages"].append(record)
         save_report(report_path, report)
         receipt = record["receipt"]

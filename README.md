@@ -359,7 +359,10 @@ the Python engines were given, and each command as `python`, `npm` or `node` wit
 its arguments; this host's checkout, home and temporary directories appear as
 placeholders. The receipts and logs beside the report are raw output and can
 name host paths. When a supervisor refuses or stops a stage, the gate ends there
-and starts no later stage.
+and starts no later stage. A supervisor refuses to start a job on a busy host or
+a warm GPU, and the stage before can leave both behind. Before each later stage
+the gate therefore waits, five minutes at most, until the host passes the
+supervisor's preflight check, and the report records the wait.
 
 `uv run python -m engine.verify --only cpu` runs that one stage as a preflight
 and needs no GPU or browser. A partial run reports `selectionPassed`; its

@@ -26,6 +26,9 @@ PASSED = {'exitCode': 0, 'wallSeconds': 0.5, 'stdout': 'passed\n', 'stderr': ''}
 # Stand-ins for the three executables; no test runs them.
 TOOLS = {'python': '/opt/tools/python', 'npm': '/opt/tools/npm', 'node': '/opt/tools/node'}
 STAGES = ['cpu', 'native', 'clients', 'evaluation']
+# Readings that the supervisor's preflight accepts.
+QUIET_HOST = {'freeMemoryMiB': 32768.0, 'hostCpuPercent': 4.0}
+QUIET_GPU = {'temperatureC': 48.0, 'utilizationPercent': 0.0, 'freeMemoryMiB': 8192.0, 'powerW': 30.0}
 
 
 def strings(value):
@@ -89,6 +92,10 @@ class GateCase(unittest.TestCase):
         self.receipts = {}  # Stage -> fields added to its supervisor receipt; None leaves no receipt.
         self.steps = []     # (command, options, STATE_SPACE_REQUIRE_GPU) for every step that started.
         self.launched = []  # Stages whose job was started.
+        self.settle = 0     # Seconds the gate waits before each look at the host between stages.
+        self.host = []      # What it then reads from the host, in order; after these a quiet host.
+        self.gpu = []       # What it reads from the GPU likewise; an exception is raised instead.
+        self.events = []    # Each stage as its job starts, and every wait and GPU reading between.
         self.during_step = lambda index: None
         # The gate saves its report after every step. These tests check what the report says,
         # not that each save reached the disk, and together they would make some 300 synchronous
@@ -108,8 +115,48 @@ class GateCase(unittest.TestCase):
                 return dict(outcome)
         return dict(PASSED)
 
+    def host_patches(self):
+        """No test reads this host or its GPU: the gate is given self.host and self.gpu instead."""
+        case = self
+
+        def reading(queue, quiet):
+            value = queue.pop(0) if queue else quiet
+            if isinstance(value, BaseException):
+                raise value
+            return dict(value)
+
+        class Health:
+            primed = False
+
+            def sample(self):
+                if not self.primed:  # As on Windows, the first sample has no processor reading.
+                    self.primed = True
+                    return {**QUIET_HOST, 'hostCpuPercent': None}
+                return reading(case.host, QUIET_HOST)
+
+        def gpu_sample():
+            case.events.append('gpu')
+            return reading(case.gpu, QUIET_GPU)
+
+        return (mock.patch('scripts.verification_health.HostHealth', Health),
+                mock.patch('scripts.verification_health.gpu_sample', gpu_sample),
+                mock.patch.object(verify, 'STAGE_SETTLE_SECONDS', self.settle))
+
+    @contextlib.contextmanager
+    def clock(self):
+        """Replace the gate's clock: a wait takes no time, moves the clock and is recorded."""
+        now = [1000.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+            self.events.append(seconds)
+
+        with mock.patch.object(verify, 'time', types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)):
+            yield
+
     def launch(self, stage, report_path, run_directory, browser_cli=None):
         self.launched.append(stage.name)
+        self.events.append(stage.name)
         receipt = {'id': 'f' * 32, 'containment': 'in-process stand-in', 'passed': False}
         try:
             receipt['exitCode'] = verify.run_stage(stage.name, report_path, run_directory / 'steps', browser_cli)
@@ -132,7 +179,7 @@ class GateCase(unittest.TestCase):
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
             for patch in (mock.patch.object(sys, 'argv', argv), mock.patch.object(verify, 'ROOT', self.root),
-                          mock.patch.object(verify, 'STAGE_SETTLE_SECONDS', 0),
+                          *self.host_patches(),
                           mock.patch.object(verify, 'launch_stage', self.launch),
                           mock.patch.object(verify, 'require_stage_job'),
                           mock.patch.object(verify, 'tool_paths', return_value=self.tools),
@@ -371,6 +418,68 @@ class GateRunTests(GateCase):
         self.assertIsNone(report['stages'][0]['receipt'])
         self.assertIn('no supervisor receipt', output)
         self.assertEqual((report['complete'], report['passed']), (False, False))
+
+    def test_gate_waits_until_the_next_job_s_preflight_would_accept_the_host(self):
+        # A job may run its GPU at up to 75 C, and the next job's preflight refuses one at 65 C.
+        # A refusal ends the gate, so after a fixed pause of five seconds a warm GPU cost the
+        # stages that had already run.
+        self.settle = 5
+        self.gpu = [{**QUIET_GPU, 'temperatureC': 72.0}, {**QUIET_GPU, 'temperatureC': 65.0}, {**QUIET_GPU, 'temperatureC': 64.0}]
+        with self.clock():
+            code, output, report = self.gate('--only', 'native,clients')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.events, ['native', 5, 'gpu', 5, 'gpu', 5, 'gpu', 'clients'])
+        native, clients = report['stages']
+        self.assertIsNone(native['hostWait'])
+        self.assertEqual(clients['hostWait'], {'seconds': 15.0, 'ready': True,
+                                               'waitedFor': ['GPU temperature exceeds the verification budget']})
+        self.assertEqual(output.count('Stage clients waits for the host, 300 s at most: '
+                                      'GPU temperature exceeds the verification budget'), 1)
+
+    def test_wait_applies_the_preflight_check_of_the_next_job_s_kind(self):
+        self.settle = 5
+        self.host = [{**QUIET_HOST, 'hostCpuPercent': 80.0}]
+        self.gpu = [QUIET_GPU, {**QUIET_GPU, 'utilizationPercent': 40.0}, {**QUIET_GPU, 'freeMemoryMiB': 512.0}]
+        cpu, native, *_ = verify.gate_stages(self.report_path)
+        with self.clock(), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            for patch in self.host_patches():
+                stack.enter_context(patch)
+            waited = verify.wait_for_host(native)
+            self.assertEqual(waited, {'seconds': 20.0, 'ready': True, 'waitedFor': [
+                'Host CPU is busy before launch', 'GPU is busy before launch', 'Less than 1 GiB GPU memory available']})
+            # A cpu job's preflight reads no GPU, and neither does the wait before one.
+            self.host = [{**QUIET_HOST, 'hostCpuPercent': 51.0}]
+            self.gpu = [{**QUIET_GPU, 'temperatureC': 90.0}]
+            del self.events[:]
+            self.assertEqual(verify.wait_for_host(cpu), {'seconds': 10.0, 'ready': True, 'waitedFor': ['Host CPU is busy before launch']})
+            self.assertEqual(self.events, [5, 5])
+
+    def test_host_that_does_not_settle_is_left_to_the_supervisor(self):
+        # The gate never decides for the supervisor: when the time is up it starts the job, and
+        # the job's own preflight accepts or refuses the host.
+        self.settle = 5
+        refusal = 'GPU temperature exceeds the verification budget'
+        looks = verify.STAGE_SETTLE_LIMIT_SECONDS // 5
+        self.gpu = [{**QUIET_GPU, 'temperatureC': 70.0}] * (looks + 10)
+        self.receipts['clients'] = {'error': refusal}
+        with self.clock():
+            code, output, report = self.gate('--only', 'native,clients,evaluation')
+        self.assertEqual((code, self.launched), (1, ['native', 'clients']))
+        self.assertEqual(self.events, ['native', *[5, 'gpu'] * looks, 'clients'])
+        self.assertEqual(report['stages'][1]['hostWait'], {'seconds': float(verify.STAGE_SETTLE_LIMIT_SECONDS), 'ready': False,
+                                                           'waitedFor': [refusal]})
+        self.assertIn(f'Stage clients did not run to its own exit: {refusal}. No later stage was started.', output)
+        self.assertEqual(report['stages'][2]['notStarted'], 'the clients stage did not run to its own exit')
+
+    def test_reading_that_cannot_be_taken_does_not_hold_the_gate(self):
+        # The supervisor takes its own readings, and refuses the job when it cannot.
+        self.settle = 5
+        self.gpu = [RuntimeError(f"no telemetry from {self.root / 'tools'}")]
+        with self.clock():
+            code, _, report = self.gate('--only', 'native,clients')
+        self.assertEqual((code, self.events), (0, ['native', 5, 'gpu', 'clients']))
+        self.assertEqual(report['stages'][1]['hostWait'], {'seconds': 5.0, 'ready': False, 'waitedFor': [
+            'host readings unavailable: no telemetry from <checkout>' + os.sep + 'tools']})
 
     def test_report_stays_incomplete_until_the_gate_itself_finishes(self):
         launch = self.launch
