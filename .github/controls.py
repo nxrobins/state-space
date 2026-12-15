@@ -26,7 +26,8 @@ for v in [Path('prior'),Path('revised')]:
     pause=('pause',1,'discard during a reservoir tick','if (domain) await pause.wait();','if (!domain) await pause.wait();','deeply equal')
     extra=[] if prior else [
         ('drop-cache',6,'all retained policy arguments','views.set(domain, view);','/* drop memoization */','to be|Object.is'),
-        ('wrong-boundary',6,'all retained policy arguments','tickQueries(beforeBoundary, beforeIdentity)','tickQueries(beforeBoundary, tickIdentity)','to match object|to match'),
+        ('wrong-boundary',6,'all retained policy arguments','tickQueries(beforeBoundary, beforeIdentity)','tickQueries(beforeBoundary, tickIdentity)',r'Geometry identity differs from its snapshot\.'),
+        ('wrong-progress',6,'all retained policy arguments','tickQueries(beforeBoundary, beforeIdentity)','tickQueries(beforeBoundary, { ...beforeIdentity, completedTicks: tickIdentity.completedTicks })','to match object|to match'),
         ('wrong-domain',6,'all retained policy arguments','let view = views.get(domain);','let view = views.get(null);','to match object|to match')
     ]
     for key,index,title,a,b,pattern in [*faults,pause,*extra]:
