@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-13)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-14)
 
 ### Added
 
@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Share frame comparisons and restart points across the crossing mission,
+  multi-turn and two-unit replay checks (#193).
 - Share tactical branch setup, paused driver steps and rollback checks in
   gameplay and session tests (#187).
 - Share geometry batches, malformed input checks and reactive preview setup in
