@@ -1,0 +1,123 @@
+name: Paired rigid cache forecasts
+on:
+  push:
+    branches: ['codex/rigid-cache-comparison']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: A
+          ref: 6e8814e1ae11cc2cabb00ec96e02c9e359b50ef2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: B
+          ref: 98db2b63bf5c89ca63686f29092553531ad4e481
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: P
+          ref: 6c2c9e5fcdb4491f5db2d26bb0046d1419a5b827
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22.22.3'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.11.28'
+          enable-cache: false
+      - name: Check source isolation and build both SDKs
+        run: |
+          set -euo pipefail
+          diff -qr A/scripts B/scripts
+          diff -qr A/engine/test-support B/engine/test-support
+          for f in rigid.ts rigid-contact-cache.ts rigid-contact-cache.test.ts; do
+            cmp P/engine/experimental/multiphysics/$f B/engine/experimental/multiphysics/$f
+          done
+          for variant in A B; do
+            (
+              cd "$variant"
+              uv sync --locked
+              npm ci
+              npm run build:sdk
+              git diff --exit-code
+              git rev-parse HEAD
+              sha256sum dist/sdk/state-space-multiphysics.js
+            )
+          done
+      - name: Measure unmodified workers in ABBA order
+        id: measure
+        run: |
+          set -euo pipefail
+          for slot in A1 B1 B2 A2; do
+            (
+              cd "${slot:0:1}"
+              echo "Starting $slot"
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/capture.mjs
+              mv dist/verification/battlefield/capture-* dist/verification/battlefield/"$slot"
+              echo '37e4cbe4321da8272db6bd049de241c32652e76172794c8ca6048fb816f5bf0c  dist/verification/battlefield/'"$slot"'/native/choices.json' | sha256sum -c -
+            )
+          done
+      - name: Compare exact continuation, work schedules and invalid operations
+        run: |
+          set -euo pipefail
+          for variant in A B; do
+            (
+              cd "$variant"
+              cmp dist/verification/battlefield/"$variant"1/native/choices.json ../A/dist/verification/battlefield/A1/native/choices.json
+              cp ../diagnostic/.github/forecast-audit.mjs scripts/battlefield/forecast-audit.mjs
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/forecast-audit.mjs ../A/dist/verification/battlefield/A1/native/choices.json
+            )
+          done
+          cmp A/dist/verification/forecast-audit.json B/dist/verification/forecast-audit.json
+      - name: Profile fresh and in-flight starts with identical instrumentation
+        if: ${{ !cancelled() && steps.measure.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for variant in A B; do
+            (
+              cd "$variant"
+              cp ../P/scripts/battlefield/choices.mjs scripts/battlefield/paired-choices.mjs
+              sed -e "s|'./choices.mjs'|'./paired-choices.mjs'|" \
+                  -e '/if (slice.tick < 96 || slice.tick > 176) continue;/d' \
+                  -e 's/const base = packet.slices\[i - 1\]/const base = !i ? packet.initial : packet.slices[i - 1]/' \
+                  ../P/scripts/battlefield/profile-forecasts.mjs > scripts/battlefield/paired-profile.mjs
+              grep -F 'const base = !i ? packet.initial' scripts/battlefield/paired-profile.mjs
+              sha256sum scripts/battlefield/paired-*.mjs
+            )
+          done
+          for slot in A1 B1 B2 A2; do
+            (
+              cd "${slot:0:1}"
+              echo "Profiling $slot"
+              uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/paired-profile.mjs ../A/dist/verification/battlefield/A1/native/choices.json
+              mv dist/verification/forecast-profile/run-* dist/verification/forecast-profile/"$slot"
+            )
+          done
+      - name: Retain all evidence including unsuccessful attempts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-cache-${{ matrix.trial }}-${{ github.run_attempt }}
+          path: |
+            A/dist/verification/
+            B/dist/verification/
+          retention-days: 30
+          if-no-files-found: error
