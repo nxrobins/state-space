@@ -1,19 +1,16 @@
 /** Supervised hosted CPU qualification of a complete player order. */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { serialize } from 'node:v8';
-import { gzipSync } from 'node:zlib';
-import { guardNode } from './verification_guard.mjs';
-import { bundleEngine, hash, loadCatalogue } from './liquid_contact_engine.mjs';
+import {
+  crossingBaseline,
+  crossingEngine,
+  runCrossing,
+  savePacket,
+} from './crossing_checkpoint.mjs';
 import { at } from './crossing_reference.mjs';
 import { cases, movingCrossingScene, speed, startX, ticks } from './moving_crossing_scene.mjs';
 import { createCrossingSession, standingOn } from './commanded_crossing_turn.mjs';
 
-import { complete, impulsesMatch, logReplay } from './crossing_order_replay.mjs';
+import { complete, impulsesMatch, logReplay, turnBoundaries } from './crossing_order_replay.mjs';
 
 const jsonCopy = (x) => JSON.parse(JSON.stringify(x));
 function near(a, b, tol = 1e-8) {
@@ -164,18 +161,9 @@ function exercise(api, profiles, spec, order, digest, folder, id) {
     assert(next.cancel());
     assert.deepEqual(session.snapshot(), final.snapshot);
   }
-  const boundaries = [
-    ...new Set([
-      0,
-      ticks / 2,
-      ...[1, final.fracture, final.arrival, final.braked]
-        .filter((n) => n !== null)
-        .flatMap((n) => [n - 1, n]),
-    ]),
-  ].sort((a, b) => a - b);
+  const boundaries = turnBoundaries(ticks, final);
   logReplay(api, profiles, initial, frames, boundaries);
-  const file = gzipSync(serialize({ initial, order, frames, final }));
-  writeFileSync(resolve(folder, id + '.ticks.v8.gz'), file);
+  const packetSHA256 = savePacket(folder, id, { initial, order, frames, final });
   const frameHashes = frames.map((f) => digest(f));
   return {
     ...measured,
@@ -184,54 +172,21 @@ function exercise(api, profiles, spec, order, digest, folder, id) {
     frameHashes,
     historySHA256: digest(frameHashes),
     finalSHA256: digest(final),
-    packetSHA256: hash(file),
+    packetSHA256,
     restoredAt: boundaries,
   };
 }
 
-await guardNode('cpu', 600);
-const folder = resolve('dist/verification/commanded-crossing', randomUUID());
-mkdirSync(folder, { recursive: true });
-const summary = {
-  schema: 'commanded-crossing-1',
-  revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  runtime: {
-    node: process.version,
-    v8: process.versions.v8,
-    platform: process.platform,
-    arch: process.arch,
-  },
-  status: 'started',
-  ticks,
-  cases: {},
-};
-const save = () =>
-  writeFileSync(resolve(folder, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-try {
-  const freeze = JSON.parse(
-    readFileSync('engine/experimental/multiphysics/liquid-contact-freeze.json'),
-  );
-  assert.equal(summary.runtime.v8, freeze.runtime.v8);
-  const catalogue = await loadCatalogue(folder),
-    bundle = await bundleEngine(process.cwd(), folder, 'public', catalogue);
-  const api = await import(pathToFileURL(bundle.path).href),
-    profiles = await api.createMultiphysicsProfiles3D();
-  summary.engineSHA256 = bundle.sourceSha256;
+async function measure({ folder, summary, save }) {
+  const { api, profiles, digest, engineSHA256 } = await crossingEngine(folder, 'public');
+  summary.engineSHA256 = engineSHA256;
   for (const spec of cases.filter((c) => c.mass)) {
     for (const order of spec.id === 'reinforced'
       ? ['cross-to-far-bank']
       : ['cross-to-far-bank', 'wait']) {
       const id = spec.id + '-' + order;
       console.log('Starting', id);
-      summary.cases[id] = exercise(
-        api,
-        profiles,
-        spec,
-        order,
-        catalogue.digestFrozen3D,
-        folder,
-        id,
-      );
+      summary.cases[id] = exercise(api, profiles, spec, order, digest, folder, id);
       save();
       console.log('Replayed', id, ticks, summary.cases[id].historySHA256);
     }
@@ -240,9 +195,7 @@ try {
     summary.cases['heavy-cross-to-far-bank'].selectedWaitSHA256,
     summary.cases['heavy-wait'].finalSHA256,
   );
-  const frozen = JSON.parse(
-    readFileSync('engine/test-support/fixtures/commanded-crossing-v2.json', 'utf8'),
-  );
+  const frozen = crossingBaseline('commanded-crossing');
   assert.equal(frozen.rules, 'multiphysics-world-2');
   assert.equal(frozen.v8, summary.runtime.v8);
   const measured = Object.fromEntries(
@@ -260,11 +213,10 @@ try {
     frozen.cases,
     'commanded crossing initial state, history or outcome changed',
   );
-  summary.status = 'complete';
-} catch (e) {
-  summary.status = 'failed';
-  summary.error = String(e);
-  throw e;
-} finally {
-  save();
 }
+
+await runCrossing(
+  'commanded-crossing',
+  (header) => ({ ...header, status: 'started', ticks, cases: {} }),
+  measure,
+);

@@ -41,6 +41,18 @@ export function impulsesMatch(before, frame) {
   assert.equal(receipt.mass, 0);
   assert.equal(receipt.conversionRemainderSubQ, 0);
 }
+// Restart before and after launch, failure, arrival and braking in single-turn replays.
+export function turnBoundaries(ticks, final) {
+  return [
+    ...new Set([
+      0,
+      ticks / 2,
+      ...[1, final.fracture, final.arrival, final.braked]
+        .filter((t) => t !== null)
+        .flatMap((t) => [t - 1, t]),
+    ]),
+  ].sort((a, b) => a - b);
+}
 export function logReplay(api, profiles, initial, frames, boundaries) {
   let world = api.createMultiphysicsWorld3D(profiles, jsonCopy(initial));
   for (const [i, expected] of frames.entries()) {

@@ -1,4 +1,5 @@
 import {
+  assertRecordFields,
   copyPortableValue as copyTacticalValue,
   PORTABLE_VALUE_LIMITS,
 } from '../../portable-data.js';
@@ -142,20 +143,7 @@ function fields(
   required: readonly string[],
   optional: readonly string[] = [],
 ): void {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    required.some((key) => !Object.hasOwn(value, key)) ||
-    Reflect.ownKeys(value).some(
-      (key) => typeof key !== 'string' || ![...required, ...optional].includes(key),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  ) {
-    throw Error('Invalid tactical record fields.');
-  }
+  assertRecordFields(value, required, optional, 'Invalid tactical record fields.', 'any');
 }
 function identity(value: string): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value))

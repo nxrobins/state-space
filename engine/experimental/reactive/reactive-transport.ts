@@ -1,4 +1,5 @@
 /** Conservative control planning. Results are candidates, never world commits. */
+import { startReactiveJob3D } from './reactive-job.js';
 import { MAT, PHASE, PHASE_SHIFT, COLD_STRIDE, COLD_COHESION } from '../../generated/materials.js';
 import {
   reactiveArray3D,
@@ -252,7 +253,7 @@ export function createReactiveMaterialTransportJob3D(
   impulses: readonly ReactiveMaterialImpulse3D[] = [],
 ): ReactiveMaterialTransportJob3D {
   const commands = reactiveArray3D(impulses, maximum);
-  let state: ReactiveMaterialTransport3D | null = readReactiveMaterialTransport3D(registry, raw);
+  const state = readReactiveMaterialTransport3D(registry, raw);
   const fromCycle = state.cycle;
   state.cycle = reactiveInteger3D(fromCycle + 1, 0, Number.MAX_SAFE_INTEGER);
   const byId = new Map(state.parcels.map((p) => [p.id, p])),
@@ -272,92 +273,63 @@ export function createReactiveMaterialTransportJob3D(
   }
   const b = state.world.block,
     held = new Set(reactiveHeldCells3D(reactiveSnapshotHolds3D(state.world)));
-  let before: typeof b | null = structuredClone(b);
-  let kernel: ReturnType<typeof createMaterialTransportKernel3D> | null =
-    createMaterialTransportKernel3D(
-      b,
-      state.parcels,
-      (i) =>
-        !held.has(i) &&
-        b.structure[i] === 0 &&
-        ((b.packedCells[i] >>> PHASE_SHIFT) & 15) === PHASE.GAS,
-    );
+  const before = structuredClone(b);
+  const kernel = createMaterialTransportKernel3D(
+    b,
+    state.parcels,
+    (i) =>
+      !held.has(i) &&
+      b.structure[i] === 0 &&
+      ((b.packedCells[i] >>> PHASE_SHIFT) & 15) === PHASE.GAS,
+  );
   const totalParcels = state.parcels.length;
-  let completedParcels = 0;
-  let status: ReactiveTransportProgress3D['status'] = 'running',
-    phase: ReactiveTransportProgress3D['phase'] = totalParcels ? 'parcels' : 'publish';
-  let result: ReactiveTransportResult3D | null = null;
-  const progress = (): ReactiveTransportProgress3D => ({
-    status,
-    phase,
-    completedParcels,
+  const progress: ReactiveTransportProgress3D = {
+    status: 'running',
+    phase: totalParcels ? 'parcels' : 'publish',
+    completedParcels: 0,
     totalParcels,
-  });
-  const release = () => {
-    state = null;
-    before = null;
-    kernel = null;
-    held.clear();
-    byId.clear();
   };
-  const cancel = () => {
-    if (status !== 'running') return false;
-    release();
-    status = 'cancelled';
-    return true;
-  };
-  return Object.freeze({
-    progress,
-    cancel,
-    advance() {
-      if (status !== 'running' || !state || !before || !kernel)
-        throw Error('Reactive transport job is not running.');
-      try {
-        if (phase === 'parcels') {
-          kernel.advance();
-          completedParcels++;
-          if (kernel.complete()) phase = 'publish';
-        } else {
-          const valid = readReactiveMaterialTransport3D(registry, state),
-            out = valid.world.block;
-          const editedCells = out.packedCells.flatMap((v, i) =>
-            v !== before!.packedCells[i] ||
-            out.energyQ[i] !== before!.energyQ[i] ||
-            out.structure[i] !== before!.structure[i]
-              ? [i]
-              : [],
-          );
-          const total = (values: number[]) => values.reduce((sum, q) => sum + BigInt(q), 0n);
-          if (total(out.energyQ) !== total(before.energyQ))
-            throw Error('Reactive transport lost conserved energy.');
-          result = {
-            state: valid,
-            receipt: {
-              rulesVersion: REACTIVE_TRANSPORT_RULES_3D,
-              fromCycle,
-              toCycle: valid.cycle,
-              materialTick: valid.world.tick,
-              externalEnergyQ: '0',
-              ...structuredClone(kernel.receipt),
-              editedCells,
-            },
-          };
-          release();
-          status = 'complete';
-          phase = 'complete';
-        }
-      } catch (error) {
-        cancel();
-        throw error;
+  return startReactiveJob3D(progress, {
+    work: 'step',
+    copy: 'structured',
+    stopped: 'Reactive transport job is not running.',
+    incomplete: 'Reactive transport result is not complete.',
+
+    step(): ReactiveTransportResult3D | undefined {
+      if (progress.phase === 'parcels') {
+        kernel.advance();
+        progress.completedParcels++;
+        if (kernel.complete()) progress.phase = 'publish';
+      } else {
+        const valid = readReactiveMaterialTransport3D(registry, state),
+          out = valid.world.block;
+        const editedCells = out.packedCells.flatMap((v, i) =>
+          v !== before.packedCells[i] ||
+          out.energyQ[i] !== before.energyQ[i] ||
+          out.structure[i] !== before.structure[i]
+            ? [i]
+            : [],
+        );
+        const total = (values: number[]) => values.reduce((sum, q) => sum + BigInt(q), 0n);
+        if (total(out.energyQ) !== total(before.energyQ))
+          throw Error('Reactive transport lost conserved energy.');
+        const result: ReactiveTransportResult3D = {
+          state: valid,
+          receipt: {
+            rulesVersion: REACTIVE_TRANSPORT_RULES_3D,
+            fromCycle,
+            toCycle: valid.cycle,
+            materialTick: valid.world.tick,
+            externalEnergyQ: '0',
+            ...structuredClone(kernel.receipt),
+            editedCells,
+          },
+        };
+        progress.phase = 'complete';
+        return result;
       }
-      return progress();
     },
-    result() {
-      if (!result || status !== 'complete')
-        throw Error('Reactive transport result is not complete.');
-      return structuredClone(result);
-    },
-  });
+  }).job;
 }
 /** Pure candidate, with control motion separate from the physical clock and energy. */
 export function applyReactiveMaterialTransport3D(

@@ -1,60 +1,25 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
-import { seed, index, factory, type Spec } from './terrain-motion.fixtures.js';
+import { terrainResponseFixture, swapPass } from '../../test-support/terrain-response.js';
+import { seed, index, factory } from './terrain-motion.fixtures.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { buildColdTable } from '../../generated/materials.js';
 import { thermalView } from '../../thermal.js';
 import { volumeSchedule } from '../3d-core.js';
 
-import { createTacticalSessionCore3D } from '../tactical/tactical-session-core.js';
-import {
-  createTerrainMotion3D,
-  TERRAIN_MOTION_RULES_3D,
-  type TerrainMotion3D,
-} from './terrain-motion.js';
-import { createTerrainBody3D, type TerrainBodyState3D } from './terrain-body.js';
-import {
-  createGameplayGeometry3D,
-  GEOMETRY_SCALE_3D as Q,
-  type GameplayGeometry3D,
-} from '../gameplay/gameplay-geometry.js';
-import type { TickMovement3D } from '../gameplay/path-journal.js';
+import { createTerrainMotion3D, TERRAIN_MOTION_RULES_3D } from './terrain-motion.js';
+import type { TerrainBodyState3D } from './terrain-body.js';
+import { createGameplayGeometry3D, GEOMETRY_SCALE_3D as Q } from '../gameplay/gameplay-geometry.js';
 
 // Synthetic executed permutations and static/edit queries only; no M5 solve/tick.
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
-async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
-  let context!: TerrainMotion3D,
-    before!: GameplayGeometry3D,
-    after!: GameplayGeometry3D,
-    movement!: TickMovement3D;
-  const s = createTacticalSessionCore3D(
-    { worldId: 'terrain-motion-world', gameRulesVersion: 'fixture-1', terrain, game: { ap: 2 } },
-    factory(spec),
-    {
-      reduceTick: ({ game, beforeQueries, queries, movement: read }) => {
-        before = beforeQueries();
-        after = queries();
-        movement = read();
-        context = createTerrainMotion3D(before, after, movement);
-        return game;
-      },
-    },
-    async () => {},
-  );
-  const b = s.branch({ horizonTicks: 1, capturePaths });
-  await b.advance(1);
-  const commit = s.commit(b);
-  return {
-    context,
-    before,
-    after,
-    movement,
-    s,
-    commit,
-    body: (minQ: [number, number, number], sizeQ: [number, number, number] = [Q, Q, Q]) =>
-      createTerrainBody3D(before, { minQ, sizeQ }),
-  };
-}
+const { fixture, transaction } = terrainResponseFixture(
+  'terrain-motion-world',
+  'carry-game-1',
+  Q,
+  createTerrainMotion3D,
+);
 function pass(kind: string, axis: number, parity: number, direction = 1): number {
   const found = volumeSchedule(0).findIndex(
     (p) => p.kind === kind && p.axis === axis && p.parity === parity && p.direction === direction,
@@ -62,8 +27,22 @@ function pass(kind: string, axis: number, parity: number, direction = 1): number
   if (found < 0) throw Error('Missing synthetic schedule pass');
   return found + 1;
 }
-const slab = () => seed([[1, 2, 1, MAT.STONE]]),
+const slab = (...extra: [number, number, number, number][]) =>
+    seed([[1, 2, 1, MAT.STONE], ...extra]),
   falling = { falls: [[index(1, 2, 1)]] };
+
+async function fallingPair() {
+  const a = index(1, 0, 1),
+    b = index(2, 0, 1),
+    f = await fixture(
+      seed([
+        [1, 0, 1, MAT.SAND],
+        [2, 0, 1, MAT.SAND],
+      ]),
+      swapPass(1, [a, a + 4], [b, b + 4]),
+    );
+  return { a, b, f };
+}
 
 describe('grounded actors and moving support', () => {
   test('complete empty motion preserves body state and reports exact boundary exposure', async () => {
@@ -95,13 +74,7 @@ describe('grounded actors and moving support', () => {
     expect(r.contacts).toEqual([]);
   });
   test('a stationary support prevents carry even when another contacted support falls', async () => {
-    const f = await fixture(
-        seed([
-          [1, 2, 1, MAT.STONE],
-          [2, 2, 1, MAT.STONE],
-        ]),
-        falling,
-      ),
+    const f = await fixture(slab([2, 2, 1, MAT.STONE]), falling),
       input = f.body([Q, Q, Q], [2 * Q, Q, Q]),
       r = f.context.reconcile(input);
     expect(r.status).toBe('resolved');
@@ -111,13 +84,9 @@ describe('grounded actors and moving support', () => {
     expect(r.supportFragments).toEqual([]);
   });
   test('separate fragments with the same fall jointly carry a shared actor', async () => {
-    const f = await fixture(
-      seed([
-        [1, 2, 1, MAT.STONE],
-        [2, 2, 1, MAT.STONE],
-      ]),
-      { falls: [[index(1, 2, 1)], [index(2, 2, 1)]] },
-    );
+    const f = await fixture(slab([2, 2, 1, MAT.STONE]), {
+      falls: [[index(1, 2, 1)], [index(2, 2, 1)]],
+    });
     const r = f.context.reconcile(f.body([Q, Q, Q], [2 * Q, Q, Q]));
     expect(r.status).toBe('resolved');
     expect(r.carriedQ[1]).toBe(Q);
@@ -141,7 +110,7 @@ describe('grounded actors and moving support', () => {
   });
   test('loose powder support moves without carrying and reports lost footing', async () => {
     const a = index(1, 2, 1),
-      f = await fixture(seed([[1, 2, 1, MAT.SAND]]), { swaps: new Map([[1, [[a, a + 4]]]]) });
+      f = await fixture(seed([[1, 2, 1, MAT.SAND]]), swapPass(1, [a, a + 4]));
     const r = f.context.reconcile(f.body([Q, Q, Q]));
     expect(r.status).toBe('resolved');
     expect(r.carriedQ[1]).toBe(0);
@@ -156,13 +125,7 @@ describe('grounded actors and moving support', () => {
     expect(r.carriedQ[1]).toBe(0);
   });
   test('the full carry sweep reports a stationary ledge reached exactly at its endpoint', async () => {
-    const f = await fixture(
-      seed([
-        [1, 2, 1, MAT.STONE],
-        [2, 3, 1, MAT.STONE],
-      ]),
-      falling,
-    );
+    const f = await fixture(slab([2, 3, 1, MAT.STONE]), falling);
     const r = f.context.reconcile(f.body([Q, Q, Q], [2 * Q, Q, Q]));
     expect(r.status).toBe('resolved');
     expect(r.carriedQ[1]).toBe(Q);
@@ -184,9 +147,10 @@ describe('observed debris paths and exact contacts', () => {
         const from = index(...(a as [number, number, number])),
           to = index(...(b as [number, number, number]));
         const p = axis === 1 ? 1 : pass('liquid', axis, 0);
-        const f = await fixture(seed([[...(a as [number, number, number]), MAT.SAND]]), {
-          swaps: new Map([[p, [[from, to]]]]),
-        });
+        const f = await fixture(
+          seed([[...(a as [number, number, number]), MAT.SAND]]),
+          swapPass(p, [from, to]),
+        );
         const min = b.map((v) => v * Q + Q / 4) as [number, number, number],
           input = f.body(min, [Q / 2, Q / 2, Q / 2]),
           r = f.context.reconcile(input);
@@ -202,7 +166,7 @@ describe('observed debris paths and exact contacts', () => {
     const from = index(0, 0, 1),
       to = index(1, 1, 1),
       p = pass('diagonal', 0, 0, 1);
-    const f = await fixture(seed([[0, 0, 1, MAT.SAND]]), { swaps: new Map([[p, [[from, to]]]]) });
+    const f = await fixture(seed([[0, 0, 1, MAT.SAND]]), swapPass(p, [from, to]));
     const r = f.context.reconcile(f.body([Q + Q / 4, Q + Q / 4, Q + Q / 4], [Q / 2, Q / 2, Q / 2]));
     expect(r.status).toBe('blocked');
     expect(r.contacts[0].normal).toEqual([1, 0, 0]);
@@ -225,38 +189,16 @@ describe('observed debris paths and exact contacts', () => {
     expect(r.contacts[0].pass).toBe(1);
   });
   test('a carried body and another falling fragment use relative simultaneous motion', async () => {
-    const f = await fixture(
-      seed([
-        [1, 2, 1, MAT.STONE],
-        [1, 0, 1, MAT.STONE],
-      ]),
-      { falls: [[index(1, 2, 1)], [index(1, 0, 1)]] },
-    );
+    const f = await fixture(slab([1, 0, 1, MAT.STONE]), {
+      falls: [[index(1, 2, 1)], [index(1, 0, 1)]],
+    });
     const r = f.context.reconcile(f.body([Q, Q, Q]));
     expect(r.status).toBe('resolved');
     expect(r.carriedQ[1]).toBe(Q);
     expect(r.contacts).toEqual([]);
   });
   test('simultaneous debris contacts tie by original identity independent of actor iteration order', async () => {
-    const a = index(1, 0, 1),
-      b = index(2, 0, 1),
-      f = await fixture(
-        seed([
-          [1, 0, 1, MAT.SAND],
-          [2, 0, 1, MAT.SAND],
-        ]),
-        {
-          swaps: new Map([
-            [
-              1,
-              [
-                [a, a + 4],
-                [b, b + 4],
-              ],
-            ],
-          ]),
-        },
-      );
+    const { a, b, f } = await fallingPair();
     const input = f.body([Q, Q + 1, Q], [2 * Q, Q / 2, Q]),
       first = f.context.reconcile(input);
     f.context.reconcile(f.body([0, 0, 0]));
@@ -267,7 +209,7 @@ describe('observed debris paths and exact contacts', () => {
   test('nonblocking water and gas paths never become solid debris contacts', async () => {
     for (const material of [MAT.WATER, MAT.STEAM]) {
       const a = index(1, 0, 1),
-        f = await fixture(seed([[1, 0, 1, material]]), { swaps: new Map([[1, [[a, a + 4]]]]) });
+        f = await fixture(seed([[1, 0, 1, material]]), swapPass(1, [a, a + 4]));
       const r = f.context.reconcile(f.body([Q, Q, Q]));
       expect(r.status).toBe('resolved');
       expect(r.contacts).toEqual([]);
@@ -276,7 +218,7 @@ describe('observed debris paths and exact contacts', () => {
   });
   test('endpoint-only touching is reported without inventing penetration', async () => {
     const a = index(1, 0, 1),
-      f = await fixture(seed([[1, 0, 1, MAT.SAND]]), { swaps: new Map([[1, [[a, a + 4]]]]) });
+      f = await fixture(seed([[1, 0, 1, MAT.SAND]]), swapPass(1, [a, a + 4]));
     const r = f.context.reconcile(f.body([Q, 2 * Q, Q]));
     expect(r.status).toBe('resolved');
     expect(r.contacts[0].time).toEqual({ numerator: 1, denominator: 1 });
@@ -345,25 +287,7 @@ describe('motion provenance, limits and application atomicity', () => {
     });
   });
   test('contact budget overflow discards the complete prefix and cannot carry partially', async () => {
-    const a = index(1, 0, 1),
-      b = index(2, 0, 1),
-      f = await fixture(
-        seed([
-          [1, 0, 1, MAT.SAND],
-          [2, 0, 1, MAT.SAND],
-        ]),
-        {
-          swaps: new Map([
-            [
-              1,
-              [
-                [a, a + 4],
-                [b, b + 4],
-              ],
-            ],
-          ]),
-        },
-      );
+    const { f } = await fallingPair();
     const input = f.body([Q, Q + 1, Q], [2 * Q, Q / 2, Q]),
       r = f.context.reconcile(input, { maxContacts: 1 });
     expect(r).toMatchObject({
@@ -380,7 +304,7 @@ describe('motion provenance, limits and application atomicity', () => {
       r = f.context.reconcile(f.body([Q, Q, Q]), { maxContacts: 0 });
     expect(r.status).toBe('resolved');
     const a = index(1, 0, 1),
-      debris = await fixture(seed([[1, 0, 1, MAT.SAND]]), { swaps: new Map([[1, [[a, a + 4]]]]) });
+      debris = await fixture(seed([[1, 0, 1, MAT.SAND]]), swapPass(1, [a, a + 4]));
     expect(debris.context.reconcile(debris.body([Q, Q, Q]), { maxContacts: 0 }).status).toBe(
       'incomplete',
     );
@@ -456,26 +380,11 @@ describe('motion provenance, limits and application atomicity', () => {
   test('a reducer can atomically publish carried terrain, actor and AP', async () => {
     const base = await fixture(slab(), falling),
       actor = base.body([Q, Q, Q]);
-    const s = createTacticalSessionCore3D(
-      {
-        worldId: 'terrain-motion-world',
-        gameRulesVersion: 'carry-game-1',
-        terrain: slab(),
-        game: { actor, ap: 2 },
-      },
-      factory(falling),
-      {
-        requiresPaths: true,
-        reduceTick: ({ game, beforeQueries, queries, movement }) => {
-          const r = createTerrainMotion3D(beforeQueries(), queries(), movement()).reconcile(
-            game.actor,
-          );
-          if (r.status !== 'resolved') throw Error('unresolved actor');
-          return { actor: r.body, ap: game.ap - 1 };
-        },
-      },
-      async () => {},
-    );
+    const s = transaction(slab(), factory(falling), { actor, ap: 2 }, (context, game) => {
+      const r = context.reconcile(game.actor);
+      if (r.status !== 'resolved') throw Error('unresolved actor');
+      return { actor: r.body, ap: game.ap - 1 };
+    });
     const before = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
     await b.advance(1);
@@ -484,63 +393,37 @@ describe('motion provenance, limits and application atomicity', () => {
     expect(committed.game.actor.minQ[1]).toBe(2 * Q);
     expect(committed.game.ap).toBe(1);
     expect(committed.terrain.tick).toBe(1);
+    recordComparison('carry-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('rejecting a debris contact preserves terrain, actor, AP and revision together', async () => {
     const a = index(1, 0, 1),
       terrain = seed([[1, 0, 1, MAT.SAND]]),
-      spec = { swaps: new Map([[1, [[a, a + 4] as [number, number]]]]) },
+      spec = swapPass(1, [a, a + 4]),
       base = await fixture(terrain, spec);
     const actor = base.body([Q, Q, Q]);
-    const s = createTacticalSessionCore3D(
-      {
-        worldId: 'terrain-motion-world',
-        gameRulesVersion: 'carry-game-1',
-        terrain,
-        game: { actor, ap: 2 },
-      },
-      factory(spec),
-      {
-        requiresPaths: true,
-        reduceTick: ({ game, beforeQueries, queries, movement }) => {
-          const r = createTerrainMotion3D(beforeQueries(), queries(), movement()).reconcile(
-            game.actor,
-          );
-          if (r.status !== 'resolved') throw Error('debris policy rejects');
-          return { actor: r.body, ap: 1 };
-        },
-      },
-      async () => {},
-    );
+    const s = transaction(terrain, factory(spec), { actor, ap: 2 }, (context, game) => {
+      const r = context.reconcile(game.actor);
+      if (r.status !== 'resolved') throw Error('debris policy rejects');
+      return { actor: r.body, ap: 1 };
+    });
     const before = s.snapshot(),
       revision = s.revision,
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/debris policy/);
     expect(s.snapshot()).toEqual(before);
     expect(s.revision).toEqual(revision);
+    recordComparison('carry-policy-rejection', [s.snapshot(), s.revision, b.status]);
   });
   test('cleanup failure after successful carry cannot publish the staged actor', async () => {
     const base = await fixture(slab(), falling),
       actor: TerrainBodyState3D = base.body([Q, Q, Q]);
-    const s = createTacticalSessionCore3D(
-      {
-        worldId: 'terrain-motion-world',
-        gameRulesVersion: 'carry-game-1',
-        terrain: slab(),
-        game: { actor },
-      },
-      factory(falling, true),
-      {
-        requiresPaths: true,
-        reduceTick: ({ game, beforeQueries, queries, movement }) => ({
-          actor: createTerrainMotion3D(beforeQueries(), queries(), movement()).reconcile(game.actor)
-            .body,
-        }),
-      },
-      async () => {},
-    );
+    const s = transaction(slab(), factory(falling, true), { actor }, (context, game) => ({
+      actor: context.reconcile(game.actor).body,
+    }));
     const before = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/cleanup failed/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('carry-cleanup-failure', [s.snapshot(), s.revision, b.status]);
   });
 });

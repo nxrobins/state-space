@@ -1,17 +1,15 @@
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { terrainResponseFixture, swapPass } from '../../test-support/terrain-response.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import { volumeSchedule } from '../3d-core.js';
 
-import { createTacticalSessionCore3D } from '../tactical/tactical-session-core.js';
 import {
   createTerrainDisplacement3D,
   TERRAIN_DISPLACEMENT_RULES_3D,
-  type TerrainDisplacement3D,
 } from './terrain-displacement.js';
-import { createTerrainBody3D } from './terrain-body.js';
-import { GEOMETRY_SCALE_3D as Q, type GameplayGeometry3D } from '../gameplay/gameplay-geometry.js';
-import type { TickMovement3D } from '../gameplay/path-journal.js';
+import { GEOMETRY_SCALE_3D as Q } from '../gameplay/gameplay-geometry.js';
 import { seed, index, factory, type Spec } from './terrain-motion.fixtures.js';
 import { thermalView } from '../../thermal.js';
 import { buildColdTable } from '../../generated/materials.js';
@@ -21,41 +19,50 @@ type V = [number, number, number];
 const xpass = (parity: number) =>
   volumeSchedule(0).findIndex((p) => p.kind === 'liquid' && p.axis === 0 && p.parity === parity) +
   1;
-async function fixture(terrain = seed(), spec: Spec = {}, capturePaths = true) {
-  let context!: TerrainDisplacement3D,
-    before!: GameplayGeometry3D,
-    after!: GameplayGeometry3D,
-    movement!: TickMovement3D;
-  const s = createTacticalSessionCore3D(
-    { worldId: 'displacement-world', gameRulesVersion: 'fixture-1', terrain, game: { ap: 2 } },
-    factory(spec),
-    {
-      reduceTick: ({ game, beforeQueries, queries, movement: read }) => {
-        before = beforeQueries();
-        after = queries();
-        movement = read();
-        context = createTerrainDisplacement3D(before, after, movement);
-        return game;
-      },
-    },
-    async () => {},
-  );
-  const branch = s.branch({ horizonTicks: 1, capturePaths });
-  await branch.advance(1);
-  s.commit(branch);
-  return {
-    context,
-    before,
-    after,
-    movement,
-    s,
-    body: (minQ: V, sizeQ: V = [Q / 2, Q / 2, Q / 2]) =>
-      createTerrainBody3D(before, { minQ, sizeQ }),
-  };
-}
+const { fixture, transaction } = terrainResponseFixture(
+  'displacement-world',
+  'push-game-1',
+  Q / 2,
+  createTerrainDisplacement3D,
+);
 const pusher = () => seed([[1, 1, 1, MAT.SAND]]),
-  push: Spec = { swaps: new Map([[xpass(1), [[index(1, 1, 1), index(2, 1, 1)]]]]) };
+  push: Spec = swapPass(xpass(1), [index(1, 1, 1), index(2, 1, 1)]);
 const actor = (f: Awaited<ReturnType<typeof fixture>>) => f.body([Q * 2.25, Q * 1.25, Q * 1.25]);
+
+const walledPusher = () =>
+  seed([
+    [1, 1, 1, MAT.SAND],
+    [3, 1, 1, MAT.STONE],
+  ]);
+const pushAgainstWall = () => fixture(walledPusher(), push);
+async function pushPastMovingWall(y: number) {
+  const wall = index(3, 0, 1),
+    f = await fixture(
+      seed([
+        [1, y, 1, MAT.SAND],
+        [3, 0, 1, MAT.STONE],
+      ]),
+      {
+        swaps: new Map([
+          [1, [[wall, wall + 4]]],
+          [xpass(1), [[index(1, y, 1), index(2, y, 1)]]],
+        ]),
+      },
+    );
+  return { f, wall };
+}
+async function opposingPushes() {
+  const a = index(0, 1, 1),
+    b = index(3, 1, 1),
+    f = await fixture(
+      seed([
+        [0, 1, 1, MAT.SAND],
+        [3, 1, 1, MAT.SAND],
+      ]),
+      swapPass(xpass(0), [a, a + 1], [b, b - 1]),
+    );
+  return { b, f };
+}
 
 describe('causal exact terrain displacement', () => {
   test('empty observations preserve saved state without events or displacement work', async () => {
@@ -79,9 +86,7 @@ describe('causal exact terrain displacement', () => {
             (p) =>
               p.kind === (axis === 1 ? 'gravity' : 'liquid') && p.axis === axis && p.parity === 1,
           ) + 1;
-        const f = await fixture(seed([[...a, MAT.SAND]]), {
-          swaps: new Map([[p, [[index(...a), index(...b)]]]]),
-        });
+        const f = await fixture(seed([[...a, MAT.SAND]]), swapPass(p, [index(...a), index(...b)]));
         const input = f.body(b.map((v) => v * Q + Q / 4) as V),
           r = f.context.resolve(input);
         expect(r.status).toBe('resolved');
@@ -109,9 +114,10 @@ describe('causal exact terrain displacement', () => {
       volumeSchedule(0).findIndex(
         (p) => p.kind === 'diagonal' && p.axis === 0 && p.parity === 1 && p.direction === 1,
       ) + 1;
-    const f = await fixture(seed([[1, 1, 1, MAT.SAND]]), {
-      swaps: new Map([[p, [[index(1, 1, 1), index(2, 2, 1)]]]]),
-    });
+    const f = await fixture(
+      seed([[1, 1, 1, MAT.SAND]]),
+      swapPass(p, [index(1, 1, 1), index(2, 2, 1)]),
+    );
     const input = f.body([Q * 2.25, Q * 2.25, Q * 1.25]),
       r = f.context.resolve(input);
     expect(r.status).toBe('resolved');
@@ -128,7 +134,7 @@ describe('causal exact terrain displacement', () => {
         [1, 0, 1, MAT.SAND],
         [2, 1, 1, MAT.SAND],
       ]),
-      { swaps: new Map([[p, [[index(1, 0, 1), index(2, 1, 1)]]]]) },
+      swapPass(p, [index(1, 0, 1), index(2, 1, 1)]),
     );
     const r = f.context.resolve(f.body([1.25 * Q, 1.25 * Q, 1.25 * Q]));
     expect(r.status).toBe('resolved');
@@ -139,7 +145,7 @@ describe('causal exact terrain displacement', () => {
   test('a transient out-and-back path can displace an actor despite zero final net terrain motion', async () => {
     const a = index(1, 1, 1),
       b = index(1, 2, 1),
-      f = await fixture(seed([[1, 1, 1, MAT.SAND]]), {
+      f = await fixture(pusher(), {
         swaps: new Map([
           [2, [[a, b]]],
           [16, [[a, b]]],
@@ -179,7 +185,7 @@ describe('causal exact terrain displacement', () => {
     );
     expect(f.context.resolve(f.body([Q, Q, Q], [2 * Q, Q, Q])).movedQ).toEqual([0, 0, 0]);
     const a = index(1, 2, 1),
-      loose = await fixture(seed([[1, 2, 1, MAT.SAND]]), { swaps: new Map([[1, [[a, a + 4]]]]) });
+      loose = await fixture(seed([[1, 2, 1, MAT.SAND]]), swapPass(1, [a, a + 4]));
     expect(loose.context.resolve(loose.body([Q, Q, Q], [Q, Q, Q]))).toMatchObject({
       status: 'resolved',
       lostFooting: true,
@@ -194,17 +200,7 @@ describe('causal exact terrain displacement', () => {
           [0, 1, 1, MAT.SAND],
           [2, 1, 1, MAT.STONE],
         ]),
-        {
-          swaps: new Map([
-            [
-              xpass(0),
-              [
-                [a, a + 1],
-                [b, b + 1],
-              ],
-            ],
-          ]),
-        },
+        swapPass(xpass(0), [a, a + 1], [b, b + 1]),
       );
     const r = f.context.resolve(f.body([Q * 1.25, Q * 1.25, Q * 1.25]));
     expect(r.status).toBe('resolved');
@@ -215,13 +211,7 @@ describe('causal exact terrain displacement', () => {
 
 describe('constraints, occupancy and failed responses', () => {
   test('a pusher reaches an actor first, then crushes it against a wall at the causal time', async () => {
-    const f = await fixture(
-        seed([
-          [1, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.STONE],
-        ]),
-        push,
-      ),
+    const f = await pushAgainstWall(),
       input = actor(f),
       saved = structuredClone(input),
       r = f.context.resolve(input);
@@ -238,63 +228,21 @@ describe('constraints, occupancy and failed responses', () => {
     expect(r.movedQ).toEqual([0, 0, 0]);
   });
   test('an already touching stationary wall participates in opposing constraints', async () => {
-    const f = await fixture(
-        seed([
-          [1, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.STONE],
-        ]),
-        push,
-      ),
+    const f = await pushAgainstWall(),
       r = f.context.resolve(f.body([2.5 * Q, 1.25 * Q, 1.25 * Q]));
     expect(r.status).toBe('crushed');
     expect(r.events).toBe(1);
     expect(r.contacts.map((c) => c.origin)).toEqual([index(1, 1, 1), index(3, 1, 1)]);
   });
   test('two approaching cells produce an exact opposing-velocity crush witness', async () => {
-    const a = index(0, 1, 1),
-      b = index(3, 1, 1),
-      f = await fixture(
-        seed([
-          [0, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.SAND],
-        ]),
-        {
-          swaps: new Map([
-            [
-              xpass(0),
-              [
-                [a, a + 1],
-                [b, b - 1],
-              ],
-            ],
-          ]),
-        },
-      );
+    const { f } = await opposingPushes();
     const r = f.context.resolve(f.body([1.5 * Q, 1.25 * Q, 1.25 * Q], [Q, Q / 2, Q / 2]));
     expect(r.status).toBe('crushed');
     expect(r.crush).toEqual({ axis: 0, lowerVelocityQ: Q, upperVelocityQ: -Q });
     expect(r.contacts.every((c) => c.time.numerator === 1 && c.time.denominator === 2)).toBe(true);
   });
   test('a later opposing impact retains an odd numerator over doubled relative speed', async () => {
-    const a = index(0, 1, 1),
-      b = index(3, 1, 1),
-      f = await fixture(
-        seed([
-          [0, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.SAND],
-        ]),
-        {
-          swaps: new Map([
-            [
-              xpass(0),
-              [
-                [a, a + 1],
-                [b, b - 1],
-              ],
-            ],
-          ]),
-        },
-      );
+    const { b, f } = await opposingPushes();
     const input = f.body([Q + 13, Q + 11, Q + 7], [17, 31, 47]),
       r = f.context.resolve(input);
     expect(r.status).toBe('crushed');
@@ -318,46 +266,20 @@ describe('constraints, occupancy and failed responses', () => {
             (p) =>
               p.kind === (axis === 1 ? 'gravity' : 'liquid') && p.axis === axis && p.parity === 0,
           ) + 1;
-        const f = await fixture(seed([[...a, MAT.SAND]]), {
-            swaps: new Map([[p, [[index(...a), index(...b)]]]]),
-          }),
+        const f = await fixture(seed([[...a, MAT.SAND]]), swapPass(p, [index(...a), index(...b)])),
           r = f.context.resolve(f.body(b.map((v) => v * Q + Q / 4) as V));
         expect(r.status).toBe('crushed');
         expect(r.contacts.some((c) => c.boundary === axis * 2 + Number(sign > 0))).toBe(true);
       }
   });
   test('an obstacle moved by an earlier pass constrains a later push at its new position', async () => {
-    const wall = index(3, 0, 1),
-      f = await fixture(
-        seed([
-          [1, 1, 1, MAT.SAND],
-          [3, 0, 1, MAT.STONE],
-        ]),
-        {
-          swaps: new Map([
-            [1, [[wall, wall + 4]]],
-            [xpass(1), [[index(1, 1, 1), index(2, 1, 1)]]],
-          ]),
-        },
-      );
+    const { f, wall } = await pushPastMovingWall(1);
     const r = f.context.resolve(actor(f));
     expect(r.status).toBe('crushed');
     expect(r.contacts.some((c) => c.origin === wall && c.from === wall + 4)).toBe(true);
   });
   test('the vacated position of an earlier mover is not a phantom stationary obstacle', async () => {
-    const wall = index(3, 0, 1),
-      f = await fixture(
-        seed([
-          [1, 0, 1, MAT.SAND],
-          [3, 0, 1, MAT.STONE],
-        ]),
-        {
-          swaps: new Map([
-            [1, [[wall, wall + 4]]],
-            [xpass(1), [[index(1, 0, 1), index(2, 0, 1)]]],
-          ]),
-        },
-      );
+    const { f } = await pushPastMovingWall(0);
     const r = f.context.resolve(f.body([2.25 * Q, Q / 4, 1.25 * Q]));
     expect(r.status).toBe('resolved');
     expect(r.body.minQ[0]).toBe(3 * Q);
@@ -449,13 +371,7 @@ describe('bounded isolated displacement and application transactions', () => {
     });
   });
   test('event budget stops before a second collision and never commits the first push', async () => {
-    const f = await fixture(
-        seed([
-          [1, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.STONE],
-        ]),
-        push,
-      ),
+    const f = await pushAgainstWall(),
       input = actor(f);
     expect(f.context.resolve(input, { maxEvents: 1 })).toMatchObject({
       status: 'incomplete',
@@ -467,13 +383,7 @@ describe('bounded isolated displacement and application transactions', () => {
     expect(f.context.resolve(input, { maxEvents: 2 }).status).toBe('crushed');
   });
   test('contact budget includes the stationary crush witness and clears partial detail', async () => {
-    const f = await fixture(
-        seed([
-          [1, 1, 1, MAT.SAND],
-          [3, 1, 1, MAT.STONE],
-        ]),
-        push,
-      ),
+    const f = await pushAgainstWall(),
       input = actor(f);
     expect(f.context.resolve(input, { maxContacts: 1 })).toMatchObject({
       status: 'incomplete',
@@ -579,26 +489,11 @@ describe('bounded isolated displacement and application transactions', () => {
   test('resolved pushes publish actor, terrain and AP atomically', async () => {
     const base = await fixture(pusher(), push),
       body = actor(base),
-      s = createTacticalSessionCore3D(
-        {
-          worldId: 'displacement-world',
-          gameRulesVersion: 'push-game-1',
-          terrain: pusher(),
-          game: { body, ap: 2 },
-        },
-        factory(push),
-        {
-          requiresPaths: true,
-          reduceTick: ({ game, beforeQueries, queries, movement }) => {
-            const r = createTerrainDisplacement3D(beforeQueries(), queries(), movement()).resolve(
-              game.body,
-            );
-            if (r.status !== 'resolved') throw Error('unresolved');
-            return { body: r.body, ap: 1 };
-          },
-        },
-        async () => {},
-      );
+      s = transaction(pusher(), factory(push), { body, ap: 2 }, (context, game) => {
+        const r = context.resolve(game.body);
+        if (r.status !== 'resolved') throw Error('unresolved');
+        return { body: r.body, ap: 1 };
+      });
     const saved = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
     await b.advance(1);
@@ -607,65 +502,35 @@ describe('bounded isolated displacement and application transactions', () => {
     expect(result.game.body.minQ[0]).toBe(3 * Q);
     expect(result.game.ap).toBe(1);
     expect(result.terrain.tick).toBe(1);
+    recordComparison('push-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('game rejection of crush preserves actor, terrain, AP and revision', async () => {
-    const terrain = seed([
-        [1, 1, 1, MAT.SAND],
-        [3, 1, 1, MAT.STONE],
-      ]),
+    const terrain = walledPusher(),
       base = await fixture(terrain, push),
       body = actor(base);
-    const s = createTacticalSessionCore3D(
-      {
-        worldId: 'displacement-world',
-        gameRulesVersion: 'push-game-1',
-        terrain,
-        game: { body, ap: 2 },
-      },
-      factory(push),
-      {
-        requiresPaths: true,
-        reduceTick: ({ game, beforeQueries, queries, movement }) => {
-          const r = createTerrainDisplacement3D(beforeQueries(), queries(), movement()).resolve(
-            game.body,
-          );
-          if (r.status !== 'resolved') throw Error('crush rejected');
-          return { body: r.body, ap: 1 };
-        },
-      },
-      async () => {},
-    );
+    const s = transaction(terrain, factory(push), { body, ap: 2 }, (context, game) => {
+      const r = context.resolve(game.body);
+      if (r.status !== 'resolved') throw Error('crush rejected');
+      return { body: r.body, ap: 1 };
+    });
     const saved = s.snapshot(),
       revision = s.revision,
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/crush rejected/);
     expect(s.snapshot()).toEqual(saved);
     expect(s.revision).toEqual(revision);
+    recordComparison('push-policy-rejection', [s.snapshot(), s.revision, b.status]);
   });
   test('cleanup failure cannot publish an otherwise successful displacement', async () => {
     const base = await fixture(pusher(), push),
       body = actor(base),
-      s = createTacticalSessionCore3D(
-        {
-          worldId: 'displacement-world',
-          gameRulesVersion: 'push-game-1',
-          terrain: pusher(),
-          game: { body },
-        },
-        factory(push, true),
-        {
-          requiresPaths: true,
-          reduceTick: ({ game, beforeQueries, queries, movement }) => ({
-            body: createTerrainDisplacement3D(beforeQueries(), queries(), movement()).resolve(
-              game.body,
-            ).body,
-          }),
-        },
-        async () => {},
-      );
+      s = transaction(pusher(), factory(push, true), { body }, (context, game) => ({
+        body: context.resolve(game.body).body,
+      }));
     const saved = s.snapshot(),
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/cleanup failed/);
     expect(s.snapshot()).toEqual(saved);
+    recordComparison('push-cleanup-failure', [s.snapshot(), s.revision, b.status]);
   });
 });

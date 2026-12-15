@@ -1,7 +1,25 @@
 import type { TacticalTransport3D } from '../experimental/tactical/tactical-worker-wire.js';
+import { beforeEach } from 'vitest';
+import { recordComparison } from './comparison.js';
+
+// These suites run serially. Compare the original sends before fault injection,
+// including their order across endpoints and repeated fixtures in one case.
+let trace: unknown[] | undefined;
+export function compareWorkerMessages(suite: string) {
+  beforeEach(({ task, onTestFinished }) => {
+    trace = [];
+    onTestFinished(() => {
+      if (trace?.length) recordComparison(`wire-${suite}-${encodeURIComponent(task.name)}`, trace);
+      trace = undefined;
+    });
+  });
+}
 
 /** Automatic microtask delivery; the reactive worker bus deliberately uses manual tasks. */
 export function createMicrotaskTransport<M>() {
+  const events = trace;
+  const id = events?.length;
+  events?.push(['open', id]);
   const callbacks: ((value: unknown) => void)[] = [() => {}, () => {}];
   const faults: ((error: Error) => void)[] = [() => {}, () => {}];
   const closed = [false, false],
@@ -12,6 +30,7 @@ export function createMicrotaskTransport<M>() {
       if (closed[side]) throw Error('Mock endpoint closed');
       const message = structuredClone(value) as M;
       sent[side].push(structuredClone(message));
+      events?.push([id, side, sent[side].at(-1)]);
       const output = rewrite ? rewrite(message, side) : message;
       if (output !== null)
         queueMicrotask(() => {
@@ -27,6 +46,7 @@ export function createMicrotaskTransport<M>() {
       };
     },
     close() {
+      events?.push(['close', id, side]);
       closed[side] = true;
     },
   }));

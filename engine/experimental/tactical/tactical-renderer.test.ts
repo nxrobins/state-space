@@ -1,3 +1,4 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Mock GPU API contracts only. Native WGSL, pixels, physical ticks and replay are held. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -33,14 +34,6 @@ const camera: TacticalCamera3D = {
   far: 100,
 };
 const formats = { colorFormat: 'rgba8unorm', depthFormat: 'depth24plus' } as const;
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((a, b) => {
-    resolve = a;
-    reject = b;
-  });
-  return { promise, resolve, reject };
-}
 function fixture() {
   const session = createSlabSession(),
     snapshot = session.snapshot();

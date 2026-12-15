@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import {
   createStateSpaceStructuralWorld3D,
   MAT,
-} from 'state-space-engine/experimental/3d/structural-world';
-import {
   MOTION_PATH_RULES_3D,
   MOTION_PATH_LIMITS_3D,
   readMotionPaths3D,
@@ -17,84 +15,66 @@ import {
   MOTION_TRACE_LIMITS_3D,
   ACTION_JOURNAL_RULES_3D,
   ACTION_JOURNAL_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTerrainBody3D,
   readTerrainBody3D,
   stepTerrainBody3D,
   TERRAIN_BODY_RULES_VERSION_3D,
   TERRAIN_BODY_LIMITS_3D,
   EXPOSURE_RULES_VERSION_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   PATH_JOURNAL_RULES_3D,
   PATH_JOURNAL_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTerrainMotion3D,
   TERRAIN_MOTION_RULES_3D,
   TERRAIN_MOTION_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTerrainDisplacement3D,
   TERRAIN_DISPLACEMENT_RULES_3D,
   TERRAIN_DISPLACEMENT_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   translateStructuralRegionWithPaths3D,
   TRANSLATION_PATH_RULES_3D,
   TRANSLATION_PATH_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTranslationDisplacement3D,
   TRANSLATION_DISPLACEMENT_RULES_3D,
   TRANSLATION_DISPLACEMENT_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTerrainBodyGroup3D,
   createTranslationBodyGroup3D,
   TERRAIN_BODY_GROUP_RULES_3D,
   TERRAIN_BODY_GROUP_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTranslatedActorGroup3D,
   TERRAIN_ACTOR_GROUP_RULES_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTacticalPreviewQueue3D,
   TACTICAL_PREVIEW_RULES_3D,
   TACTICAL_PREVIEW_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createTacticalWorkerHost3D,
   createTacticalWorkerClient3D,
   TACTICAL_WORKER_PROTOCOL_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   TACTICAL_QUERY_BATCH_RULES_3D,
   TACTICAL_QUERY_BATCH_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   moveTerrainActors3D,
   ACTOR_MOVEMENT_RULES_3D,
   ACTOR_MOVEMENT_LIMITS_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   createMaterialTransport3D,
   readMaterialTransport3D,
   applyMaterialTransport3D,
   MATERIAL_TRANSPORT_RULES_3D,
-} from 'state-space-engine/experimental/3d/tactical-session';
-import {
   captureMaterialTransportMemory3D,
   restoreMaterialTransportMemory3D,
   prepareMaterialTransport3D,
 } from 'state-space-engine/experimental/3d/tactical-session';
-const world = createStateSpaceStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+
+function cube(size) {
+  return createStateSpaceStructuralWorld3D({
+    width: size,
+    height: size,
+    depth: size,
+    chunkSize: 4,
+  });
+}
+
+const world = cube(4);
 world.setCell(1, 1, 1, MAT.STONE, 160);
 world.setIntegrity(1, 1, 1, 73);
 const balance = world.energyBalance();
-const flask = createStateSpaceStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 }),
+const flask = cube(4),
   storedBalance = flask.energyBalance();
 const session = createTacticalSession3D({
   worldId: 'sdk-world',
@@ -358,37 +338,26 @@ assert.deepEqual(workerClient.snapshot(), session.snapshot());
 await workerClient.close();
 await workerHost.close();
 // Application-owned air assistance: exact body movement and AP publish together.
-const airWorld = createStateSpaceStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-const airView = createTacticalSession3D({
-  worldId: 'sdk-air',
-  gameRulesVersion: 'sdk-air-1',
-  terrain: airWorld.snapshot(),
-  game: null,
-}).queries();
-const airUnits = [
-  {
-    id: 'air',
-    body: createTerrainBody3D(airView, {
-      minQ: [1024, 1024, 1024],
-      sizeQ: [512, 512, 512],
-      gravityQ: 0,
-    }),
-  },
-  {
-    id: 'ally',
-    body: createTerrainBody3D(airView, {
-      minQ: [2560, 1024, 1024],
-      sizeQ: [512, 512, 512],
-      gravityQ: 0,
-    }),
-  },
-];
-const airSession = createTacticalSession3D({
-  worldId: 'sdk-air',
-  gameRulesVersion: 'sdk-air-1',
-  terrain: airWorld.snapshot(),
-  game: { ap: 2, rng: 7, units: airUnits },
-});
+const airWorld = cube(4);
+function openAirSession(game) {
+  return createTacticalSession3D({
+    worldId: 'sdk-air',
+    gameRulesVersion: 'sdk-air-1',
+    terrain: airWorld.snapshot(),
+    game,
+  });
+}
+const airView = openAirSession(null).queries();
+function airUnit(id, x) {
+  const body = createTerrainBody3D(airView, {
+    minQ: [x, 1024, 1024],
+    sizeQ: [512, 512, 512],
+    gravityQ: 0,
+  });
+  return { id, body };
+}
+const airUnits = [airUnit('air', 1024), airUnit('ally', 2560)];
+const airSession = openAirSession({ ap: 2, rng: 7, units: airUnits });
 const airBefore = airSession.snapshot(),
   airBranch = airSession.branch({ horizonTicks: 0 });
 const airMove = moveTerrainActors3D(airBranch.queries(), airBefore.game.units, [
@@ -408,12 +377,7 @@ assert.deepEqual(airCommitted.terrain, airBefore.terrain);
 const { checkTacticalSlabSdk } = await import('./check_tactical_slab_sdk.mjs');
 const slabReference = await checkTacticalSlabSdk();
 // Explicit conservative transport, independent of the M5 tick schedule.
-const transportWorld = createStateSpaceStructuralWorld3D({
-  width: 4,
-  height: 4,
-  depth: 4,
-  chunkSize: 4,
-});
+const transportWorld = cube(4);
 transportWorld.setCell(1, 1, 1, MAT.WATER, 60);
 transportWorld.setCell(2, 1, 1, MAT.STEAM, 180);
 const transport = createMaterialTransport3D(transportWorld.snapshot(), [
@@ -461,12 +425,7 @@ assert.equal(windCommitted.game.wind.parcels[0].cell, 22);
 assert.equal(windCommitted.game.wind.cycle, 1);
 assert.deepEqual(windCommitted.accounting, windBefore.accounting);
 assert.equal(windCommitted.terrain.energyQ[22], windBefore.terrain.energyQ[21]);
-const peerWorld = createStateSpaceStructuralWorld3D({
-  width: 8,
-  height: 8,
-  depth: 8,
-  chunkSize: 4,
-});
+const peerWorld = cube(8);
 peerWorld.setCell(2, 4, 3, MAT.STONE);
 const peerSession = createTacticalSession3D({
   worldId: 'public-peer',

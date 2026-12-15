@@ -1,3 +1,6 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Bounded local reaction jobs; no real world steps, support or native execution. */
 import { beforeAll, describe, expect, test } from 'vitest';
@@ -24,7 +27,7 @@ beforeAll(async () => {
 });
 const at = { x: 1, y: 1, z: 1 };
 function seed(cycle = 0) {
-  const b = createReactiveMaterialBlock3D(r, { width: 3, height: 3, depth: 3 });
+  const b = createReactiveMaterialBlock3D(r, cube(3));
   return state(
     r,
     editReactiveMaterialBlock3D(r, b, [
@@ -52,6 +55,7 @@ describe('complete local-cycle publication and continuation', () => {
     const s = seed(),
       original = structuredClone(s),
       j = job(r, s);
+    recordJob('reaction', () => job(r, original));
     expect(j.progress()).toEqual({ status: 'running', completedPasses: 0, totalPasses: 8 });
     for (let i = 1; i <= 8; i++) {
       expect(() => j.result()).toThrow(/complete/);
@@ -215,23 +219,20 @@ describe('complete local-cycle publication and continuation', () => {
     }
   });
   test('odd line heat uses both parity passes with exact closed-boundary arithmetic', () => {
-    for (const size of [
-      { width: 3, height: 1, depth: 1 },
-      { width: 1, height: 3, depth: 1 },
-      { width: 1, height: 1, depth: 3 },
-    ]) {
+    for (const size of [gridSize(3, 1, 1), gridSize(1, 3, 1), gridSize(1, 1, 3)]) {
       const b = createReactiveMaterialBlock3D(r, size, MAT.STONE);
       const edited = editReactiveMaterialBlock3D(r, b, [
         { x: 0, y: 0, z: 0, kind: 'energy', energyQ: 25600 },
       ]).block;
       const out = advance(r, state(r, edited));
       expect(out.state.block.energyQ).toEqual([24400, 6249, 5191]);
+      recordComparison(`inputs-heat-${size.width}-${size.height}`, out);
       expect(out.report.changedCells).toEqual([0, 1, 2]);
       expect(out.report.energy.afterQ).toBe(out.report.energy.beforeQ);
     }
   });
   test('a small odd rectangular chamber conserves energy for eight local cycles', () => {
-    const b = createReactiveMaterialBlock3D(r, { width: 5, height: 5, depth: 5 });
+    const b = createReactiveMaterialBlock3D(r, cube(5));
     let s = state(
       r,
       editReactiveMaterialBlock3D(r, b, [
@@ -251,10 +252,7 @@ describe('complete local-cycle publication and continuation', () => {
     const c = r.toCatalog();
     c.materialIds = [MAT.AIR];
     const minimal = await createReactiveMaterialRegistry3D(c);
-    const s = state(
-      minimal,
-      createReactiveMaterialBlock3D(minimal, { width: 1, height: 1, depth: 1 }),
-    );
+    const s = state(minimal, createReactiveMaterialBlock3D(minimal, cube(1)));
     const out = advance(minimal, s);
     expect(out.state.block).toEqual(s.block);
     expect(out.report.changedCells).toEqual([]);

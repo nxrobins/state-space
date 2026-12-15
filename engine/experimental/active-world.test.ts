@@ -24,6 +24,30 @@ describe('M4 active world contract', () => {
     expect(() => m4.restore(m3.snapshot())).toThrow();
     expect(() => m3.restore(m4.snapshot())).toThrow();
   });
+  it('keeps chunk limits, order and region coordinates distinct from storage layout', () => {
+    const shape = { width: 16, height: 8, depth: 8 };
+    const fine = { ...shape, chunkSize: 2 };
+    expect(() => createStateSpaceActiveWorld3D(fine)).toThrow(/chunk size/);
+    expect(() => createStateSpaceWorld3D(fine)).toThrow(/64 chunks/);
+    const wide = { width: 32, height: 32, depth: 32, chunkSize: 4 };
+    expect(() => createStateSpaceWorld3D(wide)).toThrow(/64 chunks/);
+    expect(createStateSpaceActiveWorld3D(wide).snapshot().chunks).toHaveLength(512);
+    const options = { ...shape, chunkSize: 4 };
+    for (const world of [
+      createStateSpaceWorld3D(options),
+      createStateSpaceActiveWorld3D(options),
+    ]) {
+      const region = { origin: [3, 3, 3], size: [2, 2, 2] };
+      const cells = world.step(0, { region, edits: [{ x: 4, y: 3, z: 4, material: MAT.WATER }] });
+      const save = world.snapshot();
+      expect(save.chunks[9].origin).toEqual([4, 0, 4]);
+      expect(cells?.grid[5]).toEqual(save.chunks[9].packedCells[12]);
+      expect(cells?.grid[5]).not.toEqual(cells?.grid[0]);
+      [save.chunks[0], save.chunks[1]] = [save.chunks[1], save.chunks[0]];
+      expect(() => world.restore(save)).toThrow(/noncanonical/);
+      expect(world.queryRegion(region)).toEqual(cells);
+    }
+  });
   it('retains exact material law and repartitioned restart', () => {
     const options = { width: 16, height: 16, depth: 16, chunkSize: 8 },
       a = createStateSpaceActiveWorld3D(options),

@@ -69,7 +69,7 @@ export function bodyVector3D(value: readonly number[], min: number, max: number)
 function speed(value: readonly number[]): Vector {
   return bodyVector3D(value, -BODY_LIMITS_3D.velocityQ, BODY_LIMITS_3D.velocityQ);
 }
-function bodyBox(body: Pick<KinematicBody3D, 'minQ' | 'sizeQ'>) {
+export function bodyBox(body: Pick<KinematicBody3D, 'minQ' | 'sizeQ'>) {
   return {
     minQ: [...body.minQ] as Vector,
     maxQ: body.minQ.map((v, axis) =>
@@ -81,8 +81,11 @@ function bodyBox(body: Pick<KinematicBody3D, 'minQ' | 'sizeQ'>) {
     ) as Vector,
   };
 }
-export function readKinematicBody3D(value: KinematicBody3D): KinematicBody3D {
-  if (typeof value.grounded !== 'boolean') throw Error('Invalid grounded body state.');
+export function readKinematicBody3D(
+  value: KinematicBody3D,
+  groundedError = 'Invalid grounded body state.',
+): KinematicBody3D {
+  if (typeof value.grounded !== 'boolean') throw Error(groundedError);
   const body = {
     step: bodyInteger3D(value.step, 0, Number.MAX_SAFE_INTEGER),
     minQ: bodyVector3D(value.minQ, -GEOMETRY_LIMITS_3D.coordinateQ, GEOMETRY_LIMITS_3D.coordinateQ),

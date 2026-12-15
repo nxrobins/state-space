@@ -1,4 +1,4 @@
-import { assertRecordFields } from '../../portable-data.js';
+import { assertRecordFields, denseArrayReader } from '../../portable-data.js';
 /** Shared fixed-point queries over already validated, privately owned cells. */
 import { PHASE, PHASE_SHIFT } from '../../generated/materials.js';
 
@@ -75,22 +75,10 @@ const ZERO = { n: 0, d: 1 },
 function fields(value: object, required: string[], optional: string[] = []): void {
   assertRecordFields(value, required, optional, 'Invalid geometry query fields.');
 }
-function dense<T>(value: readonly T[], max: number): T[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > max ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Invalid geometry array.');
-  const copy: T[] = [];
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable)
-      throw Error('Geometry arrays must contain dense data.');
-    copy.push(d.value);
-  }
-  return copy;
-}
+const dense = denseArrayReader(
+  'Invalid geometry array.',
+  'Geometry arrays must contain dense data.',
+);
 function vector(value: GeometryVector3D): V {
   const copy = dense(value, 3);
   if (

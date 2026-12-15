@@ -12,7 +12,6 @@ import {
   type CardId,
   type CoreAxisId,
   type MapId,
-  type RelicId,
 } from '../game/content';
 import {
   GameModel,
@@ -37,6 +36,9 @@ import {
   inspectTower,
   rewardLabel,
   selectedCard,
+  type AxisKeystoneDef,
+  type AxisMasteryDef,
+  type AxisResonanceDef,
   type AppSnapshot,
   type RunState,
 } from '../game/simulation';
@@ -144,43 +146,14 @@ function renderAxisDirectives(run: RunState): string {
     .join('');
 }
 
-function renderAxisMasteries(run: RunState): string {
-  if (run.axisMasteries.length === 0) {
-    return '<p class="empty">Complete directives to draft axis mastery branches.</p>';
-  }
+function renderAxisBonuses(bonuses: (AxisMasteryDef | AxisKeystoneDef | AxisResonanceDef)[], empty: string): string {
+  if (bonuses.length === 0) return `<p class="empty">${empty}</p>`;
 
-  return run.axisMasteries
-    .map((masteryId) => {
-      const mastery = AXIS_MASTERY_DEFS[masteryId];
-      return `<li><span class="pip axis"></span><strong>${escapeHtml(mastery.name)}</strong><small>${escapeHtml(CORE_AXIS_DEFS[mastery.axis].name)} / ${escapeHtml(mastery.description)}</small></li>`;
-    })
-    .join('');
-}
-
-function renderAxisKeystones(run: RunState): string {
-  if (run.axisKeystones.length === 0) {
-    return '<p class="empty">Reach axis breakthrough tier 2 to draft keystone branches.</p>';
-  }
-
-  return run.axisKeystones
-    .map((keystoneId) => {
-      const keystone = AXIS_KEYSTONE_DEFS[keystoneId];
-      return `<li><span class="pip axis"></span><strong>${escapeHtml(keystone.name)}</strong><small>${escapeHtml(CORE_AXIS_DEFS[keystone.axis].name)} / ${escapeHtml(keystone.description)}</small></li>`;
-    })
-    .join('');
-}
-
-function renderAxisResonances(run: RunState): string {
-  const resonances = activeAxisResonances(run);
-  if (resonances.length === 0) {
-    return '<p class="empty">Pair two breakthrough tier 2 axes to unlock cross-axis resonance.</p>';
-  }
-
-  return resonances
-    .map((resonance) => {
-      const [firstAxis, secondAxis] = resonance.axes;
-      const axisLabel = `${CORE_AXIS_DEFS[firstAxis].name} + ${CORE_AXIS_DEFS[secondAxis].name}`;
-      return `<li><span class="pip axis"></span><strong>${escapeHtml(resonance.name)}</strong><small>${escapeHtml(axisLabel)} / ${escapeHtml(resonance.description)}</small></li>`;
+  return bonuses
+    .map((bonus) => {
+      const axes = 'axes' in bonus ? bonus.axes : [bonus.axis];
+      const label = axes.map((axis) => CORE_AXIS_DEFS[axis].name).join(' + ');
+      return `<li><span class="pip axis"></span><strong>${escapeHtml(bonus.name)}</strong><small>${escapeHtml(label)} / ${escapeHtml(bonus.description)}</small></li>`;
     })
     .join('');
 }
@@ -622,15 +595,24 @@ function renderRun(snapshot: AppSnapshot): string {
       </section>
       <section>
         <h2>Axis Masteries</h2>
-        <ul class="mini-list">${renderAxisMasteries(run)}</ul>
+        <ul class="mini-list">${renderAxisBonuses(
+          run.axisMasteries.map((id) => AXIS_MASTERY_DEFS[id]),
+          'Complete directives to draft axis mastery branches.',
+        )}</ul>
       </section>
       <section>
         <h2>Axis Keystones</h2>
-        <ul class="mini-list">${renderAxisKeystones(run)}</ul>
+        <ul class="mini-list">${renderAxisBonuses(
+          run.axisKeystones.map((id) => AXIS_KEYSTONE_DEFS[id]),
+          'Reach axis breakthrough tier 2 to draft keystone branches.',
+        )}</ul>
       </section>
       <section>
         <h2>Axis Resonance</h2>
-        <ul class="mini-list">${renderAxisResonances(run)}</ul>
+        <ul class="mini-list">${renderAxisBonuses(
+          activeAxisResonances(run),
+          'Pair two breakthrough tier 2 axes to unlock cross-axis resonance.',
+        )}</ul>
       </section>
       <section>
         <h2>Field Log</h2>

@@ -1,5 +1,6 @@
 /** Opt-in, derived movement chronology. It never becomes a physical coordinate. */
 import { volumeSchedule, type VolumePass } from '../3d-core.js';
+import { assertRecordFields, denseArrayReader } from '../../portable-data.js';
 import {
   motionEntryLimit3D,
   readMotionTraceDomain3D,
@@ -48,41 +49,17 @@ function fields(
   required: readonly string[],
   optional: readonly string[] = [],
 ): void {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) ||
-    required.some((k) => !Object.hasOwn(value, k)) ||
-    Reflect.ownKeys(value).some(
-      (k) => typeof k !== 'string' || ![...required, ...optional].includes(k),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid motion path fields.');
+  assertRecordFields(value, required, optional, 'Invalid motion path fields.', 'legacy-plain');
 }
 function integer(value: number, min: number, max: number): number {
   if (!Number.isSafeInteger(value) || value < min || value > max)
     throw Error('Invalid motion path integer.');
   return value === 0 ? 0 : value;
 }
-function dense<T>(value: readonly T[], maximum: number): T[] {
-  if (
-    !Array.isArray(value) ||
-    value.length > maximum ||
-    Reflect.ownKeys(value).length !== value.length + 1
-  )
-    throw Error('Motion path array exceeds its bounded budget.');
-  const result: T[] = [];
-  for (let i = 0; i < value.length; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable) throw Error('Motion paths require dense data.');
-    result.push(d.value);
-  }
-  return result;
-}
+const dense = denseArrayReader(
+  'Motion path array exceeds its bounded budget.',
+  'Motion paths require dense data.',
+);
 export function motionPathLimits3D(options: MotionPathOptions3D = {}): {
   motionLimit: number;
   pathLimit: number;

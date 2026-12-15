@@ -1,3 +1,7 @@
+import { expectRollback } from '../../test-support/transaction-checks.js';
+import { beginBranch } from '../../test-support/tactical-fixtures.js';
+import { inertDriver, pausedTick } from '../../test-support/tactical-driver.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import {
@@ -57,35 +61,31 @@ function previewState<T extends TacticalValue>(value: TacticalPreview3D<T>) {
   return state;
 }
 function mock(
-  policy: TacticalSessionPolicy3D<Game> = {},
   overrides: {
+    policy?: TacticalSessionPolicy3D<Game>;
     step?: (s: StructuralSnapshot3D, count: number) => void | Promise<void>;
     close?: () => void;
   } = {},
 ) {
+  const { policy = {} } = overrides;
   const steps = vi.fn(),
     closed = vi.fn(),
     made = vi.fn();
   const factory: TacticalSimulationFactory3D = (snapshot) => {
     made();
-    let state = structuredClone(snapshot),
-      count = 0;
-    return {
-      load(snapshot) {
-        state = structuredClone(snapshot);
-      },
-      async step() {
+    let count = 0;
+    return inertDriver(snapshot, {
+      async step(state) {
         steps();
         count++;
         if (overrides.step) await overrides.step(state, count);
         else state.tick++;
       },
-      snapshot: () => state,
       close() {
         closed();
         overrides.close?.();
       },
-    };
+    });
   };
   return {
     session: createTacticalSessionCore3D(initial(), factory, policy, async () => {}),
@@ -94,21 +94,10 @@ function mock(
     made,
   };
 }
-function deferred() {
-  let resolve!: () => void;
-  return {
-    promise: new Promise<void>((done) => {
-      resolve = done;
-    }),
-    resolve: () => resolve(),
-  };
-}
 
 describe('tactical transactions: real edits and inert advancement only', () => {
   test('translation, actors, resources, AP and history publish together after a zero-horizon preview', async () => {
-    const session = createTacticalSession3D(initial(), rule),
-      before = session.snapshot();
-    const branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial(), rule), 0);
     branch.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
     const game = branch.inspect().game;
     game.ap--;
@@ -136,9 +125,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
 
   test('accounting survives snapshot branches and records exact edit deltas', () => {
     expect(() => createTacticalSession3D({ ...initial(), accounting: null } as never)).toThrow();
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot();
-    const branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.edit([{ kind: 'energy', x: 1, y: 1, z: 1, energyQ: before.terrain.energyQ[21] + 7 }]);
     const result = session.commit(branch);
     expect(result.snapshot.accounting.initialQ).toBe(before.accounting.initialQ);
@@ -149,9 +136,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('late invalid edit makes the entire branch terminal without committing earlier work', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot();
-    const branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     branch.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
     branch.setGame({ ...before.game, ap: 0, resource: 2 });
     expect(() =>
@@ -161,14 +146,11 @@ describe('tactical transactions: real edits and inert advancement only', () => {
       ]),
     ).toThrow();
     expect(branch.status).toBe('failed');
-    expect(() => session.commit(branch)).toThrow(/failed/);
-    expect(session.snapshot()).toEqual(before);
+    expectRollback(session, before, () => session.commit(branch), /failed/);
   });
 
   test('invalid final game policy rejects both terrain and game publication', () => {
-    const session = createTacticalSession3D(initial(), rule),
-      before = session.snapshot();
-    const branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial(), rule), 0);
     branch.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
     branch.setGame({ ...before.game, ap: -1 });
     expect(() => session.commit(branch)).toThrow(/policy/);
@@ -203,9 +185,8 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('restore preserves accounting and advances revision instead of resurrecting old tokens', () => {
-    const session = createTacticalSession3D(initial()),
-      saved = session.snapshot(),
-      old = session.branch({ horizonTicks: 0 });
+    const session = createTacticalSession3D(initial());
+    const { before: saved, branch: old } = beginBranch(session, 0);
     const update = session.branch({ horizonTicks: 0 });
     update.setGame({ ...saved.game, ap: 1 });
     session.commit(update);
@@ -218,9 +199,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('malformed restore never changes live state or invalidates a usable branch', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     const invalid = [
       null,
       { ...before, worldId: 'another-world' },
@@ -235,8 +214,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
       { ...before, accounting: { ...before.accounting, initialQ: '01' } },
     ];
     for (const saved of invalid) {
-      expect(() => session.restore(saved as never)).toThrow();
-      expect(session.snapshot()).toEqual(before);
+      expectRollback(session, before, () => session.restore(saved as never));
       expect(branch.status).toBe('ready');
     }
     session.commit(branch);
@@ -264,9 +242,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('malformed game update closes its branch and preserves the live game', () => {
-    const session = createTacticalSession3D(initial()),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 0 });
+    const { session, before, branch } = beginBranch(createTacticalSession3D(initial()), 0);
     expect(() => branch.setGame({ ...before.game, rng: NaN })).toThrow();
     expect(branch.status).toBe('failed');
     expect(session.snapshot()).toEqual(before);
@@ -301,9 +277,8 @@ describe('tactical transactions: real edits and inert advancement only', () => {
         return { ...game, turn: game.turn + 1, rng: game.rng + tick };
       },
     );
-    const { session, steps, closed } = mock({ reduceTick: reducer }),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 3 });
+    const { session, steps, closed } = mock({ policy: { reduceTick: reducer } });
+    const { before, branch } = beginBranch(session, 3);
     expect(() => session.commit(branch)).toThrow(/incomplete/);
     await branch.advance(2);
     expect(branch.inspect().terrain.tick).toBe(2);
@@ -311,6 +286,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
     expect(() => session.commit(branch)).toThrow(/incomplete/);
     await branch.advance(1);
     const result = session.commit(branch);
+    recordComparison('driver-publish', [result.snapshot, result.receipt]);
     expect(result.snapshot.game).toMatchObject({ turn: 3, rng: 13 });
     expect(result.snapshot.accounting).toEqual(before.accounting);
     expect(result.snapshot.terrain.energyQ).toEqual(before.terrain.energyQ);
@@ -320,9 +296,8 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('inspection identifies its horizon and cannot be mistaken for a committed save', async () => {
-    const { session } = mock(),
-      before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 2 });
+    const { session } = mock();
+    const { before, branch } = beginBranch(session, 2);
     await branch.advance(1);
     const preview = branch.inspect();
     expect(preview.preview).toEqual({
@@ -339,36 +314,27 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('a later simulation failure cannot commit earlier complete ticks', async () => {
-    const { session, closed } = mock(
-      {},
-      {
-        step: (s, count) => {
-          if (count === 2) throw Error('mock solve failure');
-          s.tick++;
-        },
+    const { session, closed } = mock({
+      step: (s, count) => {
+        if (count === 2) throw Error('mock solve failure');
+        s.tick++;
       },
-    );
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 3 });
+    });
+    const { before, branch } = beginBranch(session, 3);
     branch.setGame({ ...before.game, ap: 1 });
     await expect(branch.advance(3)).rejects.toThrow(/mock solve/);
     expect(branch.status).toBe('failed');
-    expect(() => session.commit(branch)).toThrow(/failed/);
-    expect(session.snapshot()).toEqual(before);
+    expectRollback(session, before, () => session.commit(branch), /failed/);
     expect(closed).toHaveBeenCalledOnce();
   });
 
   test('cleanup failure prevents branch publication even after successful work', async () => {
-    const { session, closed } = mock(
-      {},
-      {
-        close: () => {
-          throw Error('mock cleanup failure');
-        },
+    const { session, closed } = mock({
+      close: () => {
+        throw Error('mock cleanup failure');
       },
-    );
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 1 });
+    });
+    const { before, branch } = beginBranch(session, 1);
     await expect(branch.advance(1)).rejects.toThrow(/cleanup/);
     expect(branch.status).toBe('failed');
     expect(session.snapshot()).toEqual(before);
@@ -378,19 +344,15 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   test.each(['tick', 'energy', 'rules'] as const)(
     'invalid mock driver %s output rejects without publication',
     async (problem) => {
-      const { session, closed } = mock(
-        {},
-        {
-          step: (s) => {
-            s.tick++;
-            if (problem === 'tick') s.tick++;
-            if (problem === 'energy') s.energyQ[0]++;
-            if (problem === 'rules') s.rulesVersion = 'unknown';
-          },
+      const { session, closed } = mock({
+        step: (s) => {
+          s.tick++;
+          if (problem === 'tick') s.tick++;
+          if (problem === 'energy') s.energyQ[0]++;
+          if (problem === 'rules') s.rulesVersion = 'unknown';
         },
-      );
-      const before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 1 });
+      });
+      const { before, branch } = beginBranch(session, 1);
       await expect(branch.advance(1)).rejects.toThrow();
       expect(branch.status).toBe('failed');
       expect(session.snapshot()).toEqual(before);
@@ -405,9 +367,8 @@ describe('tactical transactions: real edits and inert advancement only', () => {
       },
       (() => Promise.reject(Error('async policy'))) as never,
     ]) {
-      const { session, closed } = mock({ reduceTick }),
-        before = session.snapshot(),
-        branch = session.branch({ horizonTicks: 1 });
+      const { session, closed } = mock({ policy: { reduceTick } });
+      const { before, branch } = beginBranch(session, 1);
       await expect(branch.advance(1)).rejects.toThrow();
       expect(branch.status).toBe('failed');
       expect(session.snapshot()).toEqual(before);
@@ -416,30 +377,19 @@ describe('tactical transactions: real edits and inert advancement only', () => {
   });
 
   test('cancellation during in-flight work waits for its safe boundary and cleans once', async () => {
-    const entered = deferred(),
-      release = deferred();
-    const { session, steps, closed } = mock(
-      {},
-      {
-        step: async (s) => {
-          entered.resolve();
-          await release.promise;
-          s.tick++;
-        },
-      },
-    );
-    const before = session.snapshot(),
-      branch = session.branch({ horizonTicks: 2 }),
+    const pause = pausedTick();
+    const { session, steps, closed } = mock({ step: pause.step });
+    const { before, branch } = beginBranch(session, 2),
       other = session.branch({ horizonTicks: 1 });
     const running = branch.advance(2);
-    await entered.promise;
+    await pause.entered;
     expect(branch.status).toBe('running');
     expect(() => branch.inspect()).toThrow(/in flight/);
     branch.discard();
     expect(branch.status).toBe('discarded');
     expect(closed).not.toHaveBeenCalled();
     await expect(other.advance(1)).rejects.toThrow(/already in flight/);
-    release.resolve();
+    pause.release();
     await expect(running).rejects.toThrow(/discarded/);
     expect(steps).toHaveBeenCalledOnce();
     expect(closed).toHaveBeenCalledOnce();
@@ -455,33 +405,22 @@ describe('tactical transactions: real edits and inert advancement only', () => {
       before = session.snapshot();
     await expect(branch.advance(1, { signal: controller.signal })).rejects.toThrow(/discarded/);
     expect(made).not.toHaveBeenCalled();
-    expect(() => session.commit(branch)).toThrow(/discarded/);
-    expect(session.snapshot()).toEqual(before);
+    expectRollback(session, before, () => session.commit(branch), /discarded/);
   });
 
   test('an external commit supersedes pending work without overwriting the newer state', async () => {
-    const entered = deferred(),
-      release = deferred();
-    const { session, closed } = mock(
-      {},
-      {
-        step: async (s) => {
-          entered.resolve();
-          await release.promise;
-          s.tick++;
-        },
-      },
-    );
+    const pause = pausedTick();
+    const { session, closed } = mock({ step: pause.step });
     const branch = session.branch({ horizonTicks: 1 }),
       other = session.branch({ horizonTicks: 0 });
     const running = branch.advance(1);
-    await entered.promise;
+    await pause.entered;
     const game = other.inspect().game;
     game.ap = 0;
     other.setGame(game);
     const newer = session.commit(other);
     expect(branch.status).toBe('stale');
-    release.resolve();
+    pause.release();
     await expect(running).rejects.toThrow(/stale/);
     expect(session.snapshot()).toEqual(newer.snapshot);
     expect(closed).toHaveBeenCalledOnce();
@@ -521,7 +460,7 @@ describe('tactical transactions: real edits and inert advancement only', () => {
     const policy: TacticalSessionPolicy3D<Game> = {
       reduceTick: ({ game }) => ({ ...game, turn: game.turn + 1 }),
     };
-    const { session } = mock(policy);
+    const { session } = mock({ policy });
     policy.reduceTick = ({ game }) => ({ ...game, turn: 999 });
     const branch = session.branch({ horizonTicks: 1 });
     await branch.advance(1);

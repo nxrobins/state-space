@@ -1,4 +1,8 @@
+import { expectRollback } from '../../test-support/transaction-checks.js';
+import { emptySupport } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { liftAndTurn, outAndBack, twoStepsX } from '../../test-support/translation-routes.js';
 /** Edit-only regressions. All real material steps and support solves are trapped. */
 import { describe, expect, test, vi } from 'vitest';
 import { MAT, ENERGY_SCALE } from '../3d.js';
@@ -6,9 +10,11 @@ import * as mechanics from '../structural-mechanics.js';
 import * as interventions from '../interventions.js';
 import * as paths from './translation-paths.js';
 import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+  beginBranch,
+  structuralCube,
+  tacticalInput,
+} from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
   createTacticalSessionCore3D,
@@ -21,35 +27,25 @@ import type {
   TacticalSessionPolicy3D,
   TacticalBranch3D,
 } from '../tactical/tactical-session-view.js';
-import type { SupportObserver3D } from './change-reports.js';
 
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
-const world = () => new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
 const index = ([x, y, z]: CellCoordinate3D) => x + 8 * (y + 8 * z);
 const request: TranslationRequest3D = { cells: [[3, 3, 3]], path: [[1, 0, 0]] };
 const translate = paths.translateStructuralRegionWithPaths3D;
 const originalTranslate = interventions.translateStructuralRegion3D;
 type Game = { ap: number; position: number };
 function seed() {
-  const w = world();
+  const w = structuralCube(8);
   w.setCell(3, 3, 3, MAT.STONE, 150);
   w.setIntegrity(3, 3, 3, 73);
   return w.snapshot();
 }
 function initial(terrain = seed()) {
-  return {
-    worldId: 'translation-world',
-    gameRulesVersion: 'translation-game-1',
-    terrain,
-    game: { ap: 2, position: index([3, 3, 3]) },
-  };
+  return tacticalInput('translation-world', 'translation-game-1', terrain, {
+    ap: 2,
+    position: index([3, 3, 3]),
+  });
 }
-const emptySupport: SupportObserver3D = (s) => ({
-  distances: new Int32Array(s.packedCells.length).fill(-1),
-  loads: new Uint32Array(s.packedCells.length),
-  capacities: new Uint32Array(s.packedCells.length),
-  reactions: new Uint32Array(s.packedCells.length),
-});
 function fixture(policy: TacticalSessionPolicy3D<Game> = {}, terrain = seed()) {
   const factory = vi.fn<TacticalSimulationFactory3D>(() => {
     throw Error('Zero-horizon fixture must not create a simulation driver.');
@@ -85,7 +81,7 @@ describe('canonical translation receipt expansion', () => {
           delta: [number, number, number] = [0, 0, 0];
         b[axis]++;
         delta[axis] = sign;
-        const w = world();
+        const w = structuralCube(8);
         w.setCell(...a, MAT.STONE, 100);
         w.setCell(...b, MAT.GLASS, 120);
         w.setIntegrity(...a, 71);
@@ -112,7 +108,7 @@ describe('canonical translation receipt expansion', () => {
       }
   });
   test('run terminal occupants relocate to the head without invented transit through the slab', () => {
-    const w = world();
+    const w = structuralCube(8);
     for (const x of [2, 3, 4]) w.setCell(x, 3, 3, MAT.STONE);
     w.setEnergy(5, 3, 3, 75 * ENERGY_SCALE);
     const r = exact(w.snapshot(), {
@@ -134,7 +130,7 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.energyQ[index([2, 3, 3])]).toBe(75 * ENERGY_SCALE);
   });
   test('direction changes retain original identities and deterministic source order', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(2, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.GLASS);
     const req: TranslationRequest3D = {
@@ -142,11 +138,7 @@ describe('canonical translation receipt expansion', () => {
           [4, 3, 3],
           [2, 3, 3],
         ],
-        path: [
-          [1, 0, 0],
-          [0, -1, 0],
-          [0, 0, 1],
-        ],
+        path: liftAndTurn(),
       },
       r = exact(w.snapshot(), req);
     expect(translate(w.snapshot(), { ...req, cells: [...req.cells].reverse() })).toEqual(r);
@@ -160,10 +152,7 @@ describe('canonical translation receipt expansion', () => {
     const before = seed(),
       r = exact(before, {
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       });
     expect(r.snapshot).toEqual(before);
     expect(r.receipt.editedCells).toHaveLength(0);
@@ -178,17 +167,14 @@ describe('canonical translation receipt expansion', () => {
   });
   test('displaced sand water and steam preserve original energy across successive exchanges', () => {
     for (const material of [MAT.SAND, MAT.WATER, MAT.STEAM]) {
-      const w = world();
+      const w = structuralCube(8);
       w.setCell(3, 3, 3, MAT.STONE, 150);
       w.setCell(4, 3, 3, material, 90);
       w.setCell(5, 3, 3, material, 40);
       const before = w.snapshot(),
         r = exact(before, {
           ...request,
-          path: [
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
+          path: twoStepsX(),
           displacement: 'mobile',
         });
       expect(at(r.snapshot, index([3, 3, 3]))).toEqual(at(before, index([4, 3, 3])));
@@ -202,7 +188,7 @@ describe('canonical translation receipt expansion', () => {
     }
   });
   test('explicit cuts and pin releases preserve damage and external anchors without welding', () => {
-    const w = world();
+    const w = structuralCube(8);
     for (const x of [2, 3, 4]) {
       w.setCell(x, 3, 3, MAT.STONE);
       w.setIntegrity(x, 3, 3, 61);
@@ -221,7 +207,7 @@ describe('canonical translation receipt expansion', () => {
     expect(r.snapshot.structure[index([2, 3, 3])]).toBe(61 | mechanics.ANCHOR_3D);
   });
   test('late obstruction or boundary failure leaves every input coordinate untouched', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(5, 3, 3, MAT.STONE);
     for (const [before, req] of [
@@ -229,10 +215,7 @@ describe('canonical translation receipt expansion', () => {
         w.snapshot(),
         {
           ...request,
-          path: [
-            [1, 0, 0],
-            [1, 0, 0],
-          ],
+          path: twoStepsX(),
         },
       ],
       [seed(), { ...request, path: Array(5).fill([0, -1, 0]) }],
@@ -259,10 +242,7 @@ describe('canonical translation receipt expansion', () => {
   test('late overflow clears the whole path prefix while retaining complete counts and state', () => {
     const req: TranslationRequest3D = {
         ...request,
-        path: [
-          [1, 0, 0],
-          [-1, 0, 0],
-        ],
+        path: outAndBack(),
       },
       complete = translate(seed(), req, { maxEntries: 7 }),
       overflow = translate(seed(), req, { maxEntries: 6 });
@@ -419,8 +399,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     policy.reduceTranslation = vi.fn(() => {
       throw Error('Replacement must not run.');
     });
-    const before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { before, branch: b } = beginBranch(s, 0);
     b.translate(request);
     expect(s.snapshot()).toEqual(before);
     const saved = s.commit(b).snapshot;
@@ -451,7 +430,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(b).snapshot.game.ap).toBe(1);
   });
   test('a throwing reducer leaves all live domains holds game and accounting intact', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE, 150);
     w.setCell(1, 1, 1, MAT.STONE);
     const source = {
@@ -480,24 +459,23 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(b.status).toBe('failed');
     expect(s.snapshot()).toEqual(saved);
     expect(() => b.journal()).toThrow(/failed/);
+    recordComparison('driver-failed-translation', [b.status, s.snapshot()]);
   });
   test('asynchronous reducers fail without publishing and their rejected promise is observed', async () => {
     const { s } = fixture({
-        reduceTranslation: (async () => {
-          throw Error('asynchronous failure');
-        }) as never,
-      }),
-      saved = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: (async () => {
+        throw Error('asynchronous failure');
+      }) as never,
+    });
+    const { before: saved, branch: b } = beginBranch(s, 0);
     expect(() => b.translate(request)).toThrow(/synchronous/);
     await Promise.resolve();
     expect(s.snapshot()).toEqual(saved);
     expect(b.status).toBe('failed');
   });
   test('nonportable reducer output fails before branch publication', () => {
-    const { s } = fixture({ reduceTranslation: () => ({ ap: NaN, position: 0 }) }),
-      saved = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { s } = fixture({ reduceTranslation: () => ({ ap: NaN, position: 0 }) });
+    const { before: saved, branch: b } = beginBranch(s, 0);
     expect(() => b.translate(request)).toThrow(/finite/);
     expect(b.status).toBe('failed');
     expect(s.snapshot()).toEqual(saved);
@@ -506,38 +484,34 @@ describe('atomic translation game reduction and boundary observations', () => {
     for (const kind of ['edit', 'commit', 'restore', 'branch']) {
       let intervene!: () => void;
       const { s } = fixture({
-          reduceTranslation: ({ game }) => {
-            intervene();
-            return game;
-          },
-        }),
-        saved = s.snapshot(),
-        b = s.branch({ horizonTicks: 0 });
+        reduceTranslation: ({ game }) => {
+          intervene();
+          return game;
+        },
+      });
+      const { before: saved, branch: b } = beginBranch(s, 0);
       intervene = () => {
         if (kind === 'edit') b.setGame({ ap: 0, position: 0 });
         else if (kind === 'commit') s.commit(b);
         else if (kind === 'restore') s.restore(saved);
         else s.branch({ horizonTicks: 0 });
       };
-      expect(() => b.translate(request)).toThrow(/in progress/);
-      expect(s.snapshot()).toEqual(saved);
+      expectRollback(s, saved, () => b.translate(request), /in progress/);
       expect(b.status).toBe('failed');
     }
   });
   test('commit validation can reject the combined candidate without partial publication', () => {
     const { s } = fixture({
-        reduceTranslation: ({ game }) => ({ ...game, ap: -1 }),
-        validateGame: ({ game }) => game.ap >= 0,
-      }),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: ({ game }) => ({ ...game, ap: -1 }),
+      validateGame: ({ game }) => game.ap >= 0,
+    });
+    const { before, branch: b } = beginBranch(s, 0);
     b.translate(request);
-    expect(() => s.commit(b)).toThrow(/rejected/);
-    expect(s.snapshot()).toEqual(before);
+    expectRollback(s, before, () => s.commit(b), /rejected/);
     expect(b.status).toBe('failed');
   });
   test('invalid and obstructed requests never invoke game policy', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(4, 3, 3, MAT.STONE);
     const reducer = vi.fn(({ game }: { game: Game }) => game),
@@ -555,20 +529,18 @@ describe('atomic translation game reduction and boundary observations', () => {
   });
   test('overflow reaches policy explicitly and can reject the whole action', () => {
     const { s } = fixture({
-        reduceTranslation: ({ game, movement }) => {
-          if (movement().requiresReexecution) throw Error('Actor paths incomplete');
-          return game;
-        },
-      }),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+      reduceTranslation: ({ game, movement }) => {
+        if (movement().requiresReexecution) throw Error('Actor paths incomplete');
+        return game;
+      },
+    });
+    const { before, branch: b } = beginBranch(s, 0);
     expect(() => b.translateWithMotion(request, { maxEntries: 0 })).toThrow(/incomplete/);
     expect(s.snapshot()).toEqual(before);
   });
   test('selected holds require explicit release even with translation anchor release', () => {
-    const { s } = fixture(),
-      before = s.snapshot(),
-      b = s.branch({ horizonTicks: 0 });
+    const { s } = fixture();
+    const { before, branch: b } = beginBranch(s, 0);
     b.hold({ id: 'lift', cells: [[3, 3, 3]], expiresAtTick: 2 });
     expect(() => b.translateWithMotion({ ...request, anchors: 'release' })).toThrow(/Release held/);
     expect(s.snapshot()).toEqual(before);
@@ -579,7 +551,7 @@ describe('atomic translation game reduction and boundary observations', () => {
     expect(s.commit(c).snapshot.holds).toEqual([]);
   });
   test('other held cells remain canonical and path observations bind to their exact geometry', () => {
-    const w = world();
+    const w = structuralCube(8);
     w.setCell(3, 3, 3, MAT.STONE);
     w.setCell(1, 1, 1, MAT.STONE);
     const { s } = fixture({}, w.snapshot()),

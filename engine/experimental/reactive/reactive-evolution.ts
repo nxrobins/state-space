@@ -4,11 +4,11 @@ import {
   reactiveEnergyTotalQ3D,
   type ReactiveMaterialBlock3D,
 } from './reactive-block.js';
+import { startReactiveJob3D } from './reactive-job.js';
 import {
   reactiveFields3D,
   reactiveInteger3D,
   reactiveRegistrySource3D,
-  cloneReactiveData3D,
   type ReactiveMaterialRegistry3D,
 } from './reactive-registry.js';
 import {
@@ -108,154 +108,118 @@ function evolutionJob(
   const schedule = reactiveMovementSchedule3D(tick),
     cold = reactiveRegistrySource3D(registry).cold,
     initialQ = reactiveEnergyTotalQ3D(owned.block.energyQ);
-  let before: ReactiveMaterialBlock3D | null = owned.block,
-    current: ReactiveMaterialBlock3D | null = owned.block,
+  const before = owned.block;
+  let current = before,
     classes: ReactiveMovementClasses3D | undefined,
     // The first moving pass copies the block once; later passes swap that private copy in place.
     working = false;
-  let origins: Int32Array | null = new Int32Array(owned.block.packedCells.length);
+  const origins = new Int32Array(before.packedCells.length);
   for (let i = 0; i < origins.length; i++) origins[i] = i;
-  let touched: Uint8Array | null = new Uint8Array(origins.length),
-    touchedOrigins: Uint8Array | null = new Uint8Array(origins.length);
+  const touched = new Uint8Array(origins.length),
+    touchedOrigins = new Uint8Array(origins.length);
   let reaction: ReactionStage | null = null,
-    result: ReactiveEvolutionResult3D | null = null;
-  let completedPasses = 0,
-    swapCount = 0,
-    status: ReactiveEvolutionProgress3D['status'] = 'running';
-  const progress = (): ReactiveEvolutionProgress3D => ({
-    status,
-    completedPasses,
+    swapCount = 0;
+  const progress: ReactiveEvolutionProgress3D = {
+    status: 'running',
+    completedPasses: 0,
     totalPasses: 28,
-  });
-  const release = () => {
-    before = current = null;
-    classes = undefined;
-    origins = null;
-    touched = touchedOrigins = null;
-    reaction = null;
   };
   const swapped = (a: number, b: number) => {
-    const first = origins![a],
-      second = origins![b];
-    origins![a] = second;
-    origins![b] = first;
-    touched![a] = touched![b] = 1;
-    touchedOrigins![first] = touchedOrigins![second] = 1;
+    const first = origins[a],
+      second = origins[b];
+    origins[a] = second;
+    origins[b] = first;
+    touched[a] = touched[b] = 1;
+    touchedOrigins[first] = touchedOrigins[second] = 1;
     swapCount++;
-    observer?.swap(completedPasses, a, b);
+    observer?.swap(progress.completedPasses, a, b);
   };
-  const job: ReactiveEvolutionJob3D = Object.freeze({
-    progress,
-    advance() {
-      if (status !== 'running' || !current || !before || !origins || !touched || !touchedOrigins)
-        throw Error('Reactive evolution job is no longer running.');
-      try {
-        if (completedPasses < 20) {
-          const moved = executeReactiveMovementPass3D(
-            current,
-            cold,
-            tick,
-            schedule[completedPasses],
-            swapped,
-            classes,
-            working,
-          );
-          if (moved.block.packedCells !== current.packedCells) working = true;
-          current = moved.block;
-          classes = moved.classes;
-          observer?.pass(completedPasses, current);
-        } else {
-          reaction ??= startReactiveReactionJob3D(
-            registry,
-            {
-              schemaVersion: 1,
-              rulesVersion: REACTIVE_REACTION_RULES_3D,
-              cycle: tick,
-              block: current,
-            },
-            observer ? (index, block) => observer.pass(index + 20, block) : undefined,
-          );
-          reaction.job.advance();
-        }
-        completedPasses++;
-        if (completedPasses === 28) {
-          const output = reaction!.output(),
-            block = output.state.block;
-          if (
-            BigInt(output.report.energy.beforeQ) !== initialQ ||
-            reactiveEnergyTotalQ3D(block.energyQ) !== initialQ
-          )
-            throw Error('Reactive movement/evolution lost conserved energy.');
-          const report: ReactiveEvolutionReport3D = {
-            rulesVersion: REACTIVE_EVOLUTION_RULES_3D,
-            materialCatalogHash: registry.hash,
-            fromTick: tick,
-            toTick: tick + 1,
-            changedCells: [],
-            touchedCells: [],
-            movement: {
-              rulesVersion: REACTIVE_MOVEMENT_RULES_3D,
-              swapCount,
-              moves: [],
-              touchedOrigins: [],
-            },
-            reactions: output.report,
-          };
-          for (const i of output.report.changedCells) touched[i] = 1;
-          const destinations = new Int32Array(origins.length);
-          for (let i = 0; i < origins.length; i++) destinations[origins[i]] = i;
-          for (let i = 0; i < origins.length; i++) {
-            if (
-              block.packedCells[i] !== before.packedCells[i] ||
-              block.energyQ[i] !== before.energyQ[i] ||
-              block.structure[i] !== before.structure[i]
-            )
-              report.changedCells.push(i);
-            if (touched[i]) report.touchedCells.push(i);
-            if (touchedOrigins[i]) report.movement.touchedOrigins.push(i);
-            if (destinations[i] !== i) report.movement.moves.push({ from: i, to: destinations[i] });
-          }
-          result = {
-            state: {
-              schemaVersion: 1,
-              rulesVersion: REACTIVE_EVOLUTION_RULES_3D,
-              tick: tick + 1,
-              block,
-            },
-            report,
-          };
-          release();
-          status = 'complete';
-        }
-      } catch (error) {
-        reaction?.job.cancel();
-        release();
-        status = 'cancelled';
-        throw error;
-      }
-      return progress();
-    },
+  return startReactiveJob3D(progress, {
+    work: 'pass',
+    copy: 'reactive',
+    stopped: 'Reactive evolution job is no longer running.',
+    incomplete: 'Reactive evolution result is not complete.',
     cancel() {
-      if (status !== 'running') return false;
       reaction?.job.cancel();
-      release();
-      status = 'cancelled';
-      return true;
     },
-    result() {
-      if (!result || status !== 'complete')
-        throw Error('Reactive evolution result is not complete.');
-      return cloneReactiveData3D(result);
+    step(): ReactiveEvolutionResult3D | undefined {
+      if (progress.completedPasses < 20) {
+        const moved = executeReactiveMovementPass3D(
+          current,
+          cold,
+          tick,
+          schedule[progress.completedPasses],
+          swapped,
+          classes,
+          working,
+        );
+        if (moved.block.packedCells !== current.packedCells) working = true;
+        current = moved.block;
+        classes = moved.classes;
+        observer?.pass(progress.completedPasses, current);
+      } else {
+        reaction ??= startReactiveReactionJob3D(
+          registry,
+          {
+            schemaVersion: 1,
+            rulesVersion: REACTIVE_REACTION_RULES_3D,
+            cycle: tick,
+            block: current,
+          },
+          observer ? (index, block) => observer.pass(index + 20, block) : undefined,
+        );
+        reaction.job.advance();
+      }
+      progress.completedPasses++;
+      if (progress.completedPasses === 28) {
+        const output = reaction!.output(),
+          block = output.state.block;
+        if (
+          BigInt(output.report.energy.beforeQ) !== initialQ ||
+          reactiveEnergyTotalQ3D(block.energyQ) !== initialQ
+        )
+          throw Error('Reactive movement/evolution lost conserved energy.');
+        const report: ReactiveEvolutionReport3D = {
+          rulesVersion: REACTIVE_EVOLUTION_RULES_3D,
+          materialCatalogHash: registry.hash,
+          fromTick: tick,
+          toTick: tick + 1,
+          changedCells: [],
+          touchedCells: [],
+          movement: {
+            rulesVersion: REACTIVE_MOVEMENT_RULES_3D,
+            swapCount,
+            moves: [],
+            touchedOrigins: [],
+          },
+          reactions: output.report,
+        };
+        for (const i of output.report.changedCells) touched[i] = 1;
+        const destinations = new Int32Array(origins.length);
+        for (let i = 0; i < origins.length; i++) destinations[origins[i]] = i;
+        for (let i = 0; i < origins.length; i++) {
+          if (
+            block.packedCells[i] !== before.packedCells[i] ||
+            block.energyQ[i] !== before.energyQ[i] ||
+            block.structure[i] !== before.structure[i]
+          )
+            report.changedCells.push(i);
+          if (touched[i]) report.touchedCells.push(i);
+          if (touchedOrigins[i]) report.movement.touchedOrigins.push(i);
+          if (destinations[i] !== i) report.movement.moves.push({ from: i, to: destinations[i] });
+        }
+        return {
+          state: {
+            schemaVersion: 1,
+            rulesVersion: REACTIVE_EVOLUTION_RULES_3D,
+            tick: tick + 1,
+            block,
+          },
+          report,
+        };
+      }
     },
   });
-  return {
-    job,
-    output() {
-      if (!result || status !== 'complete')
-        throw Error('Reactive evolution result is not complete.');
-      return result;
-    },
-  };
 }
 export function createReactiveEvolutionJob3D(
   registry: ReactiveMaterialRegistry3D,
@@ -270,7 +234,7 @@ export function startReactiveEvolutionJob3D(
   registry: ReactiveMaterialRegistry3D,
   owned: ReactiveEvolutionState3D,
   observer?: EvolutionObserver,
-) {
+): { job: ReactiveEvolutionJob3D; output(): ReactiveEvolutionResult3D } {
   return evolutionJob(registry, owned, observer);
 }
 export function advanceReactiveEvolution3D(
