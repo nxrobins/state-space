@@ -25,31 +25,21 @@ import type {
   GameplayPresentation3D,
   ResidentGameplay3D,
 } from '../gameplay/gameplay-view.js';
-export type {
-  GameplayState3D,
-  GameplayRules3D,
-  GameplayCommand3D,
-  GameplayPresentation3D,
-  GameplayCommit3D,
-  ResidentGameplay3D,
-} from '../gameplay/gameplay-view.js';
 import { LatencyProfiler, type Trace } from './latency.js';
-import type { LatencySnapshot } from './3d-view.js';
-export type { LatencyRecord, LatencySnapshot } from './3d-view.js';
-import {
-  type TerrainCamera,
-  type TerrainRenderer,
-  type TerrainAppearance,
-  type TerrainLightingMode,
-  type TerrainStyleOptions,
+import type {
+  GpuStepOptions3D,
+  LatencySnapshot,
+  Region3D,
+  RegionRequest3D,
+  TerrainCamera,
+  TerrainRenderer,
+  TerrainAppearance,
+  TerrainLightingMode,
+  TerrainStyleOptions,
+  VolumeEdit3D,
 } from './3d-view.js';
+export type * from './world-view.js';
 
-export type RegionRequest3D = { origin: readonly number[]; size: readonly number[] };
-export type Region3D = { origin: number[]; size: number[]; grid: Uint32Array; tick: number };
-export type VolumeEdit3D = { x: number; y: number; z: number } & (
-  { material: number; thermal?: number } | { energyQ: number }
-);
-export type GpuStepOptions3D = { edits?: readonly VolumeEdit3D[]; region?: RegionRequest3D };
 export type Activity3D = {
   mode: 'dense' | 'sparse';
   tick: number;
@@ -94,16 +84,6 @@ export interface GpuVolume3D {
   settleLatency(): Promise<void>;
   close(): void;
 }
-export type {
-  TerrainCamera,
-  TerrainRenderer,
-  TerrainAppearance,
-  TerrainLightingMode,
-  TerrainStyleOptions,
-  TerrainStyleSettings,
-  TerrainStyleProfile,
-  TerrainStyleColor,
-} from './3d-view.js';
 const EMPTY_EDITS = new Uint32Array(0);
 const KINDS = ['gravity', 'diagonal', 'liquid', 'buoyancy', 'gas', 'heat', 'phase'];
 const total = (values: ArrayLike<number>) => {

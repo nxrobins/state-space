@@ -1,79 +1,40 @@
 /** Finite, globally clocked 3D worlds. Chunks are storage, never simulation islands. */
-import {
-  CpuVolume,
-  validateVolumeSnapshot as validateFlat,
-  type VolumeSnapshot,
-  type StateSpaceField3D,
-} from '../3d-core.js';
+import type { VolumeSnapshot, StateSpaceField3D } from '../3d-core.js';
 import * as chunks from './chunk-operations.js';
-import type { GpuStepOptions3D, Region3D, RegionRequest3D } from './3d-gpu-core.js';
+import type { GpuStepOptions3D, Region3D, RegionRequest3D } from './3d-view.js';
+export type {
+  WorldOptions3D,
+  WorldGeometry3D,
+  WorldSnapshot3D,
+  WorldChunk3D,
+} from './chunk-operations.js';
+
 export { MAT, PHASE, MATERIALS_3D, MAX_ENERGY_Q, RULES_VERSION_3D } from '../3d.js';
 export const WORLD_VERSION_3D = 'finite-chunks-1';
 export const MAX_WORLD_CELLS_3D = 64 ** 3;
-const limits = {
+export const limits = {
   version: WORLD_VERSION_3D,
   dimension: 64,
   minChunk: 1,
   maxChunks: 64,
   maxCells: MAX_WORLD_CELLS_3D,
-};
+} as const;
 
-export type WorldOptions3D = {
-  width?: number;
-  height?: number;
-  depth?: number;
-  chunkSize?: number;
-  fillMaterial?: number;
-};
-export type WorldGeometry3D = { width: number; height: number; depth: number; chunkSize: number };
-export type WorldChunk3D = { origin: number[]; packedCells: number[]; energyQ: number[] };
-export type WorldSnapshot3D = {
-  schemaVersion: number;
-  worldVersion: string;
-  rulesVersion: string;
-  materialCatalogHash: string;
-  width: number;
-  height: number;
-  depth: number;
-  chunkSize: number;
-  tick: number;
-  chunks: WorldChunk3D[];
-};
-export function worldGeometry(options: WorldOptions3D = {}): WorldGeometry3D {
+export function worldGeometry(options: chunks.WorldOptions3D = {}) {
   return chunks.geometry(options, limits);
 }
-/** Internal monolithic oracle uses precisely the shipped volume law and global schedule. */
-export const referenceVolume = (w: number, h: number, d: number, fill = 0): StateSpaceField3D =>
-  new CpuVolume(w, h, d, fill, MAX_WORLD_CELLS_3D);
-export const validateWorldFlat = (value: VolumeSnapshot) => validateFlat(value, MAX_WORLD_CELLS_3D);
-export function chunkSnapshot(flat: VolumeSnapshot, geometry: WorldGeometry3D): WorldSnapshot3D {
-  return chunks.partition(flat, geometry, limits.version);
-}
 /** Returns an owned, canonical monolithic copy, after validating the complete world. */
-export function validateWorldSnapshot(value: WorldSnapshot3D): VolumeSnapshot {
+export function validateWorldSnapshot(value: chunks.WorldSnapshot3D): VolumeSnapshot {
   return chunks.flatten(value, limits);
 }
-export function checkedWorldRegion(
-  request: RegionRequest3D,
-  geometry: WorldGeometry3D,
-): RegionRequest3D {
-  return chunks.checkedWorldRegion(request, geometry);
-}
 export class CpuWorld3D {
-  readonly width: number;
-  readonly height: number;
-  readonly depth: number;
-  readonly chunkSize: number;
+  readonly width!: number;
+  readonly height!: number;
+  readonly depth!: number;
+  readonly chunkSize!: number;
   #field: StateSpaceField3D;
-  constructor(options: WorldOptions3D = {}) {
-    const g = worldGeometry(options);
-    this.width = g.width;
-    this.height = g.height;
-    this.depth = g.depth;
-    this.chunkSize = g.chunkSize;
-    this.#field = referenceVolume(this.width, this.height, this.depth, options.fillMaterial);
-    for (const k of ['width', 'height', 'depth', 'chunkSize'])
-      Object.defineProperty(this, k, { writable: false, configurable: false });
+  constructor(options: chunks.WorldOptions3D = {}) {
+    this.#field = chunks.initialize(this, options, limits);
   }
   get tick() {
     return this.#field.tick;
@@ -103,9 +64,9 @@ export class CpuWorld3D {
     return this.#field.energyBalance();
   }
   snapshot() {
-    return chunkSnapshot(this.#field.snapshot(), this);
+    return chunks.partition(this.#field.snapshot(), this, limits.version);
   }
-  restore(value: WorldSnapshot3D) {
+  restore(value: chunks.WorldSnapshot3D) {
     const flat = validateWorldSnapshot(value);
     if (flat.width !== this.width || flat.height !== this.height || flat.depth !== this.depth)
       throw new Error('World geometry differs.');
@@ -120,6 +81,6 @@ export class CpuWorld3D {
     return region ? this.queryRegion(region) : undefined;
   }
 }
-export function createStateSpaceWorld3D(options: WorldOptions3D = {}) {
+export function createStateSpaceWorld3D(options: chunks.WorldOptions3D = {}) {
   return new CpuWorld3D(options);
 }

@@ -545,6 +545,12 @@ test('complete SDK re-exports preserve the public types and runtime names', asyn
     'tactical-session': 'cb1cdde365f917e7ba99ceb1951ad4ee11e605d6632931f274f0e05af61cefa0',
     'reactive-materials': 'b91c738c372282e5bb37aa6bebc799d9d252152a1da384bbe4e9ab01e463e7f0',
     multiphysics: '51bc9beda619e153be73273b2b57c1b9f1e5e8fd4b158d30be47045d593f9567',
+    // Volume and chunked-world inventories from the explicit exports at 0725dbe.
+    gpu: 'ef7b50b52e9f49d4c6475c57c28b877f0e35ec3aebb38729d61702ff8ec9925c',
+    world: 'bc6a958e321ad41a5f694c8e2aecbb063d94dbb5f3366bc23884479b47176f0b',
+    'world/gpu': '20ade02a0c9d815e6f7a257c9655975c2620cdca2f0efad4e922d01cf0617816',
+    'active-world': 'c0f445c6868af16f5a5c49361bf6ba92bfd8e5d0ae7f544f31b5b99374d6b872',
+    'active-world/gpu': 'd1ec5e21ffa588c148d7a717eec0189c959bd24475c8a3b088c754d909d8a0dd',
   };
   const paths = JSON.parse(readFileSync(join(SDK_ROOT, 'package.json'), 'utf8')).exports;
   const entries = Object.keys(expected).map((name) => paths[`./experimental/3d/${name}`]);
