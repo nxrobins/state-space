@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-14)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-15)
 
 ### Added
 
@@ -109,6 +109,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Reuse rigid contact geometry within a step when the ordered pair, both
+  owned poses and the contact tolerance are unchanged (#197).
 - Share tactical and reactive change scans and freeze tactical report and
   motion identities in one place (#196).
 - Share tactical preview identities and session publication, and check retained
