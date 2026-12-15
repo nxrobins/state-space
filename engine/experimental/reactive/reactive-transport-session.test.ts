@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -238,6 +239,7 @@ describe('bounded transport execution', () => {
   test('one parcel advances per call and publication is a separate boundary', () => {
     const f = fixture([place(), place([3, 3, 2])], [seed(), seed([3, 3, 2], [Q, 0, 0], 'z')]),
       j = job(r, f.state);
+    recordJob('transport', () => job(r, f.state));
     expect(j.progress()).toEqual({
       status: 'running',
       phase: 'parcels',

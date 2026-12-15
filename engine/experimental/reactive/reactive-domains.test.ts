@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -340,6 +341,18 @@ describe('reactive reservoir saves and conservative transfers', () => {
           ],
         }),
       );
+    recordJob('transfer', () =>
+      transfer(
+        r,
+        before,
+        request({
+          cells: [
+            [0, 0, 0],
+            [1, 0, 0],
+          ],
+        }),
+      ),
+    );
     expect(j.advance(1)).toMatchObject({ completedPairs: 1, lastAdvanceWork: 1, phase: 'swap' });
     expect(() => j.result()).toThrow();
     expect(s.snapshot()).toEqual(before);
@@ -364,6 +377,7 @@ describe('reactive reservoir saves and conservative transfers', () => {
     );
     j.advance(1);
     expect(() => j.advance(1)).toThrow(/obstructed/);
+    recordComparison('reactive-job-obstructed-transfer', [j.progress(), s.snapshot()]);
     expect(j.progress().status).toBe('cancelled');
     expect(() => s.commitTransfer(j)).toThrow();
     expect(s.snapshot()).toEqual(before);

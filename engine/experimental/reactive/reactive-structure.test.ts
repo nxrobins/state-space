@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -392,6 +393,7 @@ describe('reactive structural support and conservative fragments', () => {
   });
   test('each advance stays within its work budget and exposes no partial result', () => {
     const j = job(r, bridge());
+    recordJob('structure', () => job(r, bridge()));
     let completed = 0;
     while (j.progress().status === 'running') {
       expect(() => j.result()).toThrow();

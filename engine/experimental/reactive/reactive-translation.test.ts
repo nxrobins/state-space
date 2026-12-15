@@ -1,3 +1,4 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 import * as fixtures from '../../test-support/reactive-fixtures.js';
 import { recordComparison } from '../../test-support/comparison.js';
@@ -329,6 +330,7 @@ describe('conservative reactive translation', () => {
     j.advance();
     j.advance();
     expect(() => j.advance()).toThrow(/boundary/);
+    recordComparison('reactive-job-late-boundary', [j.progress(), s]);
     expect(j.progress().status).toBe('cancelled');
     expect(j.progress().completedSteps).toBe(2);
     expect(() => j.result()).toThrow();
@@ -419,6 +421,16 @@ describe('conservative reactive translation', () => {
         [1, 0, 0],
         [1, 0, 0],
       ]),
+    );
+    recordJob('translation', () =>
+      job(
+        r,
+        fixture([place(1)]),
+        request(undefined, [
+          [1, 0, 0],
+          [1, 0, 0],
+        ]),
+      ),
     );
     expect(j.progress()).toEqual({
       status: 'running',
