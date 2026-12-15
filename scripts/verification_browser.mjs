@@ -6,6 +6,7 @@ import { readFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertRuntimeNotBlocked, liveJob } from './verification_guard.mjs';
 
 const MAX_BYTES = 32 * 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,6 +108,20 @@ export class Connection {
   }
 }
 
+export function visibleBrowser(platform, kind, option, member = liveJob) {
+  if (option === 'battlefield' || kind === 'windows-forecast') {
+    if (
+      platform !== 'win32' ||
+      kind !== 'windows-forecast' ||
+      option !== 'battlefield' ||
+      !member()
+    )
+      throw Error('Visible crossing requires a live Windows forecast job');
+    return true;
+  }
+  return platform === 'darwin' && kind === 'macos-qualification' && option === 'headed';
+}
+
 export async function main() {
   const root = resolve(import.meta.dirname, '..');
   // A forged/inherited job environment must not bypass an incident hold.
@@ -134,6 +149,13 @@ export async function main() {
   )
     throw Error('Persistent browser requires a Windows or fixed Mac verification supervisor');
   if (typeof WebSocket !== 'function') throw Error('Persistent browser requires Node 22 or newer');
+  const headed = visibleBrowser(
+    process.platform,
+    process.env.STATE_SPACE_VERIFICATION_KIND,
+    process.argv[4],
+  );
+  const crossing = headed && process.platform === 'win32';
+  if (crossing) assertRuntimeNotBlocked();
   const executable = process.argv[2],
     output = resolve(process.argv[3] ?? '');
   if (!executable || !isAbsolute(executable) || !process.argv[3])
@@ -193,10 +215,6 @@ export async function main() {
     return shutdownPromise;
   }
   try {
-    const headed =
-      process.platform === 'darwin' &&
-      process.env.STATE_SPACE_VERIFICATION_KIND === 'macos-qualification' &&
-      process.argv[4] === 'headed';
     browser = spawn(
       browserPath,
       [
@@ -210,7 +228,7 @@ export async function main() {
         '--window-size=1920,1080',
         'about:blank',
       ],
-      { stdio: 'ignore', windowsHide: true },
+      { stdio: 'ignore', windowsHide: !crossing },
     );
     let launchError;
     browser.on('error', (error) => {
@@ -278,6 +296,13 @@ export async function main() {
       sessionId,
     );
     const version = await cdp.call('Browser.getVersion');
+    let display;
+    if (crossing) {
+      await cdp.call('Page.bringToFront', {}, sessionId);
+      const { bounds } = await cdp.call('Browser.getWindowForTarget', { targetId });
+      const { gpu } = await cdp.call('SystemInfo.getInfo');
+      display = { bounds, device: gpu.devices[0], renderer: gpu.auxAttributes?.glRenderer };
+    }
     await send({
       id: 0,
       result: {
@@ -286,6 +311,7 @@ export async function main() {
         pid: browser.pid,
         viewport: [1920, 1080],
         headless: !headed,
+        ...(crossing ? { display } : {}),
       },
     });
     let expected = 1,

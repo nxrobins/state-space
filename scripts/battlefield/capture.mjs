@@ -245,6 +245,19 @@ try {
     JSON.stringify({ revision: report.revision, files }),
   );
   report.nativeFiles = files;
+  // Keep the Windows provenance outside native/ so the existing Mac bundle is unchanged.
+  const pin = JSON.stringify({
+    revision: report.revision,
+    tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(),
+    sdkSHA256: hash(
+      await readFile(
+        new URL(import.meta.resolve('state-space-engine/experimental/3d/multiphysics')),
+      ),
+    ),
+    manifestSHA256: hash(await readFile(resolve(bundle, 'manifest.json'))),
+  });
+  await writeFile(resolve(output, 'windows.json'), pin);
+  console.log('Windows forecast pin', hash(pin));
   report.status = 'complete';
   console.log(JSON.stringify({ revision: report.revision, timings: report.timing, waterTravel }));
 } catch (e) {

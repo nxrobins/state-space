@@ -1,0 +1,128 @@
+"""CPU-only controls for the fixed Windows crossing. No live browser or GPU."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from scripts import verify_windows_forecast as crossing
+
+
+def sample():
+    frames, queries = [], []
+    for i in range(24):
+        tick = 92 + 4 * i
+        queries.append(dict(tick=tick, predictionVisibleMs=154, transportPreviewMs=128, path='fresh'))
+        for j in range(12):
+            frames.append(dict(tick=tick, key=i * 12 + j, forecastTick=tick + 4 if j == 1 else None,
+                               visibleTick=tick + min(4, max(0, j - 1)), callback=j, completed=j + 1))
+    comparison = dict(exactHostedSlices=24, exactPreviewCommits=24,
+                      firstHostedDifference=None, firstCommitDifference=None)
+    return dict(comparison=comparison, queries=queries, frames=frames)
+
+
+class WindowsForecastTests(unittest.TestCase):
+    def test_profile_only_permits_the_bounded_module(self):
+        command = [sys.executable, '-m', 'scripts.verify_windows_forecast', 'capture', 'a' * 64]
+        with patch.object(sys, 'platform', 'win32'):
+            crossing.validate_launch(command, 120, 40)
+            for changed in (['other', *command[1:]], command + ['more'], command[:-1] + ['bad'],
+                            [*command[:2], 'scripts.verify_browser', *command[3:]]):
+                with self.assertRaises(RuntimeError):
+                    crossing.validate_launch(changed, 120, 40)
+            for timeout, stall in [(121, 40), (120, 41), (0, 0)]:
+                with self.assertRaises(RuntimeError):
+                    crossing.validate_launch(command, timeout, stall)
+        with patch.object(sys, 'platform', 'linux'), self.assertRaises(RuntimeError):
+            crossing.validate_launch(command, 120, 40)
+
+    def test_held_checkout_does_not_start_a_supervisor_or_browser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            hold = root / 'dist/verification/safety-hold.json'
+            hold.parent.mkdir(parents=True)
+            hold.write_text('{"blockRecovery":true}', encoding='utf-8')
+            with patch.object(crossing, 'ROOT', root), patch.object(crossing, 'guarded_entry') as start, \
+                    patch.object(crossing, 'PersistentBrowser') as browser, self.assertRaisesRegex(RuntimeError, 'blocked'):
+                crossing.main()
+            start.assert_not_called()
+            browser.assert_not_called()
+
+    def test_hosted_pin_binds_source_manifest_and_all_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            bundle = folder / 'native'
+            bundle.mkdir()
+            for name in crossing.FILES:
+                (bundle / name).write_bytes(name.encode())
+            manifest = dict(revision='a' * 40, files={n: crossing.digest(n.encode()) for n in crossing.FILES})
+            raw = json.dumps(manifest).encode()
+            (bundle / 'manifest.json').write_bytes(raw)
+            pin = json.dumps(dict(tree='b' * 40, revision=manifest['revision'], sdkSHA256='c' * 64,
+                                  manifestSHA256=crossing.digest(raw))).encode()
+            (folder / 'windows.json').write_bytes(pin)
+
+            def load():
+                return crossing.load_capture(folder, crossing.digest(pin), 'b' * 40)
+
+            with self.assertRaisesRegex(RuntimeError, 'frozen crossing'):
+                load()
+            with patch.object(crossing, 'PACKET', manifest['files']['choices.json']):
+                _, _, files = load()
+                with self.assertRaisesRegex(RuntimeError, 'tree'):
+                    crossing.load_capture(folder, crossing.digest(pin), 'd' * 40)
+                for path in [*(bundle / n for n in crossing.FILES), bundle / 'manifest.json', folder / 'windows.json']:
+                    data = path.read_bytes()
+                    path.write_bytes(data + b' ')
+                    with self.subTest(name=path.name), self.assertRaises(RuntimeError):
+                        load()
+                    path.write_bytes(data)
+                self.assertEqual(files['choices.json'], b'choices.json')
+
+    def test_requires_real_visible_chrome_on_the_selected_device(self):
+        meta = dict(headless=False, viewport=[1920, 1080], version=dict(product='Chrome/159', userAgent='Chrome'),
+                    display=dict(bounds=dict(windowState='normal'), device=dict(vendorId=0x10DE, deviceId=0x2684),
+                                 renderer='ANGLE (NVIDIA GeForce RTX 4090 Direct3D11)'))
+        crossing.check_browser(meta)
+        for target, change in [(meta, dict(headless=True)), (meta, dict(viewport=[1280, 720])),
+                               (meta['version'], dict(userAgent='HeadlessChrome')),
+                               (meta['display']['bounds'], dict(windowState='minimized')),
+                               (meta['display']['device'], dict(deviceId=1)),
+                               (meta['display'], dict(renderer='SwiftShader'))]:
+            with patch.dict(target, change), self.assertRaises(RuntimeError):
+                crossing.check_browser(meta)
+        browser = Mock()
+        browser.call.side_effect = [None, None, [False, '{}']]
+        with self.assertRaisesRegex(RuntimeError, 'Hidden'):
+            crossing.measure(browser, 'http://127.0.0.1/', None, {}, {})
+
+    def test_incomplete_or_incorrect_evidence_cannot_pass(self):
+        live = sample()
+        result = dict(done=True, passed=True, revision='rev', packetSHA256=crossing.PACKET,
+                      resolution=[1920, 1080], viewport=[1920, 1080], userAgent='Chrome', devicePixelRatio=1,
+                      adapter=dict(vendor='nvidia', isFallbackAdapter=False), images=['a' * 64, 'b' * 64],
+                      exactTicks=96, initialDifference=None, finalDifference=None,
+                      passes=dict(live=live, recorded=sample()))
+        captures = {'0': 'c' * 64, '64': 'd' * 64}
+
+        def check():
+            return crossing.check_result(result, 'rev', captures)
+
+        self.assertEqual(check(), 642)  # Slow, exact evidence still belongs in the series.
+        for target, change in [
+            (result, dict(done=False)), (result, dict(packetSHA256='changed')), (result, dict(revision='old')),
+            (result, dict(exactTicks=95)), (result, dict(firstTickDifference={'tick': 95})),
+            (result, dict(images=['a' * 64] * 2)), (captures, {'64': captures['0']}),
+            (result['adapter'], dict(isFallbackAdapter=True)), (result['adapter'], dict(description='SwiftShader')),
+            (live['comparison'], dict(exactHostedSlices=23)), (live['comparison'], dict(exactPreviewCommits=23)),
+            (live, dict(queries=live['queries'][1:])), (live, dict(frames=live['frames'][:-1])),
+            (live['queries'][3], dict(path='prepared')), (live['queries'][3], dict(predictionVisibleMs=float('nan'))),
+            (live['frames'][1], dict(forecastTick=95)), (live['frames'][3], dict(key=4)),
+            (live['frames'][11], dict(visibleTick=95)), (live['frames'][4], dict(completed=float('inf'))),
+        ]:
+            with self.subTest(fields=list(change)), patch.dict(target, change), self.assertRaises(RuntimeError):
+                check()
+        del captures['64']
+        with self.assertRaises(RuntimeError):
+            check()

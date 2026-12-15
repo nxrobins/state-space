@@ -18,6 +18,9 @@ date of the last change in the section.
 - Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
   decision, with separate development and acceptance series (#198).
 
+- Run one supervised visible four-tick crossing on Windows against a pinned
+  hosted bundle, with hardware, camera, replay and cleanup checks (#200).
+
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
 

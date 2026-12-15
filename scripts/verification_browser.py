@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from scripts.verification_guard import ROOT, assert_runtime_not_blocked
+from scripts.verification_job import live_job
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -19,6 +20,9 @@ class PersistentBrowser:
         mac = sys.platform == 'darwin' and os.environ.get('STATE_SPACE_VERIFICATION_KIND') == 'macos-qualification'
         if (os.name != 'nt' and not mac) or not os.environ.get('STATE_SPACE_VERIFICATION_JOB'):
             raise RuntimeError('Persistent browser requires the Windows or fixed Mac qualification supervisor')
+        forecast = os.environ.get('STATE_SPACE_VERIFICATION_KIND') == 'windows-forecast'
+        if forecast and (os.name != 'nt' or not live_job()):
+            raise RuntimeError('Visible crossing requires a live Windows verification job')
         node = shutil.which('node')
         if not node:
             raise RuntimeError('Node 22 or newer is required')
@@ -34,7 +38,7 @@ class PersistentBrowser:
         try:
             self.child = subprocess.Popen([node, str(ROOT / 'scripts/verification_browser.mjs'),
                 str(Path(executable).resolve()), str(Path(output).resolve()),
-                *(['headed'] if os.environ.get('STATE_SPACE_BROWSER_HEADED') == '1' and mac else [])], cwd=ROOT,
+                *(['battlefield'] if forecast else ['headed'] if os.environ.get('STATE_SPACE_BROWSER_HEADED') == '1' and mac else [])], cwd=ROOT,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, bufsize=0,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             self.reader = threading.Thread(target=self._read, daemon=True)

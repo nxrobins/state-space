@@ -335,7 +335,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kind', choices=['cpu', 'gpu', 'frames', 'metal-smoke', 'macos-qualification'], required=True)
+    parser.add_argument('--kind', choices=['cpu', 'gpu', 'frames', 'metal-smoke', 'macos-qualification', 'windows-forecast'], required=True)
     parser.add_argument('--timeout', type=float, default=600)
     parser.add_argument('--stall', type=float, help='Missing-progress deadline; defaults to min(40, timeout)')
     parser.add_argument('--output', type=Path)
@@ -354,13 +354,17 @@ def main():
     if args.kind == 'macos-qualification':
         from scripts.verification_macos import validate_qualification
         metal_scope = validate_qualification(command, args.timeout)
+    if args.kind == 'windows-forecast':
+        from scripts.verify_windows_forecast import validate_launch
+        validate_launch(command, args.timeout, args.stall)
     run_id = uuid.uuid4().hex
     directory = host_directory()
     group = os.environ.get('GITHUB_RUN_ID', 'local') + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
     evidence = directory / 'receipts' / group if directory else ROOT / 'dist/verification'
     out = args.output or evidence / run_id
     out.mkdir(parents=True, exist_ok=True)
-    cpu_limit = 6 if args.kind == 'cpu' else 12 if args.kind == 'gpu' else 0
+    gpu_job = args.kind in ('gpu', 'windows-forecast')
+    cpu_limit = 6 if args.kind == 'cpu' else 12 if gpu_job else 0
     memory_limit = 4096 if args.kind == 'cpu' else 8192
     receipt = {'version': 3, 'id': run_id, 'kind': args.kind, 'command': command, 'startedAt': time.time(),
                'passed': False, 'memoryLimitMiB': memory_limit if os.name == 'nt' else None,
@@ -402,7 +406,7 @@ def main():
             health.sample()
             time.sleep(1)
             host = health.sample()
-            gpu = gpu_sample() if args.kind in ('gpu', 'frames') else None
+            gpu = gpu_sample() if gpu_job or args.kind == 'frames' else None
             append_sample(telemetry, {'stage': 'preflight', 'host': host, 'gpu': gpu})
             error = health_error(host, gpu, preflight=True)
             if error:
