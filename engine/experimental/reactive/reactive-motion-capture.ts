@@ -1,5 +1,5 @@
 /** Bounded disposable observations of executed reactive passes. No physical decisions. */
-import { reactiveFields3D, reactiveInteger3D, cloneReactiveData3D } from './reactive-registry.js';
+import { reactiveFields3D, reactiveInteger3D } from './reactive-registry.js';
 import type { ReactiveMaterialBlock3D } from './reactive-block.js';
 import type { ReactiveWorldSnapshot3D } from './reactive-world-tick.js';
 import type { ReactiveStructureReport3D } from './reactive-structure.js';

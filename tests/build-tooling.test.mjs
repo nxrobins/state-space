@@ -2,8 +2,10 @@ import { frozenDifference } from '../scripts/liquid_contact_engine.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import ts from '@typescript/typescript6';
 import { sources as volumeSources } from '../scripts/volume_evidence.mjs';
 import { sources as volumeM2Sources } from '../scripts/volume_m2_evidence.mjs';
+import { sources as volumeM3Sources } from '../scripts/volume_m3_evidence.mjs';
 import {
   mkdtempSync,
   mkdirSync,
@@ -239,15 +241,16 @@ test('structural lint rejects syntax its compatibility parser cannot understand'
 
 // Source-hash reports are retained evidence: nested implementation inputs must remain bound.
 test('volume evidence hashes use portable paths and include moved modules', () => {
-  for (const capture of [volumeSources, volumeM2Sources]) {
+  for (const capture of [volumeSources, volumeM2Sources, volumeM3Sources]) {
     const report = capture();
     assert.ok(Object.keys(report).every((path) => !path.includes('\\')));
-    for (const path of [
-      'reactive/reactive-session.ts',
-      'tactical/tactical-session-core.ts',
-      'terrain/terrain-motion.ts',
+    for (const source of [
+      'engine/experimental/reactive/reactive-session.ts',
+      'engine/experimental/tactical/tactical-session-core.ts',
+      'engine/experimental/terrain/terrain-motion.ts',
+      'engine/experimental/volume/chunk-operations.ts',
+      'scripts/verify_volume_replay.py',
     ]) {
-      const source = 'engine/experimental/' + path;
       const expected = createHash('sha256')
         .update(readFileSync(new URL('../' + source, import.meta.url)))
         .digest('hex');
@@ -546,4 +549,53 @@ test('frozen comparison rejects an intermediate digest change despite equal outc
   const changed = structuredClone(expected);
   changed.steps[1] = 'different';
   assert.match(frozenDifference(expected, changed, JSON.stringify), /step 2/);
+});
+
+test('complete SDK re-exports preserve the public types and runtime names', async () => {
+  // Frozen from the explicit lists at ac0fd52. Review both lists before accepting an API change.
+  const expected = {
+    'tactical-session': 'cb1cdde365f917e7ba99ceb1951ad4ee11e605d6632931f274f0e05af61cefa0',
+    'reactive-materials': 'b91c738c372282e5bb37aa6bebc799d9d252152a1da384bbe4e9ab01e463e7f0',
+    multiphysics: '51bc9beda619e153be73273b2b57c1b9f1e5e8fd4b158d30be47045d593f9567',
+    // Volume and chunked-world inventories from the explicit exports at 0725dbe.
+    gpu: 'ef7b50b52e9f49d4c6475c57c28b877f0e35ec3aebb38729d61702ff8ec9925c',
+    world: 'bc6a958e321ad41a5f694c8e2aecbb063d94dbb5f3366bc23884479b47176f0b',
+    'world/gpu': '20ade02a0c9d815e6f7a257c9655975c2620cdca2f0efad4e922d01cf0617816',
+    'active-world': 'c0f445c6868af16f5a5c49361bf6ba92bfd8e5d0ae7f544f31b5b99374d6b872',
+    'active-world/gpu': 'd1ec5e21ffa588c148d7a717eec0189c959bd24475c8a3b088c754d909d8a0dd',
+  };
+  const paths = JSON.parse(readFileSync(join(SDK_ROOT, 'package.json'), 'utf8')).exports;
+  const entries = Object.keys(expected).map((name) => paths[`./experimental/3d/${name}`]);
+  const program = ts.createProgram(
+    entries.map((entry) => join(SDK_ROOT, entry.types)),
+    {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ES2022,
+      skipLibCheck: true,
+    },
+  );
+  const checker = program.getTypeChecker();
+  for (const [name, digest] of Object.entries(expected)) {
+    const entry = paths[`./experimental/3d/${name}`];
+    const file = program.getSourceFile(join(SDK_ROOT, entry.types));
+    const symbols = checker.getExportsOfModule(checker.getSymbolAtLocation(file));
+    const names = (kind) =>
+      symbols
+        .filter((symbol) => {
+          const target =
+            symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+          return target.flags & kind;
+        })
+        .map((symbol) => symbol.name)
+        .sort();
+    const types = names(ts.SymbolFlags.Type);
+    const values = names(ts.SymbolFlags.Value);
+    const runtime = await import(pathToFileURL(join(SDK_ROOT, entry.import)).href);
+    assert.deepEqual(Object.keys(runtime).sort(), values, name);
+    const inventory = JSON.stringify([types, values]);
+    const actual = createHash('sha256').update(inventory).digest('hex');
+    assert.equal(actual, digest, `${name} public [types, values] changed\n${inventory}`);
+    console.log('State Space comparison', `sdk-${name}`, actual);
+  }
 });

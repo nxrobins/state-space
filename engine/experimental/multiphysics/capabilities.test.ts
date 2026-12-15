@@ -1,25 +1,16 @@
 /** World-level ownership and conservation checks, beyond the thermal reference operator. */
-import { beforeAll, expect, test } from 'vitest';
-import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
+import { expect, test } from 'vitest';
+import { phaseChanges, fuels } from '../../test-support/multiphysics-cases.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { worldFixtures } from '../../test-support/multiphysics-scenes.js';
 import { seedThermalParcel3D } from './thermal.js';
-import {
-  createMultiphysicsSnapshot3D,
-  multiphysicsInventory3D,
-  inventoryEnergyDelta3D,
-  type MultiphysicsSnapshot3D,
-} from './model.js';
-import { createMultiphysicsTickJob3D } from './world-tick.js';
-let profiles: MultiphysicsProfiles3D;
-beforeAll(async () => {
-  profiles = await createMultiphysicsProfiles3D();
-});
-function run(state: MultiphysicsSnapshot3D) {
-  const job = createMultiphysicsTickJob3D(profiles, state);
-  while (job.progress().status === 'running') job.advance(256);
-  return job.result();
-}
+import { multiphysicsInventory3D, inventoryEnergyDelta3D } from './model.js';
+
+const fixtures = worldFixtures();
+const { run } = fixtures;
+
 const seed = (id: string, material: string, temperature: number, x = 0) =>
-  seedThermalParcel3D(profiles, {
+  seedThermalParcel3D(fixtures.profiles, {
     id,
     material,
     temperature,
@@ -28,36 +19,16 @@ const seed = (id: string, material: string, temperature: number, x = 0) =>
     velocity: [0.2, -0.1, 0.3],
     angularVelocity: [0.1, 0.2, 0.3],
   });
-test.each([
-  ['stone', 'lava', 251],
-  ['lava', 'stone', 0],
-  ['ice', 'water', 46],
-  ['water', 'ice', 0],
-  ['water', 'steam', 141],
-  ['steam', 'water', 0],
-  ['sand', 'glass', 226],
-  ['glass', 'molten_glass', 271],
-  ['molten_glass', 'glass', 0],
-  ['metal', 'molten_metal', 266],
-  ['molten_metal', 'metal', 0],
-  ['oil', 'oil_vapor', 111],
-  ['oil_vapor', 'oil', 0],
-  ['copper', 'molten_copper', 141],
-  ['molten_copper', 'copper', 0],
-  ['wax', 'molten_wax', 51],
-  ['molten_wax', 'wax', 0],
-] as const)(
+test.each(phaseChanges)(
   'world transition %s to %s preserves matter, spin, enthalpy and continuation',
   (from, to, temperature) => {
     const original = seed('matter', from, temperature),
-      initial = createMultiphysicsSnapshot3D(profiles, {
-        parcels: [original],
-        settings: { gravity: [0, 0, 0], dt: 0.001 },
-      });
+      initial = fixtures.snapshot([original], { settings: { gravity: [0, 0, 0], dt: 0.001 } });
     const result = run(initial),
       p = result.snapshot.parcels[0],
       before = multiphysicsInventory3D(initial),
       after = multiphysicsInventory3D(result.snapshot);
+    recordComparison(`scene-change-${from}-${to}`, [initial, result]);
     expect(p.material).toBe(to);
     expect(p.id).toBe(original.id);
     expect(p.principalInertia).toEqual(original.principalInertia);
@@ -68,26 +39,23 @@ test.each([
     expect(inventoryEnergyDelta3D(before, after)).toBeCloseTo(0, 10);
     expect(result.snapshot.bonds).toEqual([]);
     expect(result.snapshot.anchors).toEqual([]);
-    expect(result.snapshot.gasVolumes.length).toBe(profiles.byName[to].phase === 'gas' ? 1 : 0);
+    expect(result.snapshot.gasVolumes.length).toBe(
+      fixtures.profiles.byName[to].phase === 'gas' ? 1 : 0,
+    );
     expect(run(JSON.parse(JSON.stringify(result.snapshot)))).toEqual(run(result.snapshot));
   },
 );
-test.each([
-  ['wood', 'ash', 80],
-  ['oil', 'smoke', 150],
-  ['oil_vapor', 'smoke', 150],
-  ['wax', 'ash', 100],
-  ['molten_wax', 'ash', 100],
-] as const)(
+test.each(fuels)(
   'burning %s in a complete world pays its finite fuel and preserves both product parcels',
   (material, product, energy) => {
-    const initial = createMultiphysicsSnapshot3D(profiles, {
-      parcels: [seed('fuel', material, 220), seed('oxygen', 'air', 220, 1)],
-      settings: { gravity: [0, 0, 0], dt: 0.0001 },
-    });
+    const initial = fixtures.snapshot(
+      [seed('fuel', material, 220), seed('oxygen', 'air', 220, 1)],
+      { settings: { gravity: [0, 0, 0], dt: 0.0001 } },
+    );
     const result = run(initial),
       before = multiphysicsInventory3D(initial),
       after = multiphysicsInventory3D(result.snapshot);
+    recordComparison(`scene-burn-${material}`, [initial, result]);
     expect(result.snapshot.parcels.find((p) => p.id === 'fuel')!.material).toBe(product);
     expect(result.snapshot.parcels.find((p) => p.id === 'oxygen')!.material).toBe('fire');
     expect(result.report.burns).toHaveLength(1);
@@ -100,36 +68,22 @@ test.each([
   },
 );
 test('fire extinction retains its positive mass and grains settle without welding', () => {
-  const fire = createMultiphysicsSnapshot3D(profiles, {
-    parcels: [seed('fire', 'fire', 0)],
-    settings: { gravity: [0, 0, 0] },
-  });
+  const fire = fixtures.snapshot([seed('fire', 'fire', 0)], { settings: { gravity: [0, 0, 0] } });
   const extinguished = run(fire).snapshot;
   expect(extinguished.parcels[0].material).toBe('smoke');
   expect(multiphysicsInventory3D(extinguished).mass).toBe(multiphysicsInventory3D(fire).mass);
-  let state = createMultiphysicsSnapshot3D(profiles, {
-    parcels: [
-      seedThermalParcel3D(profiles, {
-        id: 'floor',
-        material: 'ceramic',
-        owner: 'fixed',
-        center: [0, 0, 0],
+  let state = fixtures.snapshot(
+    [
+      fixtures.parcel('floor', 'ceramic', 'fixed', [0, 0, 0], {
         halfExtents: [4, 0.5, 2],
         temperature: 20,
       }),
       ...['sand', 'ash'].map((material, i) =>
-        seedThermalParcel3D(profiles, {
-          id: material,
-          material,
-          owner: 'grain',
-          center: [i * 2 - 1, 1.01, 0],
-          temperature: 20,
-        }),
+        fixtures.parcel(material, material, 'grain', [i * 2 - 1, 1.01, 0], { temperature: 20 }),
       ),
     ],
-    anchors: ['floor'],
-    settings: { dt: 1 / 240 },
-  });
+    { anchors: ['floor'], settings: { dt: 1 / 240 } },
+  );
   const mass = multiphysicsInventory3D(state).mass;
   let heat = 0;
   for (let i = 0; i < 32; i++) {
@@ -137,6 +91,7 @@ test('fire extinction retains its positive mass and grains settle without weldin
     state = result.snapshot;
     heat += result.report.mechanicalHeat;
   }
+  recordComparison('scene-grains', [extinguished, state, heat]);
   expect(heat).toBeGreaterThan(0);
   expect(state.bonds).toEqual([]);
   expect(multiphysicsInventory3D(state).mass).toBe(mass);

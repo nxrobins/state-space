@@ -1,14 +1,11 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Mock ports execute tiny reactive jobs; no native Worker/browser/GPU is launched. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D,
-  editReactiveMaterialBlock3D,
-  createReactiveWorldSnapshot3D,
   createReactiveDomainsSnapshot3D,
   createReactiveSession3D,
   createReactiveMaterialTransport3D,
@@ -37,9 +34,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const catalog = defaultReactiveMaterialCatalog3D();
-  for (const m of catalog.propertiesCatalog.materials) m.properties.conductivity = 0;
-  registry = await createReactiveMaterialRegistry3D(catalog);
+  registry = await fixtures.insulatedRegistry();
 });
 type Game = {
   ap: number;
@@ -93,21 +88,13 @@ const policy: ReactiveSessionPolicy3D<Game> = {
   },
 };
 function initial(): ReactiveSessionInitial3D<Game> {
-  const block = editReactiveMaterialBlock3D(
+  const edits = [fixtures.place(0, 1, 0, MAT.SAND, 70)];
+  const start = fixtures.world(registry, { width: 5, height: 2, depth: 1 }, edits, 3);
+  const domains = createReactiveDomainsSnapshot3D(registry, start);
+  const stub = createReactiveSession3D(
     registry,
-    createReactiveMaterialBlock3D(registry, { width: 5, height: 2, depth: 1 }),
-    [{ kind: 'place', x: 0, y: 1, z: 0, material: MAT.SAND, thermal: 70 }],
-  ).block;
-  const domains = createReactiveDomainsSnapshot3D(
-    registry,
-    createReactiveWorldSnapshot3D(registry, block, 3),
+    fixtures.sessionInput('worker-world', 'worker-game-1', domains, null),
   );
-  const stub = createReactiveSession3D(registry, {
-    worldId: 'worker-world',
-    gameRulesVersion: 'worker-game-1',
-    domains,
-    game: null,
-  });
   const view = stub.queries(),
     memory = captureReactiveMaterialTransportMemory3D(
       registry,
@@ -115,26 +102,21 @@ function initial(): ReactiveSessionInitial3D<Game> {
         { id: 'p', cell: [0, 1, 0], velocityQ: [1024, 0, 0] },
       ]),
     );
-  return {
-    worldId: 'worker-world',
-    gameRulesVersion: 'worker-game-1',
-    domains,
-    game: {
-      ap: 4,
-      label: 'original',
-      memory,
-      units: [
-        {
-          id: 'rider',
-          body: createReactiveBody3D(view, {
-            minQ: [256, 512, 256],
-            sizeQ: [512, 512, 512],
-            gravityQ: 0,
-          }),
-        },
-      ],
-    },
-  };
+  return fixtures.sessionInput('worker-world', 'worker-game-1', domains, {
+    ap: 4,
+    label: 'original',
+    memory,
+    units: [
+      {
+        id: 'rider',
+        body: createReactiveBody3D(view, {
+          minQ: [256, 512, 256],
+          sizeQ: [512, 512, 512],
+          gravityQ: 0,
+        }),
+      },
+    ],
+  });
 }
 const bus = () => createWorkerBus<ReactiveWorkerWire3D>();
 const resources: (() => void)[] = [];
@@ -375,6 +357,7 @@ describe('bounded reactive worker authority', () => {
     await a.b.settle(ta.result);
     await b.b.settle(tb.result);
     expect(await a.b.settle(a.client.commit(ta))).toEqual(await b.b.settle(b.client.commit(tb)));
+    recordComparison('worker-continued-transport', b.client.snapshot());
     await done(a);
     await done(b);
   });
@@ -404,7 +387,11 @@ describe('bounded reactive worker authority', () => {
   test('closing during handshake waits for its acknowledgement then closes', async () => {
     const f = fixture(),
       close = f.client.close();
+    expect(f.client.close()).toBe(close);
+    expect(f.client.state.status).toBe('closing');
     await f.b.settle(close);
+    expect(f.client.close()).toBe(close);
+    expect(f.client.state.status).toBe('closed');
     expect(f.b.sent[0].map((m) => m.kind)).toEqual(['hello', 'close']);
   });
   test('unknown commands reject atomically and allow another preview', async () => {
@@ -420,6 +407,15 @@ describe('bounded reactive worker authority', () => {
   test('wrong application identity fails the handshake', async () => {
     const f = fixture(policy, initial(), { gameRulesVersion: 'other' });
     await expect(f.b.settle(f.client.ready)).rejects.toThrow(/identity/);
+    expect(f.client.state.status).toBe('failed');
+  });
+  test('a handshake failure also rejects a pending close without sending it', async () => {
+    const f = fixture(policy, initial(), { gameRulesVersion: 'other' });
+    const end = f.client.close();
+    await expect(f.b.settle(f.client.ready)).rejects.toThrow(/identity/);
+    await expect(end).rejects.toThrow(/identity/);
+    expect(f.client.close()).toBe(end);
+    expect(f.b.sent[0].map((m) => m.kind)).toEqual(['hello']);
     expect(f.client.state.status).toBe('failed');
   });
   test('wrong catalog state fails the handshake', async () => {

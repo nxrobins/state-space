@@ -1,4 +1,5 @@
 /** Conservative cross-domain exchange. No placement, tick or external energy. */
+import { startReactiveJob3D } from './reactive-job.js';
 import { MAT, PHASE, PHASE_SHIFT, COLD_STRIDE, COLD_COHESION } from '../../generated/materials.js';
 import { ANCHOR_3D, BONDS_3D, structuralNeighbor } from '../structural-mechanics.js';
 import {
@@ -87,8 +88,8 @@ export function createReactiveTransferJob3D(
   raw: ReactiveDomainsSnapshot3D,
   request: ReactiveTransferRequest3D,
 ): ReactiveTransferJob3D {
-  let before: ReactiveDomainsSnapshot3D | null = readReactiveDomainsSnapshot3D(registry, raw),
-    current: ReactiveDomainsSnapshot3D | null = structuredClone(before);
+  const before = readReactiveDomainsSnapshot3D(registry, raw),
+    current = structuredClone(before);
   reactiveFields3D(
     request,
     ['from', 'to', 'cells', 'offset'],
@@ -109,22 +110,22 @@ export function createReactiveTransferJob3D(
   const offset = coordinate(request.offset),
     selected = reactiveArray3D(request.cells, REACTIVE_TRANSFER_LIMITS_3D.cells);
   if (!selected.length) throw Error('Transfer must select existing matter.');
-  let source: ReactiveMaterialBlock3D | null = reactiveDomain3D(current, from).block,
-    target: ReactiveMaterialBlock3D | null = reactiveDomain3D(current, to).block;
+  const source = reactiveDomain3D(current, from).block,
+    target = reactiveDomain3D(current, to).block;
   const sourceHolds = new Set(
     reactiveHeldCells3D(reactiveSnapshotHolds3D(reactiveDomain3D(before, from))),
   );
   const targetHolds = new Set(
     reactiveHeldCells3D(reactiveSnapshotHolds3D(reactiveDomain3D(before, to))),
   );
-  let pairs = selected
+  const pairs = selected
     .map((value) => {
       const c = coordinate(value);
       return {
-        from: index(c, source!),
+        from: index(c, source),
         to: index(
           c.map((v, axis) => v + offset[axis]),
-          target!,
+          target,
         ),
       };
     })
@@ -156,118 +157,87 @@ export function createReactiveTransferJob3D(
       }
   }
   cutBonds.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let expectedStructure: number[] | null = source.structure.slice(),
-    completedPairs = 0,
-    lastAdvanceWork = 0;
-  const totalPairs = pairs.length;
-  let status: ReactiveTransferProgress3D['status'] = 'running',
-    phase: ReactiveTransferProgress3D['phase'] = 'swap',
-    result: ReactiveTransferResult3D | null = null;
-  const progress = (): ReactiveTransferProgress3D => ({
-    status,
-    phase,
-    completedPairs,
+  const expectedStructure = source.structure.slice(),
+    totalPairs = pairs.length;
+  const progress: ReactiveTransferProgress3D = {
+    status: 'running',
+    phase: 'swap',
+    completedPairs: 0,
     totalPairs,
-    lastAdvanceWork,
-  });
-  const release = () => {
-    before = current = null;
-    source = target = null;
-    expectedStructure = null;
-    pairs = [];
-    members.clear();
-    sourceHolds.clear();
-    targetHolds.clear();
+    lastAdvanceWork: 0,
   };
-  const cancel = () => {
-    if (status !== 'running') return false;
-    release();
-    status = 'cancelled';
-    return true;
-  };
-  return Object.freeze({
-    progress,
-    cancel,
-    advance(work: number = 64) {
-      reactiveInteger3D(work, 1, REACTIVE_TRANSFER_LIMITS_3D.work);
-      if (status !== 'running' || !before || !current || !source || !target)
-        throw Error('Reactive transfer is no longer running.');
-      lastAdvanceWork = 0;
-      try {
-        if (phase === 'swap') {
-          const end = Math.min(totalPairs, completedPairs + work);
-          for (; completedPairs < end; completedPairs++) {
-            const { from: i, to: j } = pairs[completedPairs],
-              word = target.packedCells[j],
-              p = (word >>> PHASE_SHIFT) & 15;
-            const loose = [PHASE.GAS, PHASE.POWDER, PHASE.LIQUID, PHASE.VISCOUS, PHASE.MOLTEN].some(
-              (v) => v === p,
-            );
-            const cohesive =
-              [PHASE.SOLID, PHASE.FROZEN].some((v) => v === p) &&
-              cold[(word & 255) * COLD_STRIDE + COLD_COHESION] > 0;
-            if (
-              targetHolds.has(j) ||
-              target.structure[j] !== 0 ||
-              ((word & 255) !== MAT.AIR && (displacement !== 'mobile' || (!loose && !cohesive)))
-            )
-              throw Error('Reactive transfer destination is obstructed.');
-            sourceDelta += BigInt(target.energyQ[j]) - BigInt(source.energyQ[i]);
-            for (const key of ['packedCells', 'energyQ', 'structure'] as const)
-              [source[key][i], target[key][j]] = [target[key][j], source[key][i]];
-            lastAdvanceWork++;
-          }
-          if (completedPairs === totalPairs) phase = 'publish';
-        } else if (phase === 'publish') {
-          const validated = readReactiveDomainsSnapshot3D(registry, current),
-            afterQ = reactiveDomainsEnergyQ3D(validated);
-          if (afterQ !== initialQ) throw Error('Reactive transfer lost conserved energy.');
-          const oldSource = reactiveDomain3D(before, from).block,
-            oldTarget = reactiveDomain3D(before, to).block;
-          for (const { from: i, to: j } of pairs) {
-            if (
-              target.packedCells[j] !== oldSource.packedCells[i] ||
-              target.energyQ[j] !== oldSource.energyQ[i] ||
-              target.structure[j] !== expectedStructure![i] ||
-              source.packedCells[i] !== oldTarget.packedCells[j] ||
-              source.energyQ[i] !== oldTarget.energyQ[j] ||
-              source.structure[i] !== oldTarget.structure[j]
-            )
-              throw Error('Reactive transfer changed material history.');
-          }
-          result = {
-            state: validated,
-            receipt: {
-              rulesVersion: REACTIVE_TRANSFER_RULES_3D,
-              materialCatalogHash: registry.hash,
-              tick: before.tick,
-              from,
-              to,
-              sources: pairs.map((p) => p.from),
-              destinations: pairs.map((p) => p.to),
-              sourceEnergyDeltaQ: sourceDelta.toString(),
-              destinationEnergyDeltaQ: (-sourceDelta).toString(),
-              externalEnergyQ: '0',
-              cutBonds,
-              releasedAnchors,
-              sourceChangedCells: changed(oldSource, source),
-              destinationChangedCells: changed(oldTarget, target),
-              energy: { beforeQ: initialQ.toString(), afterQ: afterQ.toString(), driftQ: '0' },
-            },
-          };
-          release();
-          status = 'complete';
-          phase = 'complete';
+  return startReactiveJob3D(progress, {
+    work: REACTIVE_TRANSFER_LIMITS_3D.work,
+    copy: 'structured',
+    stopped: 'Reactive transfer is no longer running.',
+    incomplete: 'Reactive transfer is not complete.',
+
+    step(work): ReactiveTransferResult3D | undefined {
+      progress.lastAdvanceWork = 0;
+      if (progress.phase === 'swap') {
+        const end = Math.min(totalPairs, progress.completedPairs + work);
+        for (; progress.completedPairs < end; progress.completedPairs++) {
+          const { from: i, to: j } = pairs[progress.completedPairs],
+            word = target.packedCells[j],
+            p = (word >>> PHASE_SHIFT) & 15;
+          const loose = [PHASE.GAS, PHASE.POWDER, PHASE.LIQUID, PHASE.VISCOUS, PHASE.MOLTEN].some(
+            (v) => v === p,
+          );
+          const cohesive =
+            [PHASE.SOLID, PHASE.FROZEN].some((v) => v === p) &&
+            cold[(word & 255) * COLD_STRIDE + COLD_COHESION] > 0;
+          if (
+            targetHolds.has(j) ||
+            target.structure[j] !== 0 ||
+            ((word & 255) !== MAT.AIR && (displacement !== 'mobile' || (!loose && !cohesive)))
+          )
+            throw Error('Reactive transfer destination is obstructed.');
+          sourceDelta += BigInt(target.energyQ[j]) - BigInt(source.energyQ[i]);
+          for (const key of ['packedCells', 'energyQ', 'structure'] as const)
+            [source[key][i], target[key][j]] = [target[key][j], source[key][i]];
+          progress.lastAdvanceWork++;
         }
-      } catch (error) {
-        cancel();
-        throw error;
+        if (progress.completedPairs === totalPairs) progress.phase = 'publish';
+      } else if (progress.phase === 'publish') {
+        const validated = readReactiveDomainsSnapshot3D(registry, current),
+          afterQ = reactiveDomainsEnergyQ3D(validated);
+        if (afterQ !== initialQ) throw Error('Reactive transfer lost conserved energy.');
+        const oldSource = reactiveDomain3D(before, from).block,
+          oldTarget = reactiveDomain3D(before, to).block;
+        for (const { from: i, to: j } of pairs) {
+          if (
+            target.packedCells[j] !== oldSource.packedCells[i] ||
+            target.energyQ[j] !== oldSource.energyQ[i] ||
+            target.structure[j] !== expectedStructure[i] ||
+            source.packedCells[i] !== oldTarget.packedCells[j] ||
+            source.energyQ[i] !== oldTarget.energyQ[j] ||
+            source.structure[i] !== oldTarget.structure[j]
+          )
+            throw Error('Reactive transfer changed material history.');
+        }
+        const result: ReactiveTransferResult3D = {
+          state: validated,
+          receipt: {
+            rulesVersion: REACTIVE_TRANSFER_RULES_3D,
+            materialCatalogHash: registry.hash,
+            tick: before.tick,
+            from,
+            to,
+            sources: pairs.map((p) => p.from),
+            destinations: pairs.map((p) => p.to),
+            sourceEnergyDeltaQ: sourceDelta.toString(),
+            destinationEnergyDeltaQ: (-sourceDelta).toString(),
+            externalEnergyQ: '0',
+            cutBonds,
+            releasedAnchors,
+            sourceChangedCells: changed(oldSource, source),
+            destinationChangedCells: changed(oldTarget, target),
+            energy: { beforeQ: initialQ.toString(), afterQ: afterQ.toString(), driftQ: '0' },
+          },
+        };
+        progress.phase = 'complete';
+        return result;
       }
-      return progress();
     },
-    result() {
-      if (!result || status !== 'complete') throw Error('Reactive transfer is not complete.');
-      return structuredClone(result);
-    },
-  });
+  }).job;
 }

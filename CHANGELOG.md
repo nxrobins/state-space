@@ -11,7 +11,7 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-02)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-13)
 
 ### Added
 
@@ -109,6 +109,95 @@ date of the last change in the section.
 
 ### Changed
 
+- Share tactical branch setup, paused driver steps and rollback checks in
+  gameplay and session tests (#187).
+- Share geometry batches, malformed input checks and reactive preview setup in
+  worker contract tests (#186).
+
+- Group Relic Line progression by axis and share tower tuning and the
+  display of earned bonuses (#184).
+- Share rollback assertions, reentry attempts and ordered cell selections in
+  reactive transaction tests (#183).
+- Share tactical worker test setup and helpers for delayed, dropped and
+  deliberately malformed replies (#182).
+- Share opposed particle pairs, wall contacts and invalid inputs across the
+  fluid reference tests (#181).
+- Share branch setup, rollback checks and actor inputs across reactive session,
+  geometry, movement and transport tests (#180).
+- Share seeded run setup, card, enemy, wave and choice fixtures across Relic Line
+  simulation tests and reuse the profile tests' in-memory store (#179).
+
+- Share setup and continuation checks in the reactive and tactical SDK clients.
+  Run both clients in CI and check reactive continuation from the tarball (#178).
+
+- Share Relic Line rewards, hero recruitment, enemy modifiers, path geometry
+  and catalog identifiers. Skip field creation while the menu is idle (#177).
+
+- Share session inputs, small structural worlds and main-world command
+  fixtures across tactical and reactive tests (#176).
+
+- Share chunked world setup, save types and GPU adapters while retaining
+  separate CPU classes, size limits and save versions (#175).
+
+- Share multiphysics test scenes, thermal cases, finite battery inputs and
+  worker setup across the world and reference suites (#174).
+
+- Share test grid sizes, material profiles, seeded inputs and bonded stone
+  rows across the reactive suites while retaining their independent physics checks (#173).
+
+- Share progress, cancellation and result publication across seven reactive
+  jobs while keeping their work budgets and simulation steps specific to each job (#172).
+
+- Share the browser replay and reporting code for Volume Lab, Crossing and
+  Cavern while keeping each demo's reference format and acceptance checks (#171).
+
+- Share Element Fighter special move definitions, neutral action defaults and
+  test fighter setup while retaining distinct command directions (#170).
+
+- Share terrain transaction setup, fixed-point body inputs and translation
+  scenes across tests while keeping each game's policy explicit (#169).
+
+- Share controller lifetimes and browser mocks in the tactical slab tests,
+  recording final state, driver counts and UI messages for comparison (#168).
+
+- Re-export complete modules in the experimental tactical, reactive and
+  multiphysics SDKs and check their public types and runtime names (#167).
+
+- Share client setup, geometry inputs and malformed history checks across
+  tactical worker tests while retaining per-case message traces (#166).
+
+- Share canvas ownership and WebGPU frame submission across the reactive
+  chamber and multiphysics builder while keeping their scene rules separate (#165).
+
+- Share inert tactical drivers and synthetic support, motion and path inputs
+  across the gameplay, worker and slab tests (#164).
+
+- Define Relic Line cards, sprite keys and progression tiers through shared
+  typed catalogs while retaining the original draw order (#163).
+
+- Share material setup, world construction and bounded preview helpers in
+  reactive tests. Keep the per-scene inputs and expectations in each suite (#162).
+
+- Share supervised report setup and history recording across six crossing
+  checks, keeping the scene rules and comparison criteria in each driver (#161).
+
+- Share preview boundary checks for reactive movement reports and the actor carry
+  calculation for terrain translations and reactive commands. Reuse the same
+  reentry guard for reactive world, domain and session changes (#160).
+
+- Share record, dense array, body and carry checks across experimental 3D readers. Validate
+  motion and path reports against the same tactical tick and domain order while
+  keeping each report's entry budget and wire format (#159).
+
+- Share startup and shutdown handling between tactical and reactive Worker clients.
+  Validate tactical replies with their requests and share the list of read-only operations
+  between the client and host. Run the motion and path report contracts with shared
+  asynchronous test fixtures (#158).
+
+- Share the collision diagnostic runners and reports across fixed recipes. Use the same
+  chunk ordering, region reads and edit validation for finite and active worlds. Share
+  browser Worker event handling and the tactical capture test setup (#157).
+
 - Allow the supervised unit suite 240 seconds instead of 120, in `npm test` and in CI. Under
   the supervisor's Windows CPU cap the suite finished within seconds of the old limit. The
   smoke, native and legacy demo limits are unchanged (#153).
@@ -190,6 +279,9 @@ date of the last change in the section.
   (#115, #116, #117).
 
 ### Fixed
+
+- Bind Cavern replay and edit checks to the shared chunk operations introduced
+  in #175. Reject missing or stale CPU inputs before browser startup (#185).
 
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence

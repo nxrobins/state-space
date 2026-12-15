@@ -1,13 +1,6 @@
+import { deferred } from '../../test-support/async-fixture.js';
 import { describe, expect, test, vi } from 'vitest';
 import { createChamberLifecycle } from '../../../examples/reactive-chamber/lifecycle.js';
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((a, b) => {
-    resolve = a;
-    reject = b;
-  });
-  return { promise, resolve, reject };
-}
 const host = () => {
   const dispose = vi.fn(async () => {});
   let closing: Promise<void> | undefined;

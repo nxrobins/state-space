@@ -1,11 +1,12 @@
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Tiny local CPU kernels only: no world stepping or structural solves. */
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
   editReactiveMaterialBlock3D as edit,
   readReactiveMaterialBlock3D,
   MAT,
@@ -23,19 +24,17 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D, conductive: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(c);
+  r = await fixtures.insulatedRegistry();
   conductive = await createReactiveMaterialRegistry3D();
 });
 const at = { x: 0, y: 0, z: 0 };
 function room(
   edits: ReactiveMaterialEdit3D[],
-  size = { width: 2, height: 1, depth: 1 },
+  size = gridSize(2, 1, 1),
   registry = r,
   fill: number = MAT.AIR,
 ) {
-  return state(registry, edit(registry, block(registry, size, fill), edits).block);
+  return state(registry, fixtures.editedBlock(registry, size, edits, fill));
 }
 function hot(thermal = 181): ReactiveMaterialEdit3D {
   return { ...at, kind: 'place', material: MAT.WOOD, thermal };
@@ -76,7 +75,7 @@ describe('exact local reactive evolution', () => {
   test('fuel without an oxidizer retains all its energy and damage', () => {
     const s = room(
       [hot(), { ...at, kind: 'integrity', integrity: 13 }],
-      { width: 2, height: 1, depth: 1 },
+      gridSize(2, 1, 1),
       r,
       MAT.STONE,
     );
@@ -85,26 +84,26 @@ describe('exact local reactive evolution', () => {
     balanced(out);
   });
   test('sealed singleton fuel cannot burn across a boundary', () => {
-    const s = room([hot()], { width: 1, height: 1, depth: 1 }),
+    const s = room([hot()], cube(1)),
       out = advance(r, s);
     expect(out.state.block).toEqual(s.block);
     expect(out.report.reactedPairs).toEqual([]);
   });
   test('competition consumes one oxidizer once and leaves the rejected fuel intact', () => {
-    const s = room([hot(), { ...hot(), x: 2 }], { width: 3, height: 1, depth: 1 }),
+    const s = room([hot(), { ...hot(), x: 2 }], gridSize(3, 1, 1)),
       out = advance(r, s);
     expect(out.report.reactedPairs).toEqual([{ fuel: 2, oxidizer: 1, transferredEnergyQ: 10240 }]);
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.WOOD, MAT.FIRE, MAT.ASH]);
     balanced(out);
   });
   test('one fuel cannot consume two oxidizers in one cycle', () => {
-    const out = advance(r, room([{ ...hot(), x: 1 }], { width: 3, height: 1, depth: 1 }));
+    const out = advance(r, room([{ ...hot(), x: 1 }], gridSize(3, 1, 1)));
     expect(out.report.reactedPairs).toHaveLength(1);
     expect(out.state.block.packedCells.filter((v) => (v & 255) === MAT.AIR)).toHaveLength(1);
     balanced(out);
   });
   test('direction rotation exercises all six signed neighbor directions', () => {
-    const s = room([{ ...hot(), x: 1, y: 1, z: 1 }], { width: 3, height: 3, depth: 3 });
+    const s = room([{ ...hot(), x: 1, y: 1, z: 1 }], cube(3));
     for (let cycle = 0; cycle < 6; cycle++) {
       const out = advance(r, { ...s, cycle });
       expect(out.report.reactedPairs).toEqual([
@@ -119,7 +118,7 @@ describe('exact local reactive evolution', () => {
         { ...hot(), x: 2 },
         { ...at, y: 1, kind: 'place', material: MAT.AIR },
       ],
-      { width: 3, height: 3, depth: 1 },
+      gridSize(3, 3, 1),
       r,
       MAT.STONE,
     );
@@ -128,7 +127,7 @@ describe('exact local reactive evolution', () => {
     expect(out.state.block).toEqual(s.block);
   });
   test('disjoint reacting pairs conserve energy and report ascending fuel indices', () => {
-    const s = room([hot(), { ...hot(), x: 3 }], { width: 5, height: 1, depth: 1 }),
+    const s = room([hot(), { ...hot(), x: 3 }], gridSize(5, 1, 1)),
       out = advance(r, s);
     expect(out.report.reactedPairs.map((p) => p.fuel)).toEqual([0, 3]);
     expect(new Set(out.report.reactedPairs.map((p) => p.oxidizer)).size).toBe(2);
@@ -182,7 +181,7 @@ describe('exact local reactive evolution', () => {
         { ...at, x: 1, kind: 'place', material: MAT.WOOD, thermal: 20 },
         { ...at, y: 1, kind: 'place', material: MAT.WATER, thermal: 20 },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     const out = advance(r, s);
     expect(out.report.extinguishedCells).toEqual([0]);
@@ -204,7 +203,7 @@ describe('exact local reactive evolution', () => {
         { ...at, kind: 'integrity', integrity: 73 },
         { ...at, kind: 'anchor', anchored: true },
       ],
-      { width: 2, height: 2, depth: 1 },
+      gridSize(2, 2, 1),
     );
     const out = advance(r, s);
     expect(out.state.block.structure[0]).toBe(0);
@@ -225,31 +224,22 @@ describe('exact local reactive evolution', () => {
   test('custom fuels use catalog energy, threshold and both products', async () => {
     const row = r.material(MAT.WOOD),
       custom = await r.extend([
-        {
-          ...row,
-          id: 200,
-          name: 'resin',
-          properties: {
-            ...row.properties,
-            fuel_energy: 81,
-            flash_point: 10,
-            smoke_product: MAT.SMOKE,
-          },
-        },
+        fixtures.variant(row, 200, 'resin', {
+          fuel_energy: 81,
+          flash_point: 10,
+          smoke_product: MAT.SMOKE,
+        }),
       ]);
     const s = room([{ ...at, kind: 'place', material: 200, thermal: 11 }], undefined, custom),
       out = advance(custom, s);
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.ASH, MAT.SMOKE]);
     expect(out.report.reactedPairs[0].transferredEnergyQ).toBe(81 * 128);
+    recordComparison('inputs-fuel', [custom.toCatalog(), out]);
     expect(out.report.energy.afterQ).toBe(out.report.energy.beforeQ);
     expect(out.report.energy.chemicalAfterQ).toBe('0');
   });
   test('heat exchanges along X Y and Z with a hand-calculated exact flux', () => {
-    for (const size of [
-      { width: 2, height: 1, depth: 1 },
-      { width: 1, height: 2, depth: 1 },
-      { width: 1, height: 1, depth: 2 },
-    ]) {
+    for (const size of [gridSize(2, 1, 1), gridSize(1, 2, 1), gridSize(1, 1, 2)]) {
       const s = room(
         [{ ...at, kind: 'place', material: MAT.STONE, thermal: 100 }],
         size,
@@ -276,7 +266,7 @@ describe('exact local reactive evolution', () => {
           { ...at, kind: 'place', material: MAT.WATER },
           { ...at, kind: 'energy', energyQ },
         ],
-        { width: 1, height: 1, depth: 1 },
+        cube(1),
       );
       const out = advance(r, s);
       expect(out.state.block.packedCells[0] & 255).toBe(
@@ -292,7 +282,7 @@ describe('exact local reactive evolution', () => {
         { ...at, kind: 'place', material: MAT.WATER },
         { ...at, kind: 'energy', energyQ: 0 },
       ],
-      { width: 2, height: 1, depth: 1 },
+      gridSize(2, 1, 1),
       r,
       MAT.ICE,
     );
@@ -327,7 +317,7 @@ describe('exact local reactive evolution', () => {
           { ...at, kind: 'place', material: id },
           { ...at, kind: 'energy', energyQ },
         ],
-        { width: 1, height: 1, depth: 1 },
+        cube(1),
       );
       const out = advance(r, s);
       expect(out.state.block.packedCells[0] & 255).toBe(to);
@@ -346,18 +336,12 @@ describe('exact local reactive evolution', () => {
       };
     c.propertiesCatalog.materials.push(
       { ...base, id: 200, name: 'solid_a', properties: clear },
-      {
-        ...base,
-        id: 201,
-        name: 'solid_b',
-        properties: {
-          ...base.properties,
-          melts_into: 0,
-          freezes_into: 200,
-          freeze_point: 40,
-          phase_energy: 10,
-        },
-      },
+      fixtures.variant(base, 201, 'solid_b', {
+        melts_into: 0,
+        freezes_into: 200,
+        freeze_point: 40,
+        phase_energy: 10,
+      }),
     );
     c.materialIds.push(200, 201);
     const custom = await createReactiveMaterialRegistry3D(c);
@@ -373,6 +357,7 @@ describe('exact local reactive evolution', () => {
       MAT.STONE,
     );
     const out = advance(custom, s);
+    recordComparison('solid-phase-change', out);
     expect(out.state.block.packedCells[0] & 255).toBe(201);
     expect(out.state.block.structure).toEqual(s.block.structure);
   });
@@ -380,12 +365,9 @@ describe('exact local reactive evolution', () => {
     const c = r.toCatalog(),
       fuel = c.propertiesCatalog.materials.find((m) => m.id === MAT.WOOD)!;
     const ash = r.material(MAT.ASH);
-    c.propertiesCatalog.materials.push({
-      ...ash,
-      id: 200,
-      name: 'char',
-      properties: { ...ash.properties, default_phase: PHASE.SOLID, cohesion: 20 },
-    });
+    c.propertiesCatalog.materials.push(
+      fixtures.variant(ash, 200, 'char', { default_phase: PHASE.SOLID, cohesion: 20 }),
+    );
     c.materialIds.push(200);
     fuel.properties.burns_into = 200;
     const custom = await createReactiveMaterialRegistry3D(c);
@@ -402,5 +384,6 @@ describe('exact local reactive evolution', () => {
     expect(out.state.block.packedCells[0] & 255).toBe(200);
     expect(out.state.block.structure[0]).toBe(255);
     expect(out.report.energy.beforeQ).toBe(out.report.energy.afterQ);
+    recordComparison('inputs-char', [custom.toCatalog(), out]);
   });
 });

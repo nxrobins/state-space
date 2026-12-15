@@ -1,12 +1,13 @@
+import { expectRollback, reenterOnKeys } from '../../test-support/transaction-checks.js';
+import { cube, gridSize } from '../../test-support/grid-size.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 /** Integrated tiny reactive worlds; old M5 runtime is explicitly trapped. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
   createReactiveEvolutionState3D,
   advanceReactiveEvolution3D,
   createReactiveStructureJob3D,
@@ -26,33 +27,18 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const catalog = defaultReactiveMaterialCatalog3D();
-  for (const m of catalog.propertiesCatalog.materials) m.properties.conductivity = 0;
-  r = await createReactiveMaterialRegistry3D(catalog);
+  r = await fixtures.insulatedRegistry();
 });
 const at = { x: 0, y: 0, z: 0 };
-const place = (
-  x: number,
-  y = 0,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 20,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
-function fixture(
-  edits: ReactiveMaterialEdit3D[] = [],
-  dimensions = { width: 2, height: 2, depth: 1 },
-  tick = 0,
-) {
+const place = fixtures.placeAlongX;
+function fixture(edits: ReactiveMaterialEdit3D[] = [], dimensions = gridSize(2, 2, 1), tick = 0) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return state(r, edit(r, block(r, dimensions), edits).block, tick);
+  return fixtures.world(r, dimensions, edits, tick);
 }
 function finish(j: ReactiveWorldTickJob3D, budget = 64) {
-  let calls = 0;
-  while (j.progress().status === 'running') {
-    if (++calls > 20 * 125 + 64) throw Error('Tiny fixture exceeded its work bound.');
-    j.advance(budget);
-  }
-  return j.result();
+  return fixtures
+    .finishJob(j, budget, 20 * 125 + 64, 'Tiny fixture exceeded its work bound.')
+    .result();
 }
 function advance(s: ReactiveWorldSnapshot3D, budget = 64) {
   return finish(job(r, s), budget);
@@ -65,18 +51,11 @@ function commit(w: ReactiveWorld3D, budget = 64) {
 function bridge(material: number = MAT.WOOD, thermal = 181, tick = 0) {
   return fixture(
     [
-      ...Array.from({ length: 5 }, (_, x) => place(x)),
-      ...Array.from({ length: 4 }, (_, x) => ({
-        ...at,
-        x,
-        kind: 'bond' as const,
-        direction: 1,
-        bonded: true,
-      })),
+      ...fixtures.bondedStoneRow(0, 20),
       place(0, 1, 0, material, thermal),
       { ...at, y: 1, kind: 'anchor', anchored: true },
     ],
-    { width: 5, height: 3, depth: 1 },
+    gridSize(5, 3, 1),
     tick,
   );
 }
@@ -98,6 +77,7 @@ describe('complete reactive world tick', () => {
     const structural = createReactiveStructureJob3D(r, evolution.state.block);
     while (structural.progress().status === 'running') structural.advance(7);
     const out = advance(s);
+    recordComparison('world-composition', out);
     expect(out.state.block).toEqual(structural.result().block);
     expect(out.report.evolution).toEqual(evolution.report);
     expect(out.report.structure).toEqual(structural.result().report);
@@ -122,7 +102,7 @@ describe('complete reactive world tick', () => {
     expect(out.state.block.packedCells[0] & 255).toBe(MAT.WATER);
   });
   test('movement followed by freezing publishes a supported ice cell without implicit bonds', () => {
-    const out = advance(fixture([place(0, 0, 0, MAT.WATER, 0)], { width: 1, height: 2, depth: 1 }));
+    const out = advance(fixture([place(0, 0, 0, MAT.WATER, 0)], gridSize(1, 2, 1)));
     expect(out.state.block.packedCells.map((v) => v & 255)).toEqual([MAT.AIR, MAT.ICE]);
     expect(out.state.block.structure).toEqual([0, 255]);
     expect(out.report.structure.distances).toEqual([-1, 0]);
@@ -132,9 +112,7 @@ describe('complete reactive world tick', () => {
     ]);
   });
   test('smoke continues to move after combustion and structural settlement', () => {
-    const first = advance(
-        fixture([place(0, 2, 0, MAT.WOOD, 181)], { width: 1, height: 3, depth: 1 }),
-      ),
+    const first = advance(fixture([place(0, 2, 0, MAT.WOOD, 181)], gridSize(1, 3, 1))),
       second = advance(first.state);
     expect(second.state.block.packedCells.map((v) => v & 255)).toEqual([
       MAT.SMOKE,
@@ -186,7 +164,7 @@ describe('complete reactive world tick', () => {
         { ...at, kind: 'bond', direction: 1, bonded: true },
         { ...at, x: 1, kind: 'integrity', integrity: 73 },
       ],
-      { width: 2, height: 3, depth: 1 },
+      gridSize(2, 3, 1),
     );
     const first = advance(s),
       second = advance(first.state),
@@ -196,11 +174,7 @@ describe('complete reactive world tick', () => {
     expect(third.state.block).toEqual(second.state.block);
   });
   test('odd and singleton dimensions retain all coordinates and closed energy', () => {
-    for (const dimensions of [
-      { width: 1, height: 1, depth: 1 },
-      { width: 1, height: 3, depth: 5 },
-      { width: 5, height: 1, depth: 3 },
-    ]) {
+    for (const dimensions of [cube(1), gridSize(1, 3, 5), gridSize(5, 1, 3)]) {
       const s = fixture([place(0)], dimensions),
         out = advance(s);
       expect(read(r, out.state)).toEqual(out.state);
@@ -264,7 +238,7 @@ describe('complete reactive world tick', () => {
     expect(j.progress().status).toBe('complete');
   });
   test('cancel at every incomplete advance boundary preserves the entire input', () => {
-    const s = fixture([place(0)], { width: 1, height: 1, depth: 1 }),
+    const s = fixture([place(0)], cube(1)),
       before = structuredClone(s),
       full = job(r, s);
     let calls = 0;
@@ -373,8 +347,7 @@ describe('owned world publication and accounting', () => {
       before = w.snapshot(),
       j = w.prepareTick();
     j.advance();
-    expect(() => w.commitTick(j)).toThrow(/complete/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /complete/);
     expect(w.revision).toBe(0);
     finish(j);
     expect(w.commitTick(j).toRevision).toBe(1);
@@ -388,8 +361,7 @@ describe('owned world publication and accounting', () => {
     finish(j);
     w.commitTick(j);
     const before = w.snapshot();
-    expect(() => w.commitTick(j)).toThrow(/consumed/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /consumed/);
     expect(w.revision).toBe(1);
   });
   test('a separately created or other-world job cannot commit even at identical revision and tick', () => {
@@ -413,8 +385,7 @@ describe('owned world publication and accounting', () => {
     finish(second);
     w.commitTick(first);
     const before = w.snapshot();
-    expect(() => w.commitTick(second)).toThrow(/stale/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(second), /stale/);
   });
   test('edits invalidate prepared ticks even when the edit is a no-op', () => {
     const w = world(r, bridge().block),
@@ -425,8 +396,7 @@ describe('owned world publication and accounting', () => {
     expect(receipt.toRevision).toBe(1);
     expect(receipt.receipt.changedCells).toEqual([]);
     const before = w.snapshot();
-    expect(() => w.commitTick(j)).toThrow(/stale/);
-    expect(w.snapshot()).toEqual(before);
+    expectRollback(w, before, () => w.commitTick(j), /stale/);
     expect(w.tick).toBe(0);
   });
   test('a restore to identical coordinates invalidates older jobs by live revision', () => {
@@ -503,8 +473,7 @@ describe('owned world publication and accounting', () => {
       { ...before, block: { ...before.block, structure: [0] } },
       null,
     ]) {
-      expect(() => w.restore(bad)).toThrow();
-      expect(w.snapshot()).toEqual(before);
+      expectRollback(w, before, () => w.restore(bad));
       expect(w.energyBalance()).toEqual(balance);
       expect(w.revision).toBe(1);
     }
@@ -526,18 +495,9 @@ describe('owned world publication and accounting', () => {
       before = w.snapshot(),
       balance = w.energyBalance();
     let attempted = false;
-    const command = new Proxy(place(0, 0, 0, MAT.AIR), {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.edit([]);
-          } catch {
-            /* caller swallows the rejection */
-          }
-        }
-        return Reflect.ownKeys(target);
-      },
+    const command = reenterOnKeys(place(0, 0, 0, MAT.AIR), () => {
+      attempted = true;
+      w.edit([]);
     });
     expect(() => w.edit([command])).toThrow(/reentry/);
     expect(attempted).toBe(true);
@@ -548,23 +508,12 @@ describe('owned world publication and accounting', () => {
   test('swallowed reentrant restore or prepare cannot alter or authorize a candidate', () => {
     const w = world(r, bridge().block),
       before = w.snapshot();
-    let attempted = false;
-    const saved = new Proxy(before, {
-      ownKeys(target) {
-        if (!attempted) {
-          attempted = true;
-          try {
-            w.restore(before);
-          } catch {}
-          try {
-            w.prepareTick();
-          } catch {}
-        }
-        return Reflect.ownKeys(target);
-      },
-    });
-    expect(() => w.restore(saved)).toThrow(/reentry/);
-    expect(w.snapshot()).toEqual(before);
+    const saved = reenterOnKeys(
+      before,
+      () => w.restore(before),
+      () => w.prepareTick(),
+    );
+    expectRollback(w, before, () => w.restore(saved), /reentry/);
     expect(w.revision).toBe(0);
   });
   test('commit receipts and energy observations cannot mutate authoritative storage', () => {

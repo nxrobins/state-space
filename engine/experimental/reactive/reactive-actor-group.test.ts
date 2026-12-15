@@ -1,18 +1,16 @@
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { twoStepsX } from '../../test-support/translation-routes.js';
 /** Real tiny reactive paths and shared actor arithmetic; native/M5 stepping held. */
 import { beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 
 import { createTerrainBody3D } from '../terrain/terrain-body.js';
 import { moveTerrainActors3D } from '../gameplay/actor-movement.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
   createReactiveBody3D as body,
@@ -36,9 +34,7 @@ import {
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let registry: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  registry = await createReactiveMaterialRegistry3D(c);
+  registry = await fixtures.insulatedRegistry();
 });
 type V = [number, number, number];
 type Game = {
@@ -55,33 +51,19 @@ const vector = (axis: number, amount: number): V => {
 };
 const vec = (x: number, y: number, z: number): V => [x * Q, y * Q, z * Q];
 const shape = { width: 5, height: 5, depth: 5 };
-const place = (
-  x = 1,
-  y = 3,
-  z = 2,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
+const place = fixtures.placement([1, 3, 2], MAT.STONE, 70);
 const platform: ReactiveTranslationRequest3D = { cells: [[1, 3, 2]], path: [[1, 0, 0]] };
 function initial(edits: ReactiveMaterialEdit3D[] = [], dimensions = shape) {
   expect(dimensions.width * dimensions.height * dimensions.depth).toBeLessThanOrEqual(125);
-  return {
-    worldId: 'group-room',
-    gameRulesVersion: 'group-game-1',
-    domains: domains(
-      registry,
-      world(registry, edit(registry, block(registry, dimensions), edits).block),
-    ),
-    game: { ap: 2, units: [], commands: [] } as Game,
-  };
+  return fixtures.sessionInput(
+    'group-room',
+    'group-game-1',
+    domains(registry, fixtures.world(registry, dimensions, edits)),
+    { ap: 2, units: [], commands: [] } as Game,
+  );
 }
 function finish(b: ReactiveBranch3D<Game>) {
-  let calls = 0;
-  while (['preparing', 'running'].includes(b.progress().status)) {
-    if (++calls > 10000) throw Error('Tiny fixture bound');
-    b.advance(7);
-  }
-  return b;
+  return fixtures.finishBranch(b, 7, 10000, 'Tiny fixture bound');
 }
 function actor(
   view: ReactiveGameplayGeometry3D,
@@ -112,7 +94,7 @@ function translated(
     },
   );
   const b = s.branch({ horizonTicks: 0, ...(enabled ? { translation: { maxEntries } } : {}) });
-  b.enqueue({ kind: 'translate', domain: null, request });
+  b.enqueue(fixtures.worldTranslation(request));
   finish(b);
   const before = c.beforeQueries(),
     after = c.queries(),
@@ -154,12 +136,7 @@ function tick(edits: ReactiveMaterialEdit3D[] = [], dimensions = shape, enabled 
     actor: (id: string, minQ: V, sizeQ?: V) => actor(before, id, minQ, sizeQ),
   };
 }
-function crossing(
-  path: V[] = [
-    [1, 0, 0],
-    [1, 0, 0],
-  ],
-) {
+function crossing(path: V[] = twoStepsX()) {
   const f = translated({ ...platform, path });
   return { ...f, units: [f.actor('a'), f.actor('b', vec(3.25, 2.25, 2.25))] };
 }
@@ -469,14 +446,17 @@ describe('reactive terrain and peer groups', () => {
     ).toEqual(expected);
   });
 });
-function translationGroupFixture() {
-  const f = translated({
+function liftPair(): ReactiveTranslationRequest3D {
+  return {
     cells: [
       [1, 3, 1],
       [3, 3, 3],
     ],
     path: [[0, -1, 0]],
-  });
+  };
+}
+function translationGroupFixture() {
+  const f = translated(liftPair());
   return {
     group: f.group,
     units: [f.actor('a', vec(1.25, 2.5, 1.25)), f.actor('b', vec(3.25, 2.5, 3.25))],
@@ -610,7 +590,7 @@ describe('reactive serial actor movement', () => {
     const s = session(registry, initial([place(1, 2, 1)])),
       a = actor(s.queries(), 'a', vec(1, 1, 1), vec(1, 1, 1), [0, 0, 0], 64),
       b = s.branch({ horizonTicks: 0 });
-    b.enqueue({ kind: 'edit', domain: null, edits: [place(1, 2, 1, MAT.AIR), place(2, 1, 1)] });
+    b.enqueue(fixtures.worldEdit(place(1, 2, 1, MAT.AIR), place(2, 1, 1)));
     finish(b);
     const out = moveActors(b.queries(), [a], [{ id: 'a', impulseQ: vec(3, 0, 0) }]).responses[0];
     expect(out.movedQ).toEqual([0, 64, 0]);
@@ -694,14 +674,9 @@ describe('reactive serial actor movement', () => {
     expect(moveActors(v, units, commands)).toEqual(expected);
   });
   test('M5 and reactive adapters preserve identical geometry and movement arithmetic', () => {
-    const old = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+    const old = structuralCube(4);
     old.setCell(3, 1, 1, MAT.STONE, 70);
-    const v = createTacticalSession3D({
-        worldId: 'old',
-        gameRulesVersion: 'g',
-        terrain: old.snapshot(),
-        game: {},
-      }).queries(),
+    const v = createTacticalSession3D(tacticalInput('old', 'g', old.snapshot(), {})).queries(),
       modern = session(
         registry,
         initial([place(3, 1, 1)], { width: 4, height: 4, depth: 4 }),
@@ -734,6 +709,7 @@ describe('reactive serial actor movement', () => {
         results.push(out);
         units = copy ? JSON.parse(JSON.stringify(out.bodies)) : out.bodies;
       }
+      if (copy) recordComparison('actors-eight-steps', results);
       return results;
     };
     expect(run(false)).toEqual(run(false));
@@ -753,24 +729,8 @@ describe('group policies and exact application transactions', () => {
       kind: 'game',
       game: { ...before.game, ap: 1, commands: [{ id: 'a', impulseQ: [0, 0, 1] }] },
     });
-    b.enqueue({
-      kind: 'edit',
-      domain: null,
-      edits: [
-        { kind: 'energy', x: 1, y: 3, z: 2, energyQ: before.domains.world.block.energyQ[66] + 256 },
-      ],
-    });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        ...platform,
-        path: [
-          [1, 0, 0],
-          [1, 0, 0],
-        ],
-      },
-    });
+    b.enqueue(fixtures.worldEnergy(1, 3, 2, before.domains.world.block.energyQ[66] + 256));
+    b.enqueue(fixtures.worldTranslation({ ...platform, path: twoStepsX() }));
     expect(() => finish(b)).toThrow(/peer-contact/);
     expect(s.snapshot()).toEqual(before);
     expect(s.energyBalance().driftQ).toBe(0n);
@@ -797,17 +757,7 @@ describe('group policies and exact application transactions', () => {
     const s = session(registry, input, policy),
       b = s.branch({ horizonTicks: 1, translation: {}, motion: {} });
     b.enqueue({ kind: 'game', game: { ...input.game, ap: 1 } });
-    b.enqueue({
-      kind: 'translate',
-      domain: null,
-      request: {
-        cells: [
-          [1, 3, 1],
-          [3, 3, 3],
-        ],
-        path: [[0, -1, 0]],
-      },
-    });
+    b.enqueue(fixtures.worldTranslation(liftPair()));
     finish(b);
     s.commit(b);
     const resumed = session(registry, input, policy);
@@ -836,7 +786,7 @@ describe('group policies and exact application transactions', () => {
         horizonTicks: 1,
         ...(owner === a ? { translation: {}, motion: {} } : {}),
       });
-      branch.enqueue({ kind: 'translate', domain: null, request: platform });
+      branch.enqueue(fixtures.worldTranslation(platform));
       finish(branch);
       owner.commit(branch);
     }

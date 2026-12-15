@@ -7,6 +7,7 @@ import {
   type TranslationResult3D,
   type CellCoordinate3D,
 } from '../interventions.js';
+import { assertRecordFields } from '../../portable-data.js';
 import {
   validateStructuralSnapshot3D,
   type StructuralSnapshot3D,
@@ -53,17 +54,7 @@ export type TranslationAction3D = {
   movement(): TranslationMovement3D;
 };
 function limit(options: TranslationPathOptions3D): number {
-  if (
-    !options ||
-    typeof options !== 'object' ||
-    Array.isArray(options) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(options)) ||
-    Reflect.ownKeys(options).some((k) => k !== 'maxEntries') ||
-    Object.values(Object.getOwnPropertyDescriptors(options)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid translation path options.');
+  assertRecordFields(options, [], ['maxEntries'], 'Invalid translation path options.');
   const n =
     Object.hasOwn(options, 'maxEntries') && options.maxEntries !== undefined
       ? options.maxEntries

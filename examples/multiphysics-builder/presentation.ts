@@ -1,4 +1,5 @@
 /** Pure snapshot-to-instance conversion and camera math. No DOM, GPU or physics authority. */
+import type { SceneCamera as BuilderCamera } from '../shared/instanced-renderer.js';
 import type {
   MultiphysicsProfiles3D,
   MultiphysicsSnapshot3D,
@@ -17,15 +18,7 @@ export type BuilderScene = {
   instances: Float32Array;
   bounds: { center: Vec3; radius: number };
 };
-export type BuilderCamera = {
-  eye: Vec3;
-  right: Vec3;
-  up: Vec3;
-  forward: Vec3;
-  fovY: number;
-  near: number;
-  far: number;
-};
+export type { BuilderCamera };
 const IDENTITY: Quat = [0, 0, 0, 1];
 function rgb(hex: string): Vec3 {
   const value = /^#([0-9a-f]{6})$/i.exec(hex)?.[1];

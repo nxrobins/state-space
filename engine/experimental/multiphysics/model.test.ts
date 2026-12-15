@@ -1,6 +1,6 @@
-import { beforeAll, expect, test } from 'vitest';
-import { createMultiphysicsProfiles3D, type MultiphysicsProfiles3D } from './profiles.js';
-import { seedThermalParcel3D } from './thermal.js';
+import { expect, test } from 'vitest';
+import { recordComparison } from '../../test-support/comparison.js';
+import { worldFixtures } from '../../test-support/multiphysics-scenes.js';
 import {
   createMultiphysicsSnapshot3D,
   readMultiphysicsSnapshot3D,
@@ -8,85 +8,68 @@ import {
   MULTIPHYSICS_SUBQ_PER_ENERGY_3D,
   type MultiphysicsInventory3D,
 } from './model.js';
-let profiles: MultiphysicsProfiles3D;
-beforeAll(async () => {
-  profiles = await createMultiphysicsProfiles3D();
-});
+
+const fixtures = worldFixtures();
+
+const restore = (raw: unknown) => readMultiphysicsSnapshot3D(fixtures.profiles, raw);
 const seed = (id: string, material = 'copper') =>
-  seedThermalParcel3D(profiles, {
-    id,
-    material,
-    owner: 'authored',
-    center: [0, 2, 0],
-    velocity: [1, 0, 0],
-  });
+  fixtures.parcel(id, material, 'authored', [0, 2, 0], { velocity: [1, 0, 0] });
 test('snapshots own parcels, bind profile/rules, and survive exact JSON restoration', () => {
   const initial = seed('a'),
-    snapshot = createMultiphysicsSnapshot3D(profiles, {
-      parcels: [initial],
-      settings: { gravity: [0, 0, 0] },
-    });
+    snapshot = fixtures.snapshot([initial], { settings: { gravity: [0, 0, 0] } });
+  recordComparison('scene-ownership', [initial, snapshot]);
   expect(snapshot.parcels[0].owner).toBe('solid:0');
   expect(snapshot.nextOwner).toBe(1);
-  expect(readMultiphysicsSnapshot3D(profiles, JSON.parse(JSON.stringify(snapshot)))).toEqual(
-    snapshot,
-  );
+  expect(restore(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
   expect(snapshot.parcels[0].center).not.toBe(initial.center);
-  expect(() =>
-    readMultiphysicsSnapshot3D(profiles, { ...snapshot, rules: 'reactive-world-2' }),
-  ).toThrow(/Incompatible/);
-  expect(() => readMultiphysicsSnapshot3D(profiles, { ...snapshot, catalogHash: 'other' })).toThrow(
-    /Incompatible/,
-  );
-  expect(() => readMultiphysicsSnapshot3D(profiles, { ...snapshot, unknown: 1 })).toThrow(/fields/);
+  expect(() => restore({ ...snapshot, rules: 'reactive-world-2' })).toThrow(/Incompatible/);
+  expect(() => restore({ ...snapshot, catalogHash: 'other' })).toThrow(/Incompatible/);
+  expect(() => restore({ ...snapshot, unknown: 1 })).toThrow(/fields/);
 });
 test('restoration rejects unaccounted mass, energy, and equal-energy momentum reversal', () => {
-  const snapshot = createMultiphysicsSnapshot3D(profiles, {
-    parcels: [seed('a')],
-    settings: { gravity: [0, 0, 0] },
-  });
+  const snapshot = fixtures.snapshot([seed('a')], { settings: { gravity: [0, 0, 0] } });
   const reversed = structuredClone(snapshot);
   reversed.parcels[0].velocity = [-1, 0, 0];
-  expect(() => readMultiphysicsSnapshot3D(profiles, reversed)).toThrow(/momentum/);
+  expect(() => restore(reversed)).toThrow(/momentum/);
   const mass = structuredClone(snapshot);
   mass.parcels[0].mass *= 2;
-  expect(() => readMultiphysicsSnapshot3D(profiles, mass)).toThrow(/mass/);
+  expect(() => restore(mass)).toThrow(/mass/);
   const heat = structuredClone(snapshot);
   heat.parcels[0].thermalQ++;
-  expect(() => readMultiphysicsSnapshot3D(profiles, heat)).toThrow(/energy/);
+  expect(() => restore(heat)).toThrow(/energy/);
 });
 test('grain bonds, moving anchors, and non-rigid bonded motion are rejected at admission', () => {
   const first = seed('a'),
     second = { ...seed('b'), center: [1, 2, 0] as const };
   const bond = { a: 'a', b: 'b', strength: 100, restLength: 1 };
+  expect(() => fixtures.snapshot([first], { anchors: ['a'] })).toThrow(/stationary/);
   expect(() =>
-    createMultiphysicsSnapshot3D(profiles, { parcels: [first], anchors: ['a'] }),
-  ).toThrow(/stationary/);
-  expect(() =>
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: [seed('a', 'sand'), seed('b', 'sand')],
-      bonds: [bond],
-    }),
+    fixtures.snapshot([seed('a', 'sand'), seed('b', 'sand')], { bonds: [bond] }),
   ).toThrow(/bond/);
   expect(() =>
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: [first, { ...second, velocity: [-1, 0, 0] }],
-      bonds: [bond],
-    }),
+    fixtures.snapshot([first, { ...second, velocity: [-1, 0, 0] }], { bonds: [bond] }),
   ).toThrow(/rigid/);
-  const valid = createMultiphysicsSnapshot3D(profiles, { parcels: [first, second], bonds: [bond] });
+  const valid = fixtures.snapshot([first, second], { bonds: [bond] });
+  recordComparison('scene-bond', valid);
   expect(valid.parcels.map((p) => p.owner)).toEqual(['solid:0', 'solid:0']);
 });
 test('gas thermodynamic volume has explicit unique ownership and finite bounds', () => {
-  const gas = createMultiphysicsSnapshot3D(profiles, { parcels: [seed('steam', 'steam')] });
+  const gas = fixtures.snapshot([seed('steam', 'steam')]);
+  recordComparison('scene-gas', gas);
   expect(gas.gasVolumes).toEqual([{ id: 'steam', volume: 1 }]);
   expect(gas.parcels[0].owner).toBe('fluid');
-  expect(() => readMultiphysicsSnapshot3D(profiles, { ...gas, gasVolumes: [] })).toThrow(/volume/);
+  expect(() => restore({ ...gas, gasVolumes: [] })).toThrow(/volume/);
   expect(() =>
-    readMultiphysicsSnapshot3D(profiles, { ...gas, gasVolumes: [{ id: 'missing', volume: 1 }] }),
+    restore({
+      ...gas,
+      gasVolumes: [{ id: 'missing', volume: 1 }],
+    }),
   ).toThrow(/owner/);
   expect(() =>
-    readMultiphysicsSnapshot3D(profiles, { ...gas, gasVolumes: [{ id: 'steam', volume: 0 }] }),
+    restore({
+      ...gas,
+      gasVolumes: [{ id: 'steam', volume: 0 }],
+    }),
   ).toThrow();
 });
 test('small thermal deltas remain measurable next to large unchanged mechanical energy', () => {
@@ -108,7 +91,7 @@ test('small thermal deltas remain measurable next to large unchanged mechanical 
 test('malformed and oversized authored data reject before creating any world', () => {
   let reads = 0;
   expect(() =>
-    createMultiphysicsSnapshot3D(profiles, {
+    createMultiphysicsSnapshot3D(fixtures.profiles, {
       get parcels() {
         reads++;
         return [];
@@ -116,14 +99,11 @@ test('malformed and oversized authored data reject before creating any world', (
     }),
   ).toThrow();
   expect(reads).toBe(0);
+  expect(() => fixtures.snapshot(Array.from({ length: 257 }, (_, i) => seed(`p${i}`)))).toThrow(
+    /bounds/,
+  );
   expect(() =>
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: Array.from({ length: 257 }, (_, i) => seed(`p${i}`)),
-    }),
-  ).toThrow(/bounds/);
-  expect(() =>
-    createMultiphysicsSnapshot3D(profiles, {
-      parcels: [seed('a')],
+    fixtures.snapshot([seed('a')], {
       bonds: [{ a: 'a', b: 'missing', strength: 1, restLength: 1 }],
     }),
   ).toThrow(/endpoints/);

@@ -3,7 +3,7 @@ import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.j
 import { describe, expect, test } from 'vitest';
 import { MAT } from '../3d.js';
 
-import { CpuStructuralWorld3D } from '../structural/structural-world-core.js';
+import { structuralCube, tacticalInput } from '../../test-support/tactical-fixtures.js';
 import { createTacticalSession3D } from '../tactical-session.js';
 import { createTerrainBody3D } from './terrain-body.js';
 import { createTranslationBodyGroup3D, type NamedTerrainBody3D } from './terrain-body-group.js';
@@ -31,14 +31,9 @@ type V = [number, number, number];
 const Q = 1024;
 const platform: TranslationRequest3D = { cells: [[2, 4, 3]], path: [[1, 0, 0]] };
 function fixture(request = platform, extra: V[] = [], maxEntries?: number) {
-  const w = new CpuStructuralWorld3D({ width: 8, height: 8, depth: 8, chunkSize: 4 });
+  const w = structuralCube(8);
   for (const p of [...request.cells, ...extra]) w.setCell(...p, MAT.STONE);
-  const s = createTacticalSession3D({
-      worldId: 'peer-room',
-      gameRulesVersion: 'peer-test-1',
-      terrain: w.snapshot(),
-      game: null,
-    }),
+  const s = createTacticalSession3D(tacticalInput('peer-room', 'peer-test-1', w.snapshot(), null)),
     b = s.branch({ horizonTicks: 0 });
   const action = b.translateWithMotion(request, { maxEntries }),
     before = action.beforeQueries(),
@@ -339,12 +334,7 @@ describe('exact terrain-driven peer contacts', () => {
   test('synthetic falling terrain reports the exact peer collision within its tick pass', async () => {
     let group!: TerrainActorGroup3D, units!: NamedTerrainBody3D[];
     const s = createTacticalSessionCore3D(
-      {
-        worldId: 'inert-peer',
-        gameRulesVersion: 'test-1',
-        terrain: seed([[1, 1, 1, MAT.STONE]]),
-        game: null,
-      },
+      tacticalInput('inert-peer', 'test-1', seed([[1, 1, 1, MAT.STONE]]), null),
       factory({ falls: [[index(1, 1, 1)]] }),
       {
         requiresPaths: true,

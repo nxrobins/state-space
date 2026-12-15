@@ -7,21 +7,30 @@ export const PORTABLE_VALUE_LIMITS = Object.freeze({
   characters: 1048576,
 });
 
-/** Validate record shape without evaluating getters. Domain wrappers own diagnostics. */
+// Legacy readers check null separately. Keep the observed prototype access
+// order for callers that present records through a Proxy.
+function legacyPlainRecord(value: object): boolean {
+  return Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
+}
+
+/** Validate own data without evaluating getters. Only legacy session and
+ * reservoir records allow application prototypes. */
 export function assertRecordFields(
   value: unknown,
   required: readonly string[],
   optional: readonly string[],
   message: string,
+  prototype: 'plain' | 'legacy-plain' | 'any' = 'plain',
 ): asserts value is Record<string, unknown> {
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+    (prototype === 'plain' && ![Object.prototype, null].includes(Object.getPrototypeOf(value))) ||
+    (prototype === 'legacy-plain' && !legacyPlainRecord(value)) ||
     required.some((key) => !Object.hasOwn(value, key)) ||
     Reflect.ownKeys(value).some(
-      (key) => typeof key !== 'string' || ![...required, ...optional].includes(key),
+      (key) => typeof key !== 'string' || (!required.includes(key) && !optional.includes(key)),
     ) ||
     Object.values(Object.getOwnPropertyDescriptors(value)).some(
       (d) => !('value' in d) || !d.enumerable,
@@ -29,6 +38,36 @@ export function assertRecordFields(
   ) {
     throw Error(message);
   }
+}
+
+/** Check the bound before scanning keys. Copy descriptor values in the same
+ * pass when a caller needs a detached list, without invoking indexed getters. */
+export function assertDenseArray(
+  value: unknown,
+  maximum: number,
+  boundsError: string,
+  elementError: string,
+  copy?: unknown[],
+): asserts value is unknown[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > maximum ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    throw Error(boundsError);
+  for (let i = 0; i < value.length; i++) {
+    const d = Object.getOwnPropertyDescriptor(value, String(i));
+    if (!d || !('value' in d) || !d.enumerable) throw Error(elementError);
+    copy?.push(d.value);
+  }
+}
+
+export function denseArrayReader(boundsError: string, elementError: string) {
+  return <T>(value: readonly T[], maximum: number): T[] => {
+    const copy: T[] = [];
+    assertDenseArray(value, maximum, boundsError, elementError, copy);
+    return copy;
+  };
 }
 
 /** Portable JSON values only: reject accessors, hidden fields, cycles and holes. */
@@ -53,12 +92,7 @@ export function copyPortableValue<T extends PortableValue>(value: T): T {
     if (!v || typeof v !== 'object' || ancestors.has(v))
       throw Error('Game state must be acyclic portable data.');
     const array = Array.isArray(v);
-    if (
-      !array &&
-      Object.getPrototypeOf(v) !== Object.prototype &&
-      Object.getPrototypeOf(v) !== null
-    )
-      throw Error('Game state must contain plain objects.');
+    if (!array && !legacyPlainRecord(v)) throw Error('Game state must contain plain objects.');
     ancestors.add(v);
     const descriptors = Object.getOwnPropertyDescriptors(v),
       keys = Reflect.ownKeys(v);

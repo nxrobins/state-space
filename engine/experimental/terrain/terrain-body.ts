@@ -1,13 +1,17 @@
-import { assertRecordFields } from '../../portable-data.js';
-import { stepBodyKernel3D } from '../gameplay/body-kernel.js';
+import {
+  BODY_LIMITS_3D,
+  bodyFields3D as fields,
+  bodyVector3D as vector,
+  bodyBox,
+  readKinematicBody3D,
+  stepBodyKernel3D,
+} from '../gameplay/body-kernel.js';
 /** Fixed-point kinematic body resolution against one immutable terrain boundary. */
 import {
   assertGameplayGeometry3D,
   GEOMETRY_RULES_VERSION_3D,
   GEOMETRY_LIMITS_3D,
-  GEOMETRY_SCALE_3D,
   type GameplayGeometry3D,
-  type GeometryBox3D,
   type GeometryContact3D,
   type GeometryExposure3D,
   type GeometryStamp3D,
@@ -15,10 +19,7 @@ import {
 
 export const TERRAIN_BODY_RULES_VERSION_3D = 'terrain-body-1';
 export const TERRAIN_BODY_LIMITS_3D = Object.freeze({
-  sizeQ: 8 * GEOMETRY_SCALE_3D,
-  velocityQ: 32 * GEOMETRY_SCALE_3D,
-  gravityQ: GEOMETRY_SCALE_3D,
-  defaultGravityQ: 64,
+  ...BODY_LIMITS_3D,
 });
 type Vector = [number, number, number];
 export type TerrainBodyState3D = {
@@ -65,32 +66,6 @@ export type TerrainBodyResolution3D = {
   supportAfter: BodySupport3D | null;
   exposure: GeometryExposure3D;
 };
-function fields(
-  value: object,
-  required: readonly string[],
-  optional: readonly string[] = [],
-): void {
-  assertRecordFields(value, required, optional, 'Invalid terrain body fields.');
-}
-function integer(value: number, min: number, max: number): number {
-  if (!Number.isSafeInteger(value) || value < min || value > max)
-    throw Error('Invalid terrain body integer.');
-  return value === 0 ? 0 : value;
-}
-function vector(value: readonly number[], min: number, max: number): Vector {
-  if (!Array.isArray(value) || value.length !== 3 || Reflect.ownKeys(value).length !== 4)
-    throw Error('Expected three body coordinates.');
-  const result: Vector = [0, 0, 0];
-  for (let i = 0; i < 3; i++) {
-    const d = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!d || !('value' in d) || !d.enumerable) throw Error('Body coordinates must be dense data.');
-    result[i] = integer(d.value, min, max);
-  }
-  return result;
-}
-function speed(value: readonly number[]): Vector {
-  return vector(value, -TERRAIN_BODY_LIMITS_3D.velocityQ, TERRAIN_BODY_LIMITS_3D.velocityQ);
-}
 function binding(view: GameplayGeometry3D) {
   assertGameplayGeometry3D(view);
   const revision = view.stamp.kind === 'committed' ? view.stamp.revision : view.stamp.base;
@@ -99,18 +74,6 @@ function binding(view: GameplayGeometry3D) {
     domain: view.stamp.domain,
     physicsRulesVersion: revision.physicsRulesVersion,
     materialCatalogHash: revision.materialCatalogHash,
-  };
-}
-function bodyBox(body: Pick<TerrainBodyState3D, 'minQ' | 'sizeQ'>): GeometryBox3D {
-  return {
-    minQ: [...body.minQ],
-    maxQ: body.minQ.map((v, axis) =>
-      integer(
-        v + body.sizeQ[axis],
-        -GEOMETRY_LIMITS_3D.coordinateQ,
-        GEOMETRY_LIMITS_3D.coordinateQ,
-      ),
-    ) as Vector,
   };
 }
 /** Validate/copy a portable save; geometry collision is evaluated by resolution. */
@@ -138,23 +101,15 @@ export function readTerrainBody3D(
     value.geometryRulesVersion !== GEOMETRY_RULES_VERSION_3D ||
     Object.entries(identity).some(
       ([key, expected]) => value[key as keyof typeof identity] !== expected,
-    ) ||
-    typeof value.grounded !== 'boolean'
+    )
   )
     throw Error('Incompatible terrain body state.');
-  const result: TerrainBodyState3D = {
+  return {
     ...identity,
     rulesVersion: TERRAIN_BODY_RULES_VERSION_3D,
     geometryRulesVersion: GEOMETRY_RULES_VERSION_3D,
-    step: integer(value.step, 0, Number.MAX_SAFE_INTEGER),
-    minQ: vector(value.minQ, -GEOMETRY_LIMITS_3D.coordinateQ, GEOMETRY_LIMITS_3D.coordinateQ),
-    sizeQ: vector(value.sizeQ, 1, TERRAIN_BODY_LIMITS_3D.sizeQ),
-    velocityQ: speed(value.velocityQ),
-    gravityQ: integer(value.gravityQ, 0, TERRAIN_BODY_LIMITS_3D.gravityQ),
-    grounded: value.grounded,
+    ...readKinematicBody3D(value, 'Incompatible terrain body state.'),
   };
-  bodyBox(result);
-  return result;
 }
 export function createTerrainBody3D(
   view: GameplayGeometry3D,
@@ -171,7 +126,7 @@ export function createTerrainBody3D(
     sizeQ: vector(input.sizeQ, 1, TERRAIN_BODY_LIMITS_3D.sizeQ),
     velocityQ:
       Object.hasOwn(input, 'velocityQ') && input.velocityQ !== undefined
-        ? speed(input.velocityQ)
+        ? vector(input.velocityQ, -BODY_LIMITS_3D.velocityQ, BODY_LIMITS_3D.velocityQ)
         : [0, 0, 0],
     gravityQ:
       Object.hasOwn(input, 'gravityQ') && input.gravityQ !== undefined
