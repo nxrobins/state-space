@@ -64,6 +64,31 @@ jobs:
           sha256sum traces/*.edge.json
           cmp traces/baseline.edge.json traces/prior.edge.json
           cmp traces/prior.edge.json traces/revised.edge.json
+      - name: Time the same bounded observation requests on this runner
+        if: success() || failure()
+        shell: bash
+        run: |
+          i=0
+          for version in baseline prior revised revised prior baseline prior revised baseline baseline revised prior revised baseline prior prior baseline revised
+          do
+            i=$((i+1))
+            fixture=engine/experimental/tactical/observation-sample.test.ts
+            cp probe/.github/sample.ts "$version/$fixture"
+            (cd "$version" && uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node node_modules/vitest/vitest.mjs run --reporter=dot "$fixture" --config engine/vitest.bounded.config.ts)
+            mv "$version/sample.json" "traces/time-$i-$version.json"
+          done
+          python - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          reports=list(Path('traces').glob('time-*.json'))
+          assert len(reports)==18
+          assert len({json.loads(p.read_bytes())['sha256'] for p in reports})==1
+          for v in ('baseline','prior','revised'):
+              for workload in ('tactical','committed','reactive'):
+                  times=sorted(t for p in reports if p.name.endswith(v+'.json') for t in json.loads(p.read_bytes())['timings'][workload])
+                  assert len(times)==1536
+                  print(v,workload,len(times),statistics.median(times),times[1459])
+          PY
       - name: Paired guarded observation checks
         if: success() || failure()
         shell: bash

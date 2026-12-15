@@ -2,10 +2,10 @@
 type Equal<A,B> = (<T>()=>T extends A ? 1 : 2) extends (<T>()=>T extends B ? 1 : 2)
   ? (<T>()=>T extends B ? 1 : 2) extends (<T>()=>T extends A ? 1 : 2) ? true : false : false;
 type Check<E extends true> = E;
-import type * as OldR from '../prior/dist/sdk/types/experimental/reactive-materials.js';
-import type * as NewR from '../revised/dist/sdk/types/experimental/reactive-materials.js';
-import type * as OldT from '../prior/dist/sdk/types/experimental/tactical-session.js';
-import type * as NewT from '../revised/dist/sdk/types/experimental/tactical-session.js';
+import type * as OldR from '../../prior/dist/sdk/types/experimental/reactive-materials.js';
+import type * as NewR from '../../revised/dist/sdk/types/experimental/reactive-materials.js';
+import type * as OldT from '../../prior/dist/sdk/types/experimental/tactical-session.js';
+import type * as NewT from '../../revised/dist/sdk/types/experimental/tactical-session.js';
 type SameExportsT = Check<Equal<keyof typeof OldT,keyof typeof NewT>>;
 type SameChangedCells3D = Check<Equal<OldT.ChangedCells3D,NewT.ChangedCells3D>>;
 type SameChangeChannel3D = Check<Equal<OldT.ChangeChannel3D,NewT.ChangeChannel3D>>;
