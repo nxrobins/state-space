@@ -22,6 +22,9 @@ from scripts.verify_volume_m5_browser import BoundedServer, finish_resources
 
 KIND = 'windows-forecast'
 STAGE = 'battlefield-fresh-visible'
+STAGES = {'continuous': STAGE, 'checkpoint': 'battlefield-checkpoint-visible',
+          'mission': 'battlefield-mission-visible'}
+TICKS = {'continuous': 100, 'checkpoint': 96, 'mission': 20}
 LIMIT = 120
 RESOLUTION = [1920, 1080]
 PACKET = '37e4cbe4321da8272db6bd049de241c32652e76172794c8ca6048fb816f5bf0c'
@@ -43,7 +46,9 @@ def valid_hash(value):
 
 def validate_launch(command, timeout, stall):
     require(sys.platform == 'win32' and 0 < stall <= 40 and stall <= timeout <= LIMIT
-            and len(command) == 5 and command[:3] == [sys.executable, '-m', 'scripts.verify_windows_forecast']
+            and (len(command) == 5 or (len(command) == 7 and command[5] in STAGES
+                 and re.fullmatch(r'[1-9]|1[0-9]|20', command[6])))
+            and command[:3] == [sys.executable, '-m', 'scripts.verify_windows_forecast']
             and valid_hash(command[4]), 'Expected the fixed supervised Windows crossing command')
 
 
@@ -54,7 +59,7 @@ def source():
     return {'revision': git('rev-parse', 'HEAD'), 'tree': git('rev-parse', 'HEAD^{tree}')}
 
 
-def load_capture(folder, expected, tree):
+def load_capture(folder, expected, tree, *, series=False):
     # Serve the verified bytes from memory. Never serve the checkout, a directory
     # listing, or a file reopened after the digest check.
     raw = (folder / 'windows.json').read_bytes()
@@ -70,6 +75,10 @@ def load_capture(folder, expected, tree):
     files = {name: (bundle / name).read_bytes() for name in FILES}
     require(manifest['files'] == {name: digest(data) for name, data in files.items()}
             and manifest['files']['choices.json'] == PACKET, 'Changed bundle or frozen crossing')
+    if series:
+        for name, key in [('restore-worker.js', 'restore'), ('inputs.json', 'inputs'), ('expected.json', 'expected')]:
+            files[name] = (folder / name).read_bytes()
+            require(digest(files[name]) == pin[key + 'SHA256'], 'Changed baseline file ' + name)
     return pin, manifest, {'manifest.json': raw, **files}
 
 
@@ -106,16 +115,23 @@ def check_browser(meta):
             'Expected Chrome on the physical RTX 4090')
 
 
-def check_pass(data, live):
-    comparison = data['comparison']
-    require(comparison['exactHostedSlices'] == comparison['exactPreviewCommits'] == 24
-            and comparison['firstHostedDifference'] is None and comparison['firstCommitDifference'] is None,
-            'Incomplete preview or commit comparison')
+def check_pass(data, live, mode='continuous'):
+    restore = mode != 'continuous'
+    if not restore:
+        comparison = data['comparison']
+        require(comparison['exactHostedSlices'] == comparison['exactPreviewCommits'] == 24
+                and comparison['firstHostedDifference'] is None and comparison['firstCommitDifference'] is None,
+                'Incomplete preview or commit comparison')
     frames, queries = data['frames'], data['queries']
-    require(len(queries) == 24, 'Missing decisions')
+    require(len(queries) == (5 if mode == 'mission' else 24), 'Missing decisions')
     offset = 0
     for i, query in enumerate(queries):
-        tick = 92 + 4 * i
+        tick = (0 if i < 2 else 250) if mode == 'mission' else 92 + 4 * i
+        if restore:
+            require(query['index'] == i and query['ticksAtReady'] == 0 and query['exactTicks'] == 4
+                    and query['outcome'] == ('cancelled' if mode == 'mission' else 'committed')
+                    and 0 <= query['receivedAt'] <= query['firstTickAt'] < math.inf
+                    and 0 <= query['loadToReadyMs'] < math.inf, 'Invalid restore boundary')
         require(query['tick'] == tick and (not live or query['path'] == 'fresh'),
                 'Unexpected forecast order or prepared result')
         latency = query['predictionVisibleMs']
@@ -124,21 +140,24 @@ def check_pass(data, live):
                 and 0 <= transport <= latency, 'Missing visible timing')
         start = offset
         shown = []
-        while offset < len(frames) and frames[offset]['tick'] == tick:
+        while offset < len(frames) and frames[offset]['tick'] == tick and (not restore or frames[offset]['index'] == i):
             frame = frames[offset]
             require(frame['key'] == i * 12 + min(offset - start, 11)
                     and math.isfinite(frame['completed']) and frame['completed'] >= frame['callback'],
                     'Invalid camera sequence or frame completion')
             if frame['forecastTick'] is not None:
+                if restore:
+                    require(abs(frame['completed'] - query['submitted'] - latency) < .00001,
+                            'Restore latency differs from displayed frame')
                 shown.append(frame['forecastTick'])
             offset += 1
         require(12 <= offset - start <= 120 and shown == [tick + 4]
-                and frames[offset - 1]['visibleTick'] == tick + 4, 'Missing forecast or playback frame')
+                and frames[offset - 1]['visibleTick'] == (tick if restore else tick + 4), 'Missing forecast or playback frame')
     require(offset == len(frames), 'Unexpected trailing frames')
     return offset
 
 
-def check_result(result, revision, captures):
+def check_result(result, revision, captures, mode='continuous'):
     require(result['done'] is True and result['passed'] is True and 'error' not in result
             and result['revision'] == revision and result['packetSHA256'] == PACKET,
             'Incomplete or unpinned result')
@@ -152,6 +171,12 @@ def check_result(result, revision, captures):
     require(set(captures) == {'0', '64'} and len(images) == 2
             and all(len(set(pair)) == 2 and all(map(valid_hash, pair)) for pair in (captures.values(), images)),
             'Missing or identical camera captures')
+    if mode != 'continuous':
+        require(result['mode'] == mode and set(result['passes']) == {'live'}
+                and result['exactTicks'] == TICKS[mode], 'Incomplete restore replay')
+        count = 2 + check_pass(result['passes']['live'], True, mode)
+        require(count <= 4096, 'Frame budget exceeded')
+        return count
     require(result['exactTicks'] == 96 and result['initialDifference'] is None
             and result['finalDifference'] is None and result.get('firstTickDifference') is None,
             'Crossing replay mismatch')
@@ -193,8 +218,8 @@ def measure(browser, url, out, files, report):
         if (document.hidden || !window.macQualification?.ready) throw Error('Crossing unavailable');
         window.crossingHidden = false;
         document.addEventListener('visibilitychange', () => { if (document.hidden) window.crossingHidden = true; });
-        window.macQualification.run('battlefield-fresh-visible');
-    """)
+        window.macQualification.run(STAGE);
+    """.replace('STAGE', json.dumps(report.get('stage', STAGE))))
     deadline = time.monotonic() + 85
     captures = report['battlefieldImages'] = {}
     previous = None
@@ -236,21 +261,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path, help='Hosted capture directory containing windows.json and native/')
     parser.add_argument('pin', help='SHA-256 printed in the hosted capture log')
+    parser.add_argument('mode', choices=STAGES, nargs='?', default='continuous')
+    parser.add_argument('attempt', type=int, nargs='?')
     args = parser.parse_args()
     module = 'scripts.verify_windows_forecast'
-    validate_launch([sys.executable, '-m', module, str(args.capture), args.pin], LIMIT, 40)
+    validate_launch([sys.executable, '-m', module, *sys.argv[1:]], LIMIT, 40)
     guarded_entry(KIND, LIMIT, module=module)
     require(os.environ.get('STATE_SPACE_VERIFICATION_KIND') == KIND, 'Wrong supervisor profile')
     job = os.environ['STATE_SPACE_VERIFICATION_JOB']
     out = ROOT / 'dist/verification' / ('windows-forecast-' + job)
     out.mkdir(parents=True)
-    report = {'stage': STAGE, 'supervisorJob': job, 'passed': False, 'releaseAccepted': False,
-              'hostedPin': args.pin, 'limits': {'ticks': 100, 'frames': 4096}}
+    report = {'stage': STAGES[args.mode], 'supervisorJob': job, 'passed': False, 'releaseAccepted': False,
+              'mode': args.mode, 'attempt': args.attempt,
+              'hostedPin': args.pin, 'limits': {'ticks': TICKS[args.mode], 'frames': 4096}}
     browser = server = None
     faults = SimpleNamespace(error=None)
     try:
         before = report['source'] = source()
-        pin, manifest, files = load_capture(args.capture, args.pin, before['tree'])
+        pin, manifest, files = load_capture(args.capture, args.pin, before['tree'], series=args.attempt is not None)
         report['hosted'] = pin
         report['battlefieldManifest'] = manifest
         report['machine'] = machine()
@@ -264,8 +292,8 @@ def main():
         measure(browser, f'http://127.0.0.1:{server.server_port}/', out, files, report)
         report['consoleErrors'] = browser.call('errors')
         require(not report['consoleErrors'] and not faults.error, faults.error or 'Browser console error')
-        report['frames'] = check_result(report['result'], pin['revision'], report['battlefieldImages'])
-        load_capture(args.capture, args.pin, before['tree'])
+        report['frames'] = check_result(report['result'], pin['revision'], report['battlefieldImages'], args.mode)
+        load_capture(args.capture, args.pin, before['tree'], series=args.attempt is not None)
         require(source() == before, 'Checkout changed during measurement')
         report['sourceUnchanged'] = True
         report['passed'] = True

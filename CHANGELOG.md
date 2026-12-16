@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Measure 20 supervised attempts at each of 53 fresh forecasts, including
+  independent checkpoint restores and first orders after loading mission saves (#201).
+
 - Verify four-tick forecasts for 24 continuous decisions, 24 independent checkpoint
   restores and five mission orders against frozen crossing histories (#199).
 

@@ -2,6 +2,7 @@ import { createStateSpaceStructuralWorld3DGPU } from 'state-space-engine/experim
 import { createTerrain, geometry, cameraAt, changedCells, crossingCells } from './scene.mjs';
 import { firstDifference, unpack, startTick, sliceCount, sliceTicks, viewOf } from './slice.mjs';
 import { measurePass } from './passes.mjs';
+import { measureRestores } from './restore-pass.mjs';
 
 import { choiceChannel, choicePass, forecastTimings } from './choice-client.mjs';
 
@@ -9,6 +10,8 @@ const stages = [
   'battlefield-crossing-visible',
   'battlefield-prepared-visible',
   'battlefield-fresh-visible',
+  'battlefield-checkpoint-visible',
+  'battlefield-mission-visible',
 ];
 // One callback per nominal 60 Hz slot even on a faster display.
 function displayClock() {
@@ -165,6 +168,31 @@ async function measure(stage) {
       };
     }
     const counts = { frames: 2 }; // includes the two image checks
+    if (stage === stages[3] || stage === stages[4]) {
+      const mission = stage === stages[4];
+      const read = async (name) => {
+        const data = unpack(await (await fetch('./' + name + '.json')).text());
+        return mission ? data.slice(48) : data.slice(24, 48);
+      };
+      report.mode = mission ? 'mission' : 'checkpoint';
+      report.passes.live = await measureRestores({
+        mode: report.mode,
+        inputs: await read('inputs'),
+        expected: await read('expected'),
+        draw,
+        boundary,
+        clock,
+        counts,
+        progress: (done) => {
+          report.progress = report.mode + ' ' + done;
+          publish(report);
+        },
+      });
+      report.exactTicks = report.passes.live.queries.length * sliceTicks;
+      report.passed = true;
+      report.progress = 'measured';
+      return;
+    }
     for (const mode of ['recorded', 'live']) {
       report.progress = mode;
       publish(report);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { distribution, pack, sliceCount, sliceTicks, startTick } from './slice.mjs';
+import { distribution, pack, sliceCount, sliceTicks, startTick } from './forecast-data.mjs';
 
 const digest = (value) => createHash('sha256').update(pack(value)).digest('hex');
 const isDigest = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);

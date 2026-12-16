@@ -15,6 +15,7 @@ on:
       - 'scripts/verification*'
       - 'scripts/verify_macos_qualification.py'
       - 'scripts/verify_windows_forecast.py'
+      - 'scripts/windows_forecast_series.py'
       - 'tests/test_verification_windows_forecast.py'
       - 'examples/crossing-mission/**'
       - 'engine/**'

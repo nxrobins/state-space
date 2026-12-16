@@ -1,6 +1,5 @@
 /** CPU reference client for one crossing order. The ordinary world still previews at most two ticks. */
-import { at } from './crossing_reference.mjs';
-import { speed, ticks } from './moving_crossing_scene.mjs';
+import { at, speed, ticks } from './moving_crossing_scene.mjs';
 
 export function standingOn(api, state, surface, actor = 'unit') {
   const foot = api.cuboidBounds(at(state, actor)),

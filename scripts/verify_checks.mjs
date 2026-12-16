@@ -36,6 +36,7 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
         '--test-concurrency=1',
         'tests/build-tooling.test.mjs',
         'tests/battlefield-scoring.test.mjs',
+        'tests/battlefield-baseline.test.mjs',
         'web/rendering.test.mjs',
         'examples/first-person/game.test.mjs',
         'examples/cavern/game.test.mjs',

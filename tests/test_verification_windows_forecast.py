@@ -27,6 +27,11 @@ class WindowsForecastTests(unittest.TestCase):
         command = [sys.executable, '-m', 'scripts.verify_windows_forecast', 'capture', 'a' * 64]
         with patch.object(sys, 'platform', 'win32'):
             crossing.validate_launch(command, 120, 40)
+            for mode in crossing.STAGES:
+                crossing.validate_launch([*command, mode, '20'], 120, 40)
+            for mode, attempt in [('other', '1'), ('mission', '0'), ('checkpoint', '21')]:
+                with self.assertRaises(RuntimeError):
+                    crossing.validate_launch([*command, mode, attempt], 120, 40)
             for changed in (['other', *command[1:]], command + ['more'], command[:-1] + ['bad'],
                             [*command[:2], 'scripts.verify_browser', *command[3:]]):
                 with self.assertRaises(RuntimeError):
@@ -36,6 +41,24 @@ class WindowsForecastTests(unittest.TestCase):
                     crossing.validate_launch(command, timeout, stall)
         with patch.object(sys, 'platform', 'linux'), self.assertRaises(RuntimeError):
             crossing.validate_launch(command, 120, 40)
+
+    def test_restored_missions_at_the_same_tick_have_separate_camera_sequences(self):
+        data = sample()
+        data['queries'] = data['queries'][:5]
+        data['frames'] = data['frames'][:60]
+        for i, row in enumerate(data['queries']):
+            tick = 0 if i < 2 else 250
+            row.update(index=i, tick=tick, ticksAtReady=0, exactTicks=4, receivedAt=2, firstTickAt=3,
+                       loadToReadyMs=20, outcome='cancelled', submitted=100)
+            for frame in data['frames'][i * 12:i * 12 + 12]:
+                frame.update(index=i, tick=tick, visibleTick=tick, completed=254)
+                if frame['forecastTick'] is not None:
+                    frame['forecastTick'] = tick + 4
+        self.assertEqual(crossing.check_pass(data, True, 'mission'), 60)
+        for change in [dict(index=1), dict(ticksAtReady=1), dict(firstTickAt=1),
+                       dict(outcome='committed'), dict(submitted=99)]:
+            with patch.dict(data['queries'][2], change), self.assertRaises(RuntimeError):
+                crossing.check_pass(data, True, 'mission')
 
     def test_held_checkout_does_not_start_a_supervisor_or_browser(self):
         with tempfile.TemporaryDirectory() as directory:
