@@ -6,6 +6,8 @@ on:
       - '.github/workflows/battlefield-benchmark.yml'
       - 'scripts/battlefield/**'
       - 'scripts/commanded_crossing_turn.mjs'
+      - 'scripts/verify_crossing_mission.mjs'
+      - 'scripts/crossing_checkpoint.mjs'
       - 'scripts/crossing_reference.mjs'
       - 'scripts/crossing_order_replay.mjs'
       - 'scripts/moving_crossing_scene.mjs'
@@ -22,7 +24,7 @@ jobs:
   crossing:
     name: Four-tick preview latency and frozen crossing replay (hosted CPU)
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,9 +43,13 @@ jobs:
       # A 100-second silence limit stopped healthy runs at 101 and 102 seconds; the 300-second
       # timeout still bounds the job.
       - run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/capture.mjs
+      - name: Verify frozen mission outcomes and 53 four-tick forecast references
+        run: >-
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --stall 150 --
+          node scripts/verify_crossing_mission.mjs --forecast-references dist/verification/battlefield/capture-*/native
       - name: Profile fresh and partially prepared four-tick forecasts
         run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 100 -- node scripts/battlefield/profile-forecasts.mjs dist/verification/battlefield/capture-*/native/choices.json
-      - name: Retain timings, source-bound native packet and supervisor evidence
+      - name: Retain timings, source-bound native packet, forecast references and supervisor evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

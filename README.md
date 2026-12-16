@@ -16,7 +16,8 @@ replayable state: water freezes into bonded ice, fuel releases stored energy, an
 burning supports can break and drop the fragments they were holding.
 
 **[Try the live demos](https://nxrobins.github.io/state-space/)** in your browser:
-the engine lab runs on the CPU, and the showcase, Spillway and the experimental 3D
+the engine lab runs on the CPU, the crossing mission computes on the CPU and plays
+as text without WebGPU, and the showcase, Spillway and the other experimental 3D
 worlds need WebGPU. The site is built from `main` and serves the same pages as the
 [runnable clients](#runnable-clients) below, apart from the held tactical slab.
 
@@ -107,6 +108,7 @@ formats; their checkpoints record the measured scope and remaining limits.
 | The Living Cavern | `examples/active-cavern/` | M4 finite 128³ world with exact active tiles, a live activity inspector, and CPU/dense-GPU/sparse-GPU replay checks. `?gameplay=gpu` keeps collision and movement resident behind one completion boundary. | [Guide](examples/active-cavern/README.md) · [M4](docs/checkpoints/3D_M4.md) |
 | The Structural Cavern | `examples/structural-cavern/` | M5 bonds, load transfer, thermal weakening, and coherent downward collapse over lava. Starts paused at 32³; 64³ and 128³ are explicit choices. Includes the opt-in geological material style and exposure controls. | [Guide](examples/structural-cavern/README.md) · [M5](docs/checkpoints/3D_M5.md) · [Terrain appearance](docs/TERRAIN_APPEARANCE.md) |
 | Reactive sandbox | `dist/reactive-chamber/` after `npm run build:reactive-chamber` | Six fixed 16³ scenarios and the original 8³ reference chamber on the reactive-materials SDK. CPU physics runs in a browser Worker; WebGPU presents the acknowledged scene; save and replay are exact. | [Guide](examples/reactive-chamber/README.md) · [Thermal pack](docs/checkpoints/THERMAL_MATERIALS.md) |
+| Crossing mission | `dist/crossing-mission/` after `npm run build:crossing-mission` | Two-turn squad mission on the experimental multiphysics SDK. Choose an order, read its forecast (the predicted verdict and motion) before committing, commit it, and export or reload the save. CPU physics runs in a browser Worker that forecasts the likely orders while the player decides; a running forecast shows its progress and can be cancelled. The multiphysics builder's WebGPU view draws the scene, and the mission plays as text without it. | [Guide](examples/crossing-mission/README.md) · [Checkpoint](docs/checkpoints/CROSSING_MISSION.md) |
 | Hot slab tactical reference | `dist/tactical-slab/` after `npm run build:tactical-slab` | SDK-only tactical sessions: previews, atomic commits, targeting queries, and temporary control. The page checks the runtime safety hold; do not run it before native review permits it. | [Guide](examples/tactical-slab/README.md) · [History](docs/checkpoints/TACTICAL_INTERVENTIONS.md) |
 | SDK clients | `examples/sdk/` | Installed-package Node and Python clients, a browser CPU/GPU comparison, and the bounded 3D smoke probes. | [Guide](examples/sdk/README.md) |
 
@@ -332,20 +334,52 @@ and run only with an explicit opt-in. On an isolated verification host, with
 
 ```sh
 export STATE_SPACE_RUN_LEGACY_DEMOS=isolated-host
-uv run python -m engine.verify --report docs/checkpoints/local-verification.json
+uv run python -m engine.verify
 ```
 
 In PowerShell, use `$env:STATE_SPACE_RUN_LEGACY_DEMOS = 'isolated-host'` for the
 first line. Alternatively, set `STATE_SPACE_BROWSER_CLI` to the browser tool's
-executable or JavaScript launcher path. Full verification requires native GPU and
-hardware WebGPU. It checks lint, properties, long scenarios, native/CPU/browser
-conformance, installed SDK clients, the live lab, game regressions, adversarial
-evolution checks, and benchmarks. Reports retain failures and source hashes. See
+executable or JavaScript launcher path. Start the gate from an ordinary shell, not
+from inside a verification job. It runs 19 commands in 4 supervised stages: one
+supervisor job for each stage, each within the supervisor's 1,800-second limit.
+
+| Stage | Supervisor profile | Commands | What it runs |
+| --- | --- | --- | --- |
+| `cpu` | cpu | 10 | Structural lint, Ruff, the CPU unit and controller suites, ESLint, type checks, both game prototypes' tests and builds, the live lab properties |
+| `native` | gpu | 6 | The adapter probe, the Python suite with the cascade and invariant scenarios, the three native fixtures, the legacy demo trajectories |
+| `clients` | gpu | 2 | The installed SDK clients, then the browser verifier |
+| `evaluation` | gpu | 1 | The adversarial evolution checks and the benchmark matrix |
+
+Each command has its own deadline, which ends the command's whole process tree.
+The report is `verification.json` in a new folder under the ignored
+`dist/verification/release-gate/`. That folder also keeps each stage's supervisor
+receipt and every command's complete output. `--report <path>` puts the report
+somewhere else and refuses a path that exists. The report is replaced whole
+after every command, so a run that is stopped keeps the commands it finished and
+stays marked incomplete. It holds the source hashes, the identity of the adapter
+the Python engines were given, and each command as `python`, `npm` or `node` with
+its arguments; this host's checkout, home and temporary directories appear as
+placeholders. The receipts and logs beside the report are raw output and can
+name host paths. When a supervisor refuses or stops a stage, the gate ends there
+and starts no later stage. A supervisor refuses to start a job on a busy host or
+a warm GPU, and the stage before can leave both behind. Before each later stage
+the gate therefore waits, five minutes at most, until the host passes the
+supervisor's preflight check, and the report records the wait.
+
+`uv run python -m engine.verify --only cpu` runs that one stage as a preflight
+and needs no GPU or browser. A partial run reports `selectionPassed`; its
+`complete` and `passed` stay false, so it is never a release result.
+
+Full verification requires native GPU and hardware WebGPU: without an adapter, or
+with a software one, the `native` stage fails. The gate checks lint, properties,
+long scenarios, native/CPU/browser conformance, installed SDK clients, the live
+lab, game regressions, adversarial evolution checks, and benchmarks. See
 the [incident diagnosis and staged recovery](docs/checkpoints/3D_M4.md#safe-verification)
 for the quarantine.
 
 The [merged-catalog verification](docs/checkpoints/pressure-merged-verification.json)
-records the 16 release gates, including 35 conformance scenes and 4,416 per-pass
+of 2026-10-13 is a report of the earlier gate, which ran 16 commands in one
+process. It includes 35 conformance scenes and 4,416 per-pass
 comparisons. Compact checkpoint reports and provenance manifests are retained in
 Git. Large historical payloads are preserved in a content-verified release
 archive; see the [restoration guide](docs/ARCHIVES.md). Generated evidence is

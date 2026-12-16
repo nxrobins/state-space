@@ -15,8 +15,16 @@ date of the last change in the section.
 
 ### Added
 
+- Verify four-tick forecasts for 24 continuous decisions, 24 independent checkpoint
+  restores and five mission orders against frozen crossing histories (#199).
+
 - Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
   decision, with separate development and acceptance series (#198).
+
+- Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
+  forecast runs in a Worker and is shown before the commit, with progress, cancel, background
+  forecasts of the likely orders, and save export and reload. A CPU check plays the four checkpoint
+  order sequences through the built page and Worker (#155).
 
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
@@ -114,6 +122,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Reuse rigid contact geometry within a step when the ordered pair, both
+  owned poses and the contact tolerance are unchanged (#197).
 - Share tactical and reactive change scans and freeze tactical report and
   motion identities in one place (#196).
 - Share tactical preview identities and session publication, and check retained
@@ -211,6 +221,14 @@ date of the last change in the section.
   chunk ordering, region reads and edit validation for finite and active worlds. Share
   browser Worker event handling and the tactical capture test setup (#157).
 
+- `python -m engine.verify` runs the release gate as four supervised stages (`cpu`, `native`,
+  `clients`, `evaluation`), one supervisor job each, and is started outside a verification
+  job. Before each later stage it waits, five minutes at most, until the host passes the
+  supervisor's preflight check. `--only` runs chosen stages as a preflight that is never a
+  release result. The gate report, the SDK report and the evaluation output default to the
+  ignored `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py`
+  and `test_invariants.py` run in the Python suite instead of as gate commands (#154).
+
 - Allow the supervised unit suite 240 seconds instead of 120, in `npm test` and in CI. Under
   the supervisor's Windows CPU cap the suite finished within seconds of the old limit. The
   smoke, native and legacy demo limits are unchanged (#153).
@@ -304,6 +322,15 @@ date of the last change in the section.
 - Bind Cavern replay and edit checks to the shared chunk operations introduced
   in #175. Reject missing or stale CPU inputs before browser startup (#185).
 
+- Let the release gate run to its end. Its step deadlines added up to more than the
+  supervisor's 1,800-second limit for the one job it ran in; each stage now fits a job of
+  its own. A step's deadline ends its whole process tree, where a Windows `npm.cmd` step
+  kept the gate waiting after its timeout, and the heartbeat stops once a step is past its
+  deadline. The report is replaced whole on every save and records `python`, `npm` or
+  `node` and placeholders instead of host paths (#154).
+- A required GPU must be a hardware adapter: with `STATE_SPACE_REQUIRE_GPU=1` a software
+  adapter fails the test instead of counting as a GPU, and the gate report records the
+  adapter's identity (#154).
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence
   tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
