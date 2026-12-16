@@ -75,7 +75,7 @@ function driver(events, budgets, expected) {
   };
 }
 
-function forecast({ api, profiles }, { state, command }, mission, events, next) {
+export function forecast({ api, profiles }, { state, command }, mission, events, next) {
   const frames = [];
   if (mission) {
     const session = createCrossingMission(api, profiles, state);

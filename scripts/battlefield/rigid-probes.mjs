@@ -9,7 +9,7 @@ import { BUNDLE, ENTRY, hash, SOURCES } from '../liquid_contact_engine.mjs';
 export const rigid = SOURCES + '/rigid.ts';
 const original = '6173bfbbd5c761b67a641a9fc287ead3860e9bc59ae7eafb28263ee196699848';
 
-function instrument(source, fault) {
+function instrument(source, fault, countCorners) {
   function edit(anchor, replacement) {
     const parts = source.split(anchor);
     assert.equal(parts.length, 2, 'Expected one probe site for ' + anchor);
@@ -31,6 +31,26 @@ function instrument(source, fault) {
     edit('gravityLinearImpulse = savedGravityP;', '');
   } else assert.equal(fault, undefined);
 
+  if (countCorners) {
+    // Count calls where they execute, including the effects of lazy reuse.
+    // Keep these counters out of both the differential trace and all timing runs.
+    const start = source.indexOf('function boundedContactAdvance');
+    const end = source.indexOf('const fixed = certifiedInterval(ZERO);', start);
+    assert.ok(start >= 0 && end > start);
+    const block = source.slice(start, end);
+    edit(block, block.replaceAll('pointVelocity(', 'countedVelocity('));
+    after(
+      'function certifiedInterval(frameOmega: Vec3): number {',
+      `
+      let visits = 0, calls = 0;
+      function countedVelocity(body, point) { calls++; return pointVelocity(body, point); }`,
+    );
+    before('const distance = dotVec3(subtractVec3(y, x), plane.normal) + allowance;', 'visits++;');
+    before(
+      '    return limit;\n  }\n  const fixed =',
+      "observe('corners', particleA || particleB, frameOmega !== ZERO, visits, calls);",
+    );
+  }
   before('return { phase, work };', "observe('work', phase, work);");
   // Report an interval only when its calculation actually ran. A tied second
   // bound must still be distinguishable from skipping the rotating plane.
@@ -67,7 +87,7 @@ export async function probeEngine(root, folder, name, fault) {
   const source = readFileSync(file, 'utf8');
   const digest = hash(source);
   if (name === 'reference' || fault) assert.equal(digest, original, 'Original rigid step changed');
-  const contents = instrument(source.replaceAll('\r\n', '\n'), fault);
+  const contents = instrument(source.replaceAll('\r\n', '\n'), fault, name === 'corners');
   let loaded = 0;
   await build({
     ...BUNDLE,
