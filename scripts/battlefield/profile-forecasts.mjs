@@ -84,6 +84,7 @@ async function forecast(slice, snapshot, partial) {
   }
   const session = await createChoiceSession(
     (background) => (background ? new Promise((resolve) => parked.push(resolve)) : nextTurn()),
+    undefined,
     world,
   );
   const { generation } = await session({ kind: 'init', snapshot, choices: menu, prepare: partial });
@@ -186,8 +187,13 @@ async function pass() {
   }
   return rows;
 }
+// Report only completed work, outside the timed forecasts and CPU sampling.
 await pass();
-for (let i = 0; i < 3; i++) report.rounds.push(await pass());
+console.log('Completed forecast warm-up pass');
+for (let i = 0; i < 3; i++) {
+  report.rounds.push(await pass());
+  console.log('Completed timed forecast pass', i + 1);
+}
 const session = new Session();
 session.connect();
 try {
@@ -196,6 +202,7 @@ try {
   await session.post('Profiler.start');
   await pass();
   const { profile } = await session.post('Profiler.stop');
+  console.log('Completed sampled forecast pass');
   await writeFile(resolve(output, 'forecast.cpuprofile'), JSON.stringify(profile));
   report.sampled = {
     fresh: rank(profile, 'freshAdvance'),

@@ -36,6 +36,7 @@ function yieldTurn(background) {
 // At most one selected four-tick result and two choices for its endpoint are retained.
 export async function createChoiceSession(
   yieldTask = yieldTurn,
+  onTick,
   openWorld = createMultiphysicsWorld3D,
 ) {
   const profiles = await createMultiphysicsProfiles3D();
@@ -52,7 +53,10 @@ export async function createChoiceSession(
     const end = performance.now() + 4;
     branch.fork ??= world(branch.base);
     do {
-      branch.plan ??= branch.fork.prepare(branch.edits[branch.rows.length], 1);
+      if (!branch.plan) {
+        onTick?.();
+        branch.plan = branch.fork.prepare(branch.edits[branch.rows.length], 1);
+      }
       if (branch.plan.advance(256).status === 'ready') {
         branch.rows.push(branch.fork.commit(branch.plan).result);
         branch.plan = undefined;

@@ -18,11 +18,18 @@ date of the last change in the section.
 - Compare rigid collision decisions against the original solver at three work
   schedules and check that three injected faults are detected (#202).
 
+- Measure 20 supervised attempts at each of 53 fresh forecasts, including
+  independent checkpoint restores and first orders after loading mission saves (#201).
+
 - Verify four-tick forecasts for 24 continuous decisions, 24 independent checkpoint
   restores and five mission orders against frozen crossing histories (#199).
 
 - Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
   decision, with separate development and acceptance series (#198).
+
+- Run one supervised visible four-tick crossing on Windows against a pinned
+  hosted bundle. Report each completed decision to the supervisor and check
+  hardware, camera, replay and cleanup (#200).
 
 - Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
   forecast runs in a Worker and is shown before the commit, with progress, cancel, background

@@ -100,7 +100,7 @@ export function assertRuntimeNotBlocked(
 /** The job variable is a claim any shell can make. On Windows the supervisor's workload runs
  * in a named Job object and a child process inherits membership, so a short Python child can
  * confirm it. POSIX containment has no name to look up, so the claim is accepted there. */
-function liveJob() {
+export function liveJob() {
   if (!process.env.STATE_SPACE_VERIFICATION_JOB) return false;
   if (process.platform !== 'win32') return true;
   const check = spawnSync(pythonInterpreter(), ['-B', '-m', 'scripts.verification_job'], {
