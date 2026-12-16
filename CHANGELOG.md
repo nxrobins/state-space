@@ -115,6 +115,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Reuse rigid contact geometry within a step when the ordered pair, both
+  owned poses and the contact tolerance are unchanged (#197).
 - Share tactical and reactive change scans and freeze tactical report and
   motion identities in one place (#196).
 - Share tactical preview identities and session publication, and check retained
