@@ -1,5 +1,6 @@
 /** One publication boundary for a primary world and finite reactive reservoirs. */
 import { reactiveInteger3D, type ReactiveMaterialRegistry3D } from './reactive-registry.js';
+import { reactiveMutation3D } from './reactive-mutation.js';
 import { createReactiveWorld3D, type ReactiveWorld3D } from './reactive-world.js';
 import {
   createReactiveWorldTickJob3D,
@@ -228,25 +229,8 @@ export function createReactiveDomainSet3D(
     ReactiveTranslationJob3D,
     { revision: number; domain: ReactiveDomainId3D }
   >();
-  let mutating = false,
-    poisoned = false;
   const nextRevision = () => reactiveInteger3D(revision + 1, 0, Number.MAX_SAFE_INTEGER);
-  const mutation = <T>(operation: (ensure: () => void) => T): T => {
-    if (mutating) {
-      poisoned = true;
-      throw Error('Reactive domain mutations cannot reenter.');
-    }
-    mutating = true;
-    poisoned = false;
-    try {
-      return operation(() => {
-        if (poisoned) throw Error('Reactive domain mutation invalidated by reentry.');
-      });
-    } finally {
-      mutating = false;
-      poisoned = false;
-    }
-  };
+  const mutation = reactiveMutation3D('domain');
   const publish = <T>(
     state: ReactiveDomainsSnapshot3D,
     charge: bigint,

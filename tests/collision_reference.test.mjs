@@ -1,8 +1,15 @@
 // Synthetic tooling tests only: no engine bridge, material profile or MuJoCo import.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   captureExact,
@@ -297,4 +304,182 @@ test('active hard hold rejects execution before packet access or physics import'
   assert.match(child.stderr, /Runtime verification remains blocked/);
   assert.deepEqual(readdirSync(directory), []);
   assert.deepEqual(holdRecord(), hold);
+});
+
+test('collision collectors keep their own schemas and reject modified evidence', async () => {
+  // Give the CLIs a self-contained copy of the hashed sources and synthetic
+  // receipts. No real incident path, hold or runtime engine is needed.
+  mkdirSync(join(ROOT, 'dist/verification'), { recursive: true });
+  const root = mkdtempSync(join(ROOT, 'dist/verification/collision-reports-'));
+  const directory = join(root, 'packet');
+  const packet = await preparePacket(directory);
+  for (const { path } of packet.files) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    copyFileSync(join(ROOT, path), join(root, path));
+  }
+  const put = (path, value) => {
+    const bytes = JSON.stringify(value);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+    return hash(bytes);
+  };
+  const originalFailureSha256 = put(
+    join(
+      root,
+      'dist/verification/browser-containment/d40b35fb88374a749ef87c71add94948/supervisor-loss/report.json',
+    ),
+    {},
+  );
+  const digest = put(join(root, 'control.json'), { aggregate: { samples: 0 } });
+  const benchmark = { directory, packetSha256: hash(readFileSync(join(directory, 'packet.json'))) };
+  const timing = ['plain', 'clock-ab-1', 'clock-ba-1', 'clock-ab-2', 'clock-ba-2'].map(
+    (s) => 'ss-stack-' + s,
+  );
+  const solver = ['profile-1', 'profile-2', 'profile-3', 'counts'].map(
+    (s) => 'ss-stack-solver-' + s,
+  );
+  for (const [command, key, kind, measurements] of [
+    ['timing', 'timing', 'stack-timing', timing],
+    ['cache-timing', 'cacheTiming', 'stack-cache-timing', timing],
+    ['offset-timing', 'offsetTiming', 'stack-offset-timing', timing],
+    ['solver-profile', 'solver', 'stack-solver-profile', solver],
+    ['cache-solver-profile', 'cacheSolver', 'stack-cache-solver-profile', solver],
+    ['optimized', 'normalCache', 'normal-cache'],
+    ['offset-cache', 'offsetCache', 'offset-cache'],
+    ['optimized', 'optimization', 'owned-optimization'],
+    ['offset-cache', 'optimization', 'owned-optimization'],
+  ]) {
+    const cache = [
+      'normalCache',
+      'offsetCache',
+      'cacheTiming',
+      'offsetTiming',
+      'cacheSolver',
+    ].includes(key);
+    const dir = join(root, command + '-' + key);
+    const config = { kind: 'rigid-' + kind + '-v1', bundleSha256: packet.bundleSha256 };
+    for (const file of [
+      'baseline',
+      'baselinePacket',
+      'originalBundle',
+      'regressionBaseline',
+      'priorProfile',
+      'coverageBaseline',
+      'baselineBundle',
+      'regressionManifest',
+      'sourceBaseline',
+    ]) {
+      config[file] = 'control.json';
+      config[file + 'Sha256'] = digest;
+    }
+    const cases = [
+      'startup-close',
+      'stalled-cpu',
+      'supervisor-loss',
+      'ss-owned-regression',
+      ...(cache ? ['ss-normal-cache-regression'] : []),
+      'world-reference',
+      ...(measurements ?? packet.fixtures.flatMap((s) => ['ss-' + s.id, 'mj-' + s.id])),
+      ...(!measurements && cache ? ['ss-' + kind + '-counts'] : []),
+    ];
+    const review = {
+      benchmark,
+      originalFailureSha256,
+      hold: { sha256: null },
+      sources: {},
+      cases,
+      [key]: config,
+    };
+    const run = () =>
+      spawnSync(
+        process.execPath,
+        [join(root, 'scripts/collision-reference/collect-' + command + '.mjs'), dir],
+        { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+      );
+    const path = join(dir, 'review.json');
+    const reviewSha256 = put(path, review);
+    // One valid regression amid missing stages must be retained, never promoted
+    // into a complete report. The collector does not execute a benchmark.
+    const stage = 'ss-owned-regression';
+    put(join(dir, stage, 'report.json'), {
+      reviewSha256,
+      passed: true,
+      namedJobAbsent: true,
+      holdUnchanged: true,
+      sourcesUnchanged: true,
+      protectedWorktreeUnchanged: true,
+      originalFailureUnchanged: true,
+      cleanupActiveProcesses: 0,
+      runtimeAcceptance: false,
+      performanceAcceptance: false,
+      gpuAcceptance: false,
+      workerAcceptance: false,
+      r1Acceptance: false,
+    });
+    put(join(dir, 'quiet-' + stage + '.json'), {
+      passed: true,
+      elapsedSeconds: 30,
+      observationElapsedSeconds: 30,
+      samples: Array(30).fill({ hostCpuPercent: 10, freeMemoryMiB: 8192, gpu: null }),
+    });
+    const regressionSha = put(join(dir, stage, 'result.json'), {
+      status: 'completed',
+      packetSha256: benchmark.packetSha256,
+      acceptance: packet.protocol.acceptance,
+      count: 71,
+      regression: { count: 71 },
+    });
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const file =
+      measurements === timing
+        ? 'timing-summary'
+        : measurements === solver
+          ? 'solver-profile-summary'
+          : 'comparison';
+    const summary = JSON.parse(readFileSync(join(dir, file + '.json')));
+    assert.equal(summary.status, 'incomplete');
+    if (measurements) {
+      assert.equal(summary.schema, 'collision-' + kind + '-results-v1');
+      assert.equal(summary.regression.sha256, regressionSha);
+      assert.equal(summary.counts.passedStages, 1);
+      assert.equal('contactRegression' in summary, cache);
+      assert.equal('cohorts' in summary, key === 'offsetTiming');
+      assert.equal('preCacheProfile' in summary, key === 'cacheSolver');
+      assert.deepEqual(
+        summary.stages.map((s) => s.case),
+        cases,
+      );
+    } else {
+      assert.equal(summary.schema, 'collision-comparison-report-v1');
+      assert.equal(summary.optimization.regression.count, 71);
+      assert.equal('offsetCache' in summary, key === 'offsetCache');
+      assert.equal('normalCache' in summary, key === 'normalCache');
+    }
+    config.baselineSha256 = 'bad-digest';
+    put(path, review);
+    const invalid = run();
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, measurements ? /bad-digest/ : /Changed optimization provenance/);
+  }
+});
+
+test('private runner entry points require a fixed invocation before any engine work', () => {
+  for (const runner of [
+    'optimized',
+    'offset-cache',
+    'solver-profile',
+    'cache-solver-profile',
+    'timing',
+    'cache-timing',
+    'offset-timing',
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [join(ROOT, 'scripts/collision-reference', runner + '-runner.mjs')],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Private fixed .* invocation required/);
+  }
 });

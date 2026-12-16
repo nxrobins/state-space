@@ -1,60 +1,39 @@
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
-import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
-import { afterEach, describe, expect, test, vi } from 'vitest';
-import { MAT } from '../3d.js';
-
 import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+  workerTests,
+  workerPair,
+  stoneWorld,
+  reportInput,
+} from '../../test-support/tactical-worker-tests.js';
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { emptySupport, emptyTrace } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import { afterEach, describe, expect, vi } from 'vitest';
+import { structuralCube } from '../../test-support/tactical-fixtures.js';
+import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
 } from './tactical-session-core.js';
-import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
-import {
-  createTacticalWorkerClient3D,
-  type TacticalWorkerCommit3D,
-} from './tactical-worker-client.js';
-import { MOTION_TRACE_RULES_3D, type MaterialMotionTrace3D } from '../motion-trace.js';
+import type { TacticalWorkerCommit3D } from './tactical-worker-client.js';
 import { actionJournalData } from './tactical-worker-journal.js';
 import { actionReceiptData } from './tactical-worker-action.js';
 import type { ActionJournal3D } from '../gameplay/action-journal.js';
 import type { TacticalPreviewCapture3D } from './tactical-preview-capture.js';
 import type { TacticalPreviewTicket3D } from './tactical-previews.js';
-import type { TacticalBranch3D, TacticalCommit3D } from './tactical-session-view.js';
-import type { Wire } from './tactical-worker-wire.js';
+import type {
+  TacticalBranch3D,
+  TacticalCommit3D,
+  TacticalPreview3D,
+} from './tactical-session-view.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
 type Game = { ap: number };
 type Command = { kind: string };
-function emptyMotion(s: StructuralSnapshot3D): MaterialMotionTrace3D {
-  return {
-    rulesVersion: MOTION_TRACE_RULES_3D,
-    physicsRulesVersion: s.rulesVersion,
-    materialCatalogHash: s.materialCatalogHash,
-    width: s.width,
-    height: s.height,
-    depth: s.depth,
-    fromTick: s.tick - 1,
-    toTick: s.tick,
-    status: 'complete',
-    requiresReexecution: false,
-    movedCells: 0,
-    touchedCells: 0,
-    fragmentCount: 0,
-    fragmentCells: 0,
-    moves: [],
-    touched: [],
-    fragments: [],
-  };
-}
 function fixture(timeoutMs = 10000) {
-  const world = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-  world.setCell(1, 1, 1, MAT.STONE, 120);
-  world.setIntegrity(1, 1, 1, 73);
-  const flask = new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
+  const world = stoneWorld(120, 73);
+  const flask = structuralCube(4);
   const terrain = world.snapshot();
   terrain.tick = 3;
   const reservoir = flask.snapshot();
@@ -63,56 +42,37 @@ function fixture(timeoutMs = 10000) {
     drivers = 0,
     disposed = 0;
   const factory: TacticalSimulationFactory3D = (initial) => {
-    let s = structuredClone(initial);
+    const driver = inertDriver(initial);
     drivers++;
     return {
-      load(value) {
-        s = structuredClone(value);
-      },
+      ...driver,
       step() {
-        s.tick++;
+        driver.step();
         steps++;
       },
-      snapshot: () => s,
-      motion: () => emptyMotion(s),
+      motion: () => emptyTrace(driver.snapshot()),
       close() {
         disposed++;
       },
     };
   };
   const observer = vi.fn((s: StructuralSnapshot3D) => {
-    const n = s.packedCells.length;
-    const result = {
-      distances: new Int32Array(n).fill(-1),
-      loads: new Uint32Array(n),
-      capacities: new Uint32Array(n),
-      reactions: new Uint32Array(n),
-    };
+    const result = emptySupport(s);
     result.capacities[63] = s.structure[21] & 255;
     return result;
   });
   const session = createTacticalSessionCore3D(
-    {
-      worldId: 'journal-world',
-      gameRulesVersion: 'journal-game',
-      terrain,
-      game: { ap: 2 },
-      reservoirs: [{ id: 'flask', terrain: reservoir }],
-    },
+    reportInput('journal', terrain, reservoir),
     factory,
     {},
     async () => {},
     observer,
   );
   let branch: TacticalBranch3D<Game> | undefined, latest: TacticalCommit3D<Game> | undefined;
-  const { ports, sent, closed, setRewrite: intercept, deliver } = createMicrotaskTransport<Wire>();
-  const host = createTacticalWorkerHost3D(
-    ports[1],
+  const pair = workerPair(
+    'journal',
+    session,
     {
-      ...session,
-      get revision() {
-        return session.revision;
-      },
       branch(options) {
         branch = session.branch(options);
         return branch;
@@ -140,26 +100,14 @@ function fixture(timeoutMs = 10000) {
       else if (command.kind !== 'game') throw Error('Unknown command');
       editor.setGame({ ap: 1 });
     },
-    'journal-channel',
-  );
-  const client = createTacticalWorkerClient3D<Game, Command>(ports[0], {
-    channel: 'journal-channel',
-    worldId: 'journal-world',
-    gameRulesVersion: 'journal-game',
     timeoutMs,
-  });
+  );
   return {
-    client,
-    host,
-    session,
+    ...pair,
     observer,
-    sent,
-    closed,
     branch: () => branch!,
     latest: () => latest!,
     counts: () => ({ steps, drivers, disposed }),
-    intercept,
-    deliver,
   };
 }
 async function ready(
@@ -172,6 +120,30 @@ async function ready(
   expect((await ticket.result).status).toBe('ready');
   return ticket;
 }
+function corruptJournal(f: ReturnType<typeof fixture>, mutate: (journal: ActionJournal3D) => void) {
+  f.intercept((m, side) => {
+    if (side === 1 && m.kind === 'journal') mutate(m.payload as ActionJournal3D);
+    if (side === 1 && m.kind === 'journal-preview')
+      mutate((m.payload as { journal: ActionJournal3D }).journal);
+    return m;
+  });
+}
+function readJournal(
+  raw: unknown,
+  journal: ActionJournal3D,
+  candidate: TacticalPreview3D<Game>,
+  capture: TacticalPreviewCapture3D = { journal: {} },
+) {
+  return actionJournalData(
+    raw,
+    journal.from,
+    journal.to,
+    candidate,
+    candidate.preview.operation,
+    capture,
+    BigInt(candidate.accounting.externalQ),
+  );
+}
 async function finish(f: ReturnType<typeof fixture>) {
   if (f.client.state.status !== 'failed') await f.client.close();
   await f.host.close();
@@ -182,10 +154,12 @@ const turn = async () => {
   await Promise.resolve();
 };
 
+const test = workerTests('journal', fixture, finish);
+
 describe('worker action history with mock transport and inert physics', () => {
-  test('mixed receipts match direct history before and after an acknowledged commit', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('mixed receipts match direct history before and after an acknowledged commit', async ({
+    f,
+  }) => {
     const t = await ready(f),
       before = f.client.snapshot(),
       observerCalls = f.observer.mock.calls.length;
@@ -202,6 +176,7 @@ describe('worker action history with mock transport and inert physics', () => {
     ]);
     const c = await f.client.commit(t),
       committed = await f.client.journal(c);
+    recordComparison('driver-journal', committed);
     expect(committed).toEqual(f.latest().journal());
     expect(committed.events).toEqual(preview.events);
     expect(committed.to).toMatchObject({ kind: 'committed', revision: { revision: 1, tick: 3 } });
@@ -209,11 +184,10 @@ describe('worker action history with mock transport and inert physics', () => {
     expect(before.game.ap).toBe(2);
     expect(c.snapshot.game.ap).toBe(1);
     expect(f.counts().steps).toBe(0);
-    await finish(f);
   });
-  test('odd-start multi-batch histories cover both domains and exact operation order', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('odd-start multi-batch histories cover both domains and exact operation order', async ({
+    f,
+  }) => {
     const t = await ready(f, 'game', 33),
       r = await f.client.journalPreview(t);
     expect(r).toEqual(f.branch().journal());
@@ -224,11 +198,10 @@ describe('worker action history with mock transport and inert physics', () => {
     expect(r.events[1].motion.map((m) => m.domain)).toEqual([null, 'flask']);
     const c = await f.client.commit(t);
     expect((await f.client.journal(c)).events).toEqual(r.events);
-    await finish(f);
   });
-  test('intervening heat and resource changes remain visible after exact reversal', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('intervening heat and resource changes remain visible after exact reversal', async ({
+    f,
+  }) => {
     const t = await ready(f, 'roundtrip'),
       r = await f.client.journalPreview(t);
     expect(r.events.filter((e) => e.changes.accountingChanged)).toHaveLength(2);
@@ -237,11 +210,10 @@ describe('worker action history with mock transport and inert physics', () => {
       changes = await f.client.changes(c);
     expect(changes.accountingChanged).toBe(false);
     expect(changes.gameChanged).toBe(false);
-    await finish(f);
   });
-  test('distant support changes survive coarse zero-run capture without invented detail', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('distant support changes survive coarse zero-run capture without invented detail', async ({
+    f,
+  }) => {
     const t = await ready(f, 'mixed', 0, { journal: { maxRuns: 0 } }),
       r = await f.client.journalPreview(t);
     expect(r).toEqual(f.branch().journal());
@@ -255,11 +227,8 @@ describe('worker action history with mock transport and inert physics', () => {
       runs: [],
       requiresFullRead: true,
     });
-    await finish(f);
   });
-  test('disabled capture stays explicit and performs no support observations', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('disabled capture stays explicit and performs no support observations', async ({ f }) => {
     const t = await ready(f, 'mixed', 0, {}),
       r = await f.client.journalPreview(t);
     expect(r).toMatchObject({
@@ -273,11 +242,10 @@ describe('worker action history with mock transport and inert physics', () => {
     const c = await f.client.commit(t);
     expect((await f.client.journal(c)).status).toBe('disabled');
     expect(f.observer).not.toHaveBeenCalled();
-    await finish(f);
   });
-  test('empty zero-tick actions have complete empty history despite completion operation', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('empty zero-tick actions have complete empty history despite completion operation', async ({
+    f,
+  }) => {
     const t = await ready(f, 'empty'),
       r = await f.client.journalPreview(t);
     expect(r).toMatchObject({
@@ -287,11 +255,10 @@ describe('worker action history with mock transport and inert physics', () => {
       events: [],
       to: { operation: 1 },
     });
-    await finish(f);
   });
-  test('domain tick overflow removes the entire prefix while preserving observed counts', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('domain tick overflow removes the entire prefix while preserving observed counts', async ({
+    f,
+  }) => {
     const t = await ready(f, 'empty', 129),
       r = await f.client.journalPreview(t);
     expect(r).toEqual(f.branch().journal());
@@ -303,11 +270,9 @@ describe('worker action history with mock transport and inert physics', () => {
       domainTicksObserved: 258,
       requiresReexecution: true,
     });
-    await finish(f);
+    recordComparison('driver-overflow', [r, f.counts()]);
   });
-  test('caller mutations cannot replace private preview or commit provenance', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('caller mutations cannot replace private preview or commit provenance', async ({ f }) => {
     const t = await ready(f);
     const outcome = await t.result;
     if (outcome.status !== 'ready') throw Error('Missing preview');
@@ -321,7 +286,6 @@ describe('worker action history with mock transport and inert physics', () => {
     c.receipt.revision = 99;
     c.snapshot.terrain.tick = 99;
     expect(await f.client.journal(c)).toEqual(f.latest().journal());
-    await finish(f);
   });
   test('foreign copied and absent handles reject locally without dispatch', async () => {
     const a = fixture(),
@@ -341,20 +305,15 @@ describe('worker action history with mock transport and inert physics', () => {
     await finish(a);
     await finish(b);
   });
-  test('supersession and commit expire preview history access', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('supersession and commit expire preview history access', async ({ f }) => {
     const old = await ready(f),
       next = await ready(f, 'game');
     expect(() => f.client.journalPreview(old)).toThrow(/latest/);
     const c = await f.client.commit(next);
     expect(() => f.client.journalPreview(next)).toThrow(/latest/);
     await f.client.journal(c);
-    await finish(f);
   });
-  test('new commits and restore expire acknowledged history handles', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('new commits and restore expire acknowledged history handles', async ({ f }) => {
     const saved = f.client.snapshot(),
       c = await f.client.commit(await ready(f, 'game'));
     const next = await f.client.commit(await ready(f, 'game'));
@@ -363,7 +322,6 @@ describe('worker action history with mock transport and inert physics', () => {
     await f.client.restore(saved);
     expect(() => f.client.journal(next)).toThrow(/latest/);
     expect(() => f.client.journalPreview(t)).toThrow(/latest/);
-    await finish(f);
   });
   test('out-of-band revisions reject reads at host without recomputing support', async () => {
     for (const committed of [false, true]) {
@@ -379,41 +337,24 @@ describe('worker action history with mock transport and inert physics', () => {
       await finish(f);
     }
   });
-  test('pending journal reads exclude all other ordinary requests', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('pending journal reads exclude all other ordinary requests', async ({ f }) => {
     const t = await ready(f);
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'journal-preview') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
+    const held = f.holdReplies('journal-preview');
     const pending = f.client.journalPreview(t);
     await turn();
     expect(() => f.client.journalPreview(t)).toThrow(/idle/);
     expect(() => f.client.commit(t)).toThrow(/idle/);
     expect(() => f.client.request({ kind: 'game' }, 0)).toThrow(/in flight/);
     expect(() => f.client.restore(f.client.snapshot())).toThrow(/idle/);
-    f.deliver(0, held);
+    f.deliver(held.get('journal-preview'));
     await pending;
-    await finish(f);
   });
   test('cancelled ready previews reject an outstanding read in either reply order', async () => {
     for (const cancelFirst of [false, true]) {
       const f = fixture();
       await f.client.ready;
       const t = await ready(f),
-        held = new Map<string, Wire>();
-      f.intercept((m, side) => {
-        if (side === 1 && ['journal-preview', 'cancel'].includes(m.kind)) {
-          held.set(m.kind, m);
-          return null;
-        }
-        return m;
-      });
+        held = f.holdReplies('journal-preview', 'cancel');
       const pending = expect(f.client.journalPreview(t)).rejects.toThrow(/no longer current/);
       await turn();
       t.cancel();
@@ -421,7 +362,7 @@ describe('worker action history with mock transport and inert physics', () => {
       for (const kind of cancelFirst
         ? ['cancel', 'journal-preview']
         : ['journal-preview', 'cancel'])
-        f.deliver(0, held.get(kind));
+        f.deliver(held.get(kind));
       await pending;
       expect(f.client.state).toMatchObject({ status: 'ready', readyId: null, uncertain: false });
       expect(() => f.client.journalPreview(t)).toThrow(/latest/);
@@ -433,19 +374,12 @@ describe('worker action history with mock transport and inert physics', () => {
     const f = fixture();
     await f.client.ready;
     const t = await ready(f);
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'journal-preview') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
+    const held = f.holdReplies('journal-preview');
     const pending = expect(f.client.journalPreview(t)).rejects.toThrow(/no longer current/);
     await turn();
     const close = f.client.close();
     expect(f.closed[0]).toBe(false);
-    f.deliver(0, held);
+    f.deliver(held.get('journal-preview'));
     await pending;
     await close;
     await f.host.close();
@@ -462,9 +396,7 @@ describe('worker action history with mock transport and inert physics', () => {
     expect(f.closed[0]).toBe(true);
     await f.host.close();
   });
-  test('read exceptions are nonfatal and preserve the ready candidate', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('read exceptions are nonfatal and preserve the ready candidate', async ({ f }) => {
     const t = await ready(f),
       original = f.branch().journal;
     // Wrap the captured reader at the transport seam without changing authority.
@@ -478,7 +410,6 @@ describe('worker action history with mock transport and inert physics', () => {
     f.intercept(undefined);
     expect(await f.client.journalPreview(t)).toEqual(original());
     await f.client.commit(t);
-    await finish(f);
   });
   test('timeouts retain last confirmed state and never retry or imply an uncertain commit', async () => {
     vi.useFakeTimers();
@@ -486,7 +417,7 @@ describe('worker action history with mock transport and inert physics', () => {
     await f.client.ready;
     const t = await ready(f),
       before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'journal-preview' ? null : m));
+    f.dropReply('journal-preview');
     const failed = expect(f.client.journalPreview(t)).rejects.toThrow(/timed out/);
     await vi.advanceTimersByTimeAsync(31);
     await failed;
@@ -502,13 +433,11 @@ describe('worker action history with mock transport and inert physics', () => {
       await f.client.ready;
       const t = await ready(f),
         before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'journal-preview') {
-          if (protocol) return { ...m, protocol: 'tactical-worker-6' } as unknown as Wire;
-          (m.payload as { target: number }).target++;
-        }
-        return m;
-      });
+      if (protocol) f.replyWithProtocol('journal-preview', 'tactical-worker-6');
+      else
+        f.changeReply<{ target: number }>('journal-preview', (p) => {
+          p.target++;
+        });
       await expect(f.client.journalPreview(t)).rejects.toThrow();
       expect(f.client.snapshot()).toEqual(before);
       expect(f.client.state.uncertain).toBe(false);
@@ -559,12 +488,7 @@ describe('worker action history with mock transport and inert physics', () => {
         const t = await ready(f),
           c = committed ? await f.client.commit(t) : undefined,
           before = f.client.snapshot();
-        f.intercept((m, side) => {
-          if (side === 1 && m.kind === 'journal') mutate(m.payload as ActionJournal3D);
-          if (side === 1 && m.kind === 'journal-preview')
-            mutate((m.payload as { journal: ActionJournal3D }).journal);
-          return m;
-        });
+        corruptJournal(f, mutate);
         await expect(c ? f.client.journal(c) : f.client.journalPreview(t)).rejects.toThrow();
         expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
         expect(f.client.snapshot()).toEqual(before);
@@ -572,9 +496,9 @@ describe('worker action history with mock transport and inert physics', () => {
         await finish(f);
       }
   });
-  test('domain geometry runs and distant support bounds are checked on every boundary', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('domain geometry runs and distant support bounds are checked on every boundary', async ({
+    f,
+  }) => {
     const t = await ready(f),
       r = await f.client.journalPreview(t),
       candidate = f.branch().inspect();
@@ -608,23 +532,12 @@ describe('worker action history with mock transport and inert physics', () => {
     for (const mutate of corrupt) {
       const copy = structuredClone(r);
       mutate(copy);
-      expect(() =>
-        actionJournalData(
-          copy,
-          r.from,
-          r.to,
-          candidate,
-          candidate.preview.operation,
-          { journal: {} },
-          BigInt(candidate.accounting.externalQ),
-        ),
-      ).toThrow();
+      expect(() => readJournal(copy, r, candidate)).toThrow();
     }
-    await finish(f);
   });
-  test('receipt versions mappings budgets energy and hold lifetime reject malformed history', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('receipt versions mappings budgets energy and hold lifetime reject malformed history', async ({
+    f,
+  }) => {
     const t = await ready(f),
       r = await f.client.journalPreview(t),
       s = f.branch().inspect();
@@ -632,42 +545,22 @@ describe('worker action history with mock transport and inert physics', () => {
       string,
       Record<string, unknown>
     >;
+    const withReceipt = (action: Record<string, unknown>, changes: object) => ({
+      ...action,
+      receipt: { ...(action.receipt as object), ...changes },
+    });
     const corrupt = [
       { ...actions.edit, externalEnergyQ: '-0' },
       { ...actions.game, externalEnergyQ: '1' },
-      {
-        ...actions.translate,
-        receipt: { ...(actions.translate.receipt as object), destinations: [23] },
-      },
-      {
-        ...actions.translate,
-        receipt: { ...(actions.translate.receipt as object), path: [[1, 1, 0]] },
-      },
-      {
-        ...actions.translate,
-        receipt: { ...(actions.translate.receipt as object), path: [[0, 0, 1]] },
-      },
-      {
-        ...actions.translate,
-        receipt: { ...(actions.translate.receipt as object), cutBonds: [[0, 21]] },
-      },
-      {
-        ...actions.translate,
-        receipt: { ...(actions.translate.receipt as object), releasedAnchors: [0] },
-      },
-      { ...actions.transfer, receipt: { ...(actions.transfer.receipt as object), from: 'absent' } },
-      {
-        ...actions.transfer,
-        receipt: { ...(actions.transfer.receipt as object), destinationEnergyDeltaQ: '1' },
-      },
-      { ...actions.energy, receipt: { ...(actions.energy.receipt as object), suppliedQ: '4' } },
-      {
-        ...actions.energy,
-        receipt: {
-          ...(actions.energy.receipt as object),
-          changes: [{ index: 22, beforeQ: 1, afterQ: 3, deltaQ: 1 }],
-        },
-      },
+      withReceipt(actions.translate, { destinations: [23] }),
+      withReceipt(actions.translate, { path: [[1, 1, 0]] }),
+      withReceipt(actions.translate, { path: [[0, 0, 1]] }),
+      withReceipt(actions.translate, { cutBonds: [[0, 21]] }),
+      withReceipt(actions.translate, { releasedAnchors: [0] }),
+      withReceipt(actions.transfer, { from: 'absent' }),
+      withReceipt(actions.transfer, { destinationEnergyDeltaQ: '1' }),
+      withReceipt(actions.energy, { suppliedQ: '4' }),
+      withReceipt(actions.energy, { changes: [{ index: 22, beforeQ: 1, afterQ: 3, deltaQ: 1 }] }),
       { ...actions.hold, hold: { ...(actions.hold.hold as object), expiresAtTick: 3 } },
       { ...actions.hold, hold: { ...(actions.hold.hold as object), cells: [22, 22] } },
     ];
@@ -675,11 +568,10 @@ describe('worker action history with mock transport and inert physics', () => {
     expect(() => actionReceiptData(actions.translate, s, 3, 1)).toThrow(
       'Invalid bounded action array.',
     );
-    await finish(f);
   });
-  test('raw accessor sparse and decorated arrays reject without invoking accessors', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('raw accessor sparse and decorated arrays reject without invoking accessors', async ({
+    f,
+  }) => {
     const t = await ready(f),
       r = await f.client.journalPreview(t),
       s = f.branch().inspect(),
@@ -691,20 +583,8 @@ describe('worker action history with mock transport and inert physics', () => {
       { ...r, events: new Array(7) },
       { ...r, events: Object.assign([...r.events], { extra: 1 }) },
     ];
-    for (const value of invalid)
-      expect(() =>
-        actionJournalData(
-          value,
-          r.from,
-          r.to,
-          s,
-          s.preview.operation,
-          { journal: {} },
-          BigInt(s.accounting.externalQ),
-        ),
-      ).toThrow();
+    for (const value of invalid) expect(() => readJournal(value, r, s)).toThrow();
     expect(getter).not.toHaveBeenCalled();
-    await finish(f);
   });
   test('internally balanced forged heat receipts cannot disagree with private accounting', async () => {
     for (const committed of [false, true]) {
@@ -713,18 +593,12 @@ describe('worker action history with mock transport and inert physics', () => {
       const t = await ready(f),
         c = committed ? await f.client.commit(t) : undefined,
         before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && (m.kind === 'journal' || m.kind === 'journal-preview')) {
-          const r = (
-            m.kind === 'journal' ? m.payload : (m.payload as { journal: ActionJournal3D }).journal
-          ) as ActionJournal3D;
-          const action = r.events.find((e) => e.action.kind === 'energy')!.action;
-          if (action.kind !== 'energy') throw Error('Missing energy fixture');
-          action.receipt.suppliedQ = action.receipt.externalQ = '4';
-          action.receipt.changes[0].afterQ++;
-          action.receipt.changes[0].deltaQ++;
-        }
-        return m;
+      corruptJournal(f, (r) => {
+        const action = r.events.find((e) => e.action.kind === 'energy')!.action;
+        if (action.kind !== 'energy') throw Error('Missing energy fixture');
+        action.receipt.suppliedQ = action.receipt.externalQ = '4';
+        action.receipt.changes[0].afterQ++;
+        action.receipt.changes[0].deltaQ++;
       });
       await expect(c ? f.client.journal(c) : f.client.journalPreview(t)).rejects.toThrow(
         /acknowledged energy/,
@@ -734,9 +608,7 @@ describe('worker action history with mock transport and inert physics', () => {
       await finish(f);
     }
   });
-  test('tick motion coverage identity and complete permutation are validated', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('tick motion coverage identity and complete permutation are validated', async ({ f }) => {
     const t = await ready(f, 'game', 1),
       r = await f.client.journalPreview(t),
       s = f.branch().inspect();
@@ -767,23 +639,12 @@ describe('worker action history with mock transport and inert physics', () => {
     for (const mutate of corrupt) {
       const copy = structuredClone(r);
       mutate(copy);
-      expect(() =>
-        actionJournalData(
-          copy,
-          r.from,
-          r.to,
-          s,
-          s.preview.operation,
-          { journal: {} },
-          BigInt(s.accounting.externalQ),
-        ),
-      ).toThrow();
+      expect(() => readJournal(copy, r, s)).toThrow();
     }
-    await finish(f);
   });
-  test('disabled overflow and coarse statuses cannot carry misleading partial prefixes', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('disabled overflow and coarse statuses cannot carry misleading partial prefixes', async ({
+    f,
+  }) => {
     const t = await ready(f),
       r = await f.client.journalPreview(t),
       s = f.branch().inspect();
@@ -794,29 +655,8 @@ describe('worker action history with mock transport and inert physics', () => {
         requiresReexecution: status !== 'coarse',
         requiresFullRead: status === 'coarse',
       };
-      expect(() =>
-        actionJournalData(
-          raw,
-          r.from,
-          r.to,
-          s,
-          s.preview.operation,
-          { journal: {} },
-          BigInt(s.accounting.externalQ),
-        ),
-      ).toThrow();
+      expect(() => readJournal(raw, r, s)).toThrow();
     }
-    expect(() =>
-      actionJournalData(
-        r,
-        r.from,
-        r.to,
-        s,
-        s.preview.operation,
-        {},
-        BigInt(s.accounting.externalQ),
-      ),
-    ).toThrow();
-    await finish(f);
+    expect(() => readJournal(r, r, s, {})).toThrow();
   });
 });

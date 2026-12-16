@@ -30,6 +30,7 @@ export function sources() {
     'engine/generated/materials.ts',
     'examples/volume-lab/scenes.js',
     'scripts/volume_evidence.mjs',
+    'scripts/verify_volume_replay.py',
   ];
   for (const dir of ['engine/experimental', 'examples/first-person'])
     for (const name of readdirSync(resolve(ROOT, dir), { recursive: true }))

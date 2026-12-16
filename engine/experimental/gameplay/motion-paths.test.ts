@@ -1,3 +1,5 @@
+import { plan, falling } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import * as mechanics from '../structural-mechanics.js';
@@ -13,34 +15,6 @@ import {
 
 // Recorder/decoder fixtures only: no material pass or real solve is permitted.
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion', 'stepWithMotionPaths');
-function plan(): mechanics.StructuralPlan3D {
-  return {
-    state: {
-      grid: new Uint32Array(64),
-      energyQ: new Uint32Array(64),
-      structure: new Uint32Array(64),
-    },
-    sources: Uint32Array.from({ length: 64 }, (_, i) => i),
-    distances: new Int32Array(64).fill(-1),
-    loads: new Uint32Array(64),
-    capacities: new Uint32Array(64),
-    reactions: new Uint32Array(64),
-    componentIds: new Int32Array(64).fill(-1),
-    moving: new Uint8Array(64),
-    supportedWeight: 0,
-    brokenCells: 0,
-    movedCells: 0,
-  };
-}
-function falling() {
-  const p = plan();
-  p.sources[25] = 21;
-  p.sources[29] = 25;
-  p.sources[21] = 29;
-  p.moving[21] = p.moving[25] = 1;
-  p.componentIds[21] = p.componentIds[25] = 21;
-  return p;
-}
 function fixture(
   options: {
     plan?: mechanics.StructuralPlan3D;
@@ -119,6 +93,7 @@ describe('observed material paths from synthetic executed permutations', () => {
   });
   test('structural falling members are linear while terminal occupants relocate instantly', () => {
     const r = fixture({ plan: falling() }).finish();
+    recordComparison('driver-falling', r.paths);
     expect(r.paths.passes).toEqual([
       {
         index: 0,

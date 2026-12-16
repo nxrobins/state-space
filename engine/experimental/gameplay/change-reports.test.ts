@@ -1,67 +1,45 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
+import { emptySupport as empty } from '../../test-support/tactical-observations.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 import * as mechanics from '../structural-mechanics.js';
 import {
-  CpuStructuralWorld3D,
-  type StructuralSnapshot3D,
-} from '../structural/structural-world-core.js';
+  beginBranch,
+  structuralCube,
+  tacticalInput,
+} from '../../test-support/tactical-fixtures.js';
 import {
   createTacticalSessionCore3D,
   type TacticalSimulationFactory3D,
 } from '../tactical/tactical-session-core.js';
 import type { TacticalSessionInitial3D } from '../tactical/tactical-session-view.js';
-import type { SupportObservation3D, SupportObserver3D } from './change-reports.js';
+import type { SupportObserver3D } from './change-reports.js';
 
 // Selected suite: real edits, inert support observations, no physical solve/tick.
 holdPhysics('solveStructure3D', 'step');
-function volume() {
-  return new CpuStructuralWorld3D({ width: 4, height: 4, depth: 4, chunkSize: 4 });
-}
 function initial(): TacticalSessionInitial3D<{ ap: number }> {
-  const w = volume();
+  const w = structuralCube(4);
   w.setCell(1, 1, 1, MAT.STONE);
-  return {
-    worldId: 'change-world',
-    gameRulesVersion: 'change-game-1',
-    terrain: w.snapshot(),
-    game: { ap: 2 },
-  };
-}
-function empty(s: StructuralSnapshot3D): SupportObservation3D {
-  const n = s.packedCells.length;
-  return {
-    distances: new Int32Array(n).fill(-1),
-    loads: new Uint32Array(n),
-    capacities: new Uint32Array(n),
-    reactions: new Uint32Array(n),
-  };
+  return tacticalInput('change-world', 'change-game-1', w.snapshot(), { ap: 2 });
 }
 function session(source = initial(), observe: SupportObserver3D = empty) {
   const observed = vi.fn(observe);
-  const factory: TacticalSimulationFactory3D = (snapshot) => {
-    let state = structuredClone(snapshot);
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      close() {},
-    };
-  };
+  const factory: TacticalSimulationFactory3D = (input) => inertDriver(input);
   return {
     s: createTacticalSessionCore3D(source, factory, {}, async () => {}, observed),
     observed,
   };
 }
+function reportBranch(...args: Parameters<typeof session>) {
+  const { s, observed } = session(...args);
+  return { s, observed, branch: s.branch({ horizonTicks: 0 }) };
+}
 
 describe('complete endpoint reports with inert support observations', () => {
   test('no-op and game-only inspections do not invoke the global observer', () => {
-    const { s, observed } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { observed, branch } = reportBranch();
     const before = branch.changes();
     expect(
       Object.values(before.domains[0].channels).every(
@@ -69,15 +47,15 @@ describe('complete endpoint reports with inert support observations', () => {
       ),
     ).toBe(true);
     expect(before.gameChanged).toBe(false);
+    expect(before.to.kind === 'preview' && Object.isFrozen(before.to.base)).toBe(true);
     branch.setGame({ ap: 1 });
     expect(branch.changes()).toMatchObject({ gameChanged: true, accountingChanged: false });
     expect(observed).not.toHaveBeenCalled();
   });
 
   test('one quantum changes exact temperature even when the packed thermal byte is unchanged', () => {
-    const { s } = session(),
-      before = s.snapshot(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { s } = session();
+    const { before, branch } = beginBranch(s, 0);
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     expect(branch.inspect().terrain.packedCells).toEqual(before.terrain.packedCells);
     const report = branch.changes(),
@@ -91,11 +69,10 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('latent energy changes do not falsely report a temperature change', () => {
     const source = initial(),
-      w = volume();
+      w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.WATER);
     w.setEnergy(1, 1, 1, 120 * 256);
-    const { s } = session({ ...source, terrain: w.snapshot() }),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch({ ...source, terrain: w.snapshot() });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const c = branch.changes().domains[0].channels;
     expect(c.energy.count).toBe(1);
@@ -104,8 +81,7 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('material and phase changes are independent of the mechanical word', () => {
-    const { s } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch();
     branch.edit([{ kind: 'material', x: 1, y: 1, z: 1, material: MAT.ICE }]);
     const c = branch.changes().domains[0].channels;
     expect(c.material.runs).toEqual([[21, 1]]);
@@ -116,12 +92,11 @@ describe('complete endpoint reports with inert support observations', () => {
   test.each(['distances', 'loads', 'capacities', 'reactions'] as const)(
     'global %s changes include an unchanged distant cell',
     (key) => {
-      const { s } = session(initial(), (state) => {
+      const { branch } = reportBranch(initial(), (state) => {
         const result = empty(state);
         result[key][63] = (state.structure[21] & 255) === 255 ? 0 : 1;
         return result;
       });
-      const branch = s.branch({ horizonTicks: 0 });
       branch.edit([{ kind: 'integrity', x: 1, y: 1, z: 1, integrity: 200 }]);
       const c = branch.changes().domains[0].channels;
       expect(c.structure.runs).toEqual([[21, 1]]);
@@ -132,8 +107,7 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('hold lifetime changes are reported even with identical present anchor masks', () => {
     const source = { ...initial(), holds: [{ id: 'lift', cells: [21], expiresAtTick: 2 }] };
-    const { s, observed } = session(source),
-      branch = s.branch({ horizonTicks: 0 });
+    const { observed, branch } = reportBranch(source);
     branch.releaseHold('lift');
     branch.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 3 });
     const c = branch.changes().domains[0].channels;
@@ -149,8 +123,7 @@ describe('complete endpoint reports with inert support observations', () => {
       p.distances[63] = state.structure[21] & mechanics.ANCHOR_3D ? 3 : -1;
       return p;
     });
-    const before = s.snapshot(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { before, branch } = beginBranch(s, 0);
     branch.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 2 });
     const c = branch.changes().domains[0].channels;
     expect(c.constraints.runs).toEqual([[21, 1]]);
@@ -162,19 +135,17 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('holding an already permanent anchor does not invent a support-input change', () => {
-    const w = volume();
+    const w = structuralCube(4);
     w.setCell(1, 1, 1, MAT.STONE);
     w.setAnchor(1, 1, 1, true);
-    const { s, observed } = session({ ...initial(), terrain: w.snapshot() }),
-      branch = s.branch({ horizonTicks: 0 });
+    const { observed, branch } = reportBranch({ ...initial(), terrain: w.snapshot() });
     branch.hold({ id: 'lift', cells: [[1, 1, 1]], expiresAtTick: 2 });
     expect(branch.changes().domains[0].channels.constraints.count).toBe(1);
     expect(observed).not.toHaveBeenCalled();
   });
 
   test('adjacent changed indices coalesce into ascending x-major runs', () => {
-    const { s } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch();
     branch.edit(
       [2, 1, 3].map((x) => ({ kind: 'material' as const, x, y: 0, z: 0, material: MAT.SAND })),
     );
@@ -184,8 +155,7 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('overflow keeps the exact count and complete bounds without a truncated list', () => {
-    const { s } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch();
     branch.edit([
       { kind: 'material', x: 1, y: 0, z: 0, material: MAT.SAND },
       { kind: 'material', x: 2, y: 0, z: 0, material: MAT.SAND },
@@ -204,11 +174,10 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('one budget covers all channels and separate reservoir domains', () => {
-    const { s } = session({
-        ...initial(),
-        reservoirs: [{ id: 'flask', terrain: volume().snapshot() }],
-      }),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch({
+      ...initial(),
+      reservoirs: [{ id: 'flask', terrain: structuralCube(4).snapshot() }],
+    });
     branch.transfer({ from: null, to: 'flask', cells: [[1, 1, 1]], offset: [0, 0, 0] });
     const report = branch.changes({ maxRuns: 1 });
     expect(report.domains.map((d) => d.domain)).toEqual([null, 'flask']);
@@ -228,11 +197,18 @@ describe('complete endpoint reports with inert support observations', () => {
         .flatMap((d) => Object.values(d.channels))
         .reduce((n, c) => n + c.runs.length, 0),
     ).toBeLessThanOrEqual(1);
+
+    // Overflow in the first domain cannot refund a run to later channels or the flask.
+    branch.edit([{ kind: 'material', x: 0, y: 0, z: 0, material: MAT.SAND }]);
+    const overflow = branch.changes({ maxRuns: 1 }).domains;
+    expect(overflow[0].channels.material.count).toBe(2);
+    expect(overflow[1].channels.material.mode).toBe('bounds');
+    for (const domain of overflow)
+      for (const channel of Object.values(domain.channels)) expect(channel.runs).toEqual([]);
   });
 
   test('motion is explicitly unobserved even when matter returns to identical endpoints', () => {
-    const { s } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { branch } = reportBranch();
     branch.translate({ cells: [[1, 1, 1]], path: [[1, 0, 0]] });
     branch.translate({ cells: [[2, 1, 1]], path: [[-1, 0, 0]] });
     const report = branch.changes();
@@ -244,8 +220,7 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('preview and committed reports agree on channels and identify their separate endpoints', () => {
-    const { s } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { s, branch } = reportBranch();
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const preview = branch.changes(),
       commit = s.commit(branch),
@@ -261,12 +236,12 @@ describe('complete endpoint reports with inert support observations', () => {
     expect(report.domains).toEqual(preview.domains);
     expect(Object.isFrozen(report.from)).toBe(true);
     expect(Object.isFrozen(report.to)).toBe(true);
+    expect(report.to.kind === 'committed' && Object.isFrozen(report.to.revision)).toBe(true);
   });
 
   test('commit is lazy and retained reports survive later commits, restore and caller mutations', () => {
-    const { s, observed } = session(),
-      saved = s.snapshot(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { s, observed } = session();
+    const { before: saved, branch } = beginBranch(s, 0);
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 7 }]);
     const commit = s.commit(branch);
     expect(observed).not.toHaveBeenCalled();
@@ -287,6 +262,7 @@ describe('complete endpoint reports with inert support observations', () => {
       branch = s.branch({ horizonTicks: 1 });
     await branch.advance(1);
     const report = s.commit(branch).changes();
+    recordComparison('driver-tick-report', report);
     expect(report.domains[0]).toMatchObject({ fromTick: 0, toTick: 1 });
     expect(report.motion.status).toBe('not-observed');
     expect(observed).not.toHaveBeenCalled();
@@ -297,8 +273,7 @@ describe('complete endpoint reports with inert support observations', () => {
     const { s } = session(initial(), (state) =>
       invalid ? { ...empty(state), loads: new Uint32Array(1) } : empty(state),
     );
-    const before = s.snapshot(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { before, branch } = beginBranch(s, 0);
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const candidate = branch.inspect();
     expect(() => branch.changes()).toThrow(/observation/);
@@ -310,12 +285,11 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('observer input mutations cannot change stored endpoints', () => {
-    const { s } = session(initial(), (state) => {
+    const { s, branch } = reportBranch(initial(), (state) => {
       state.energyQ.fill(0);
       state.structure.fill(0);
       return empty(state);
     });
-    const branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const candidate = branch.inspect(),
       before = s.snapshot();
@@ -325,8 +299,7 @@ describe('complete endpoint reports with inert support observations', () => {
   });
 
   test('invalid options reject before observation without invoking getters', () => {
-    const { s, observed } = session(),
-      branch = s.branch({ horizonTicks: 0 });
+    const { observed, branch } = reportBranch();
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const getter = vi.fn(() => 1),
       accessor = Object.defineProperty({}, 'maxRuns', { get: getter, enumerable: true });
@@ -357,11 +330,10 @@ describe('complete endpoint reports with inert support observations', () => {
 
   test('observation cannot reenter a terrain mutation', () => {
     let edit: (() => void) | undefined;
-    const { s } = session(initial(), (state) => {
+    const { branch } = reportBranch(initial(), (state) => {
       edit?.();
       return empty(state);
     });
-    const branch = s.branch({ horizonTicks: 0 });
     branch.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 1 }]);
     const candidate = branch.inspect();
     edit = () => branch.setGame({ ap: 0 });

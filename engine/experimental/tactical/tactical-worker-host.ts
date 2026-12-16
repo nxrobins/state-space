@@ -17,6 +17,8 @@ import type { ChangeReportOptions3D } from '../gameplay/change-reports.js';
 import { checkedInteger } from '../../validation.js';
 import {
   channelName,
+  isTacticalInspection,
+  type TacticalInspection,
   envelope,
   fields,
   sameRevision,
@@ -83,6 +85,61 @@ export function createTacticalWorkerHost3D<T extends TacticalValue, C extends Ta
     }
     void close().catch(() => {});
   }
+  function inspect(kind: TacticalInspection, payload: unknown) {
+    if (kind === 'query') {
+      fields(payload, ['base', 'queries']);
+      if (current && !current.complete) throw Error('Queries require an idle worker.');
+      if (!sameRevision(payload.base, session.revision))
+        throw Error('Stale query revision; recompute from the current committed state.');
+      return executeQueryBatch(session, queryRequestsData(payload.queries, session.snapshot()));
+    }
+    if (kind === 'journal-preview' || kind === 'query-preview') {
+      const journal = kind === 'journal-preview';
+      fields(payload, journal ? ['base', 'target'] : ['base', 'target', 'queries']);
+      if (
+        !current ||
+        !current.complete ||
+        payload.target !== current.seq ||
+        !sameRevision(payload.base, session.revision)
+      )
+        throw Error(
+          journal
+            ? 'Stale or unavailable preview journal target.'
+            : 'Stale or unavailable preview query target.',
+        );
+      const { seq, ticket } = current;
+      if (journal) return { target: seq, journal: queue.journal(ticket) };
+      return executePreviewQueryBatch(
+        seq,
+        queryRequestsData(payload.queries, session.snapshot()),
+        (id) => queue.queries(ticket, { domain: id }),
+      );
+    }
+    const changes = kind === 'changes';
+    fields(payload, changes ? ['from', 'to', 'options'] : ['from', 'to']);
+    if (current && !current.complete)
+      throw Error(
+        changes
+          ? 'Change reports require an idle worker.'
+          : 'Motion reports require an idle worker.',
+      );
+    if (
+      !latestCommit ||
+      !sameRevision(payload.from, latestCommit.receipt.base) ||
+      !sameRevision(payload.to, session.revision) ||
+      latestCommit.receipt.revision !== session.revision.revision
+    )
+      throw Error(
+        changes
+          ? 'Stale or unavailable worker commit report.'
+          : 'Stale or unavailable worker motion report.',
+      );
+    if (changes)
+      return portableChanges(
+        latestCommit.changes(changeOptionsData(payload.options as ChangeReportOptions3D)),
+      );
+    return latestCommit[kind]();
+  }
   function receive(raw: unknown) {
     if (closed) return;
     let seq: number | undefined;
@@ -98,112 +155,16 @@ export function createTacticalWorkerHost3D<T extends TacticalValue, C extends Ta
         return;
       }
       if (!connected) throw Error('Worker handshake required.');
-      if (m.kind === 'motion' || m.kind === 'paths' || m.kind === 'journal') {
-        let report;
-        try {
-          fields(m.payload, ['from', 'to']);
-          if (current && !current.complete) throw Error('Motion reports require an idle worker.');
-          if (
-            !latestCommit ||
-            !sameRevision(m.payload.from, latestCommit.receipt.base) ||
-            !sameRevision(m.payload.to, session.revision) ||
-            latestCommit.receipt.revision !== session.revision.revision
-          )
-            throw Error('Stale or unavailable worker motion report.');
-          report =
-            m.kind === 'motion'
-              ? latestCommit.motion()
-              : m.kind === 'paths'
-                ? latestCommit.paths()
-                : latestCommit.journal();
-        } catch (error) {
-          reply(seq, 'error', { message: workerError(error), fatal: false });
-          return;
-        }
-        reply(seq, m.kind, report);
-        return;
-      }
-      if (m.kind === 'journal-preview') {
+      if (isTacticalInspection(m.kind)) {
         let result;
         try {
-          fields(m.payload, ['base', 'target']);
-          if (
-            !current ||
-            !current.complete ||
-            m.payload.target !== current.seq ||
-            !sameRevision(m.payload.base, session.revision)
-          )
-            throw Error('Stale or unavailable preview journal target.');
-          result = { target: current.seq, journal: queue.journal(current.ticket) };
+          result = inspect(m.kind, m.payload);
         } catch (error) {
           reply(seq, 'error', { message: workerError(error), fatal: false });
           return;
         }
-        reply(seq, 'journal-preview', result);
-        return;
-      }
-      if (m.kind === 'changes') {
-        let report;
-        try {
-          fields(m.payload, ['from', 'to', 'options']);
-          if (current && !current.complete) throw Error('Change reports require an idle worker.');
-          if (
-            !latestCommit ||
-            !sameRevision(m.payload.from, latestCommit.receipt.base) ||
-            !sameRevision(m.payload.to, session.revision) ||
-            latestCommit.receipt.revision !== session.revision.revision
-          )
-            throw Error('Stale or unavailable worker commit report.');
-          report = portableChanges(
-            latestCommit.changes(changeOptionsData(m.payload.options as ChangeReportOptions3D)),
-          );
-        } catch (error) {
-          reply(seq, 'error', { message: workerError(error), fatal: false });
-          return;
-        }
-        reply(seq, 'changes', report);
-        return;
-      }
-      if (m.kind === 'query-preview') {
-        let result;
-        try {
-          fields(m.payload, ['base', 'target', 'queries']);
-          if (
-            !current ||
-            !current.complete ||
-            m.payload.target !== current.seq ||
-            !sameRevision(m.payload.base, session.revision)
-          )
-            throw Error('Stale or unavailable preview query target.');
-          const ticket = current.ticket;
-          result = executePreviewQueryBatch(
-            current.seq,
-            queryRequestsData(m.payload.queries, session.snapshot()),
-            (id) => queue.queries(ticket, { domain: id }),
-          );
-        } catch (error) {
-          reply(seq, 'error', { message: workerError(error), fatal: false });
-          return;
-        }
-        reply(seq, 'query-preview', result);
-        return;
-      }
-      if (m.kind === 'query') {
-        let result;
-        try {
-          fields(m.payload, ['base', 'queries']);
-          if (current && !current.complete) throw Error('Queries require an idle worker.');
-          if (!sameRevision(m.payload.base, session.revision))
-            throw Error('Stale query revision; recompute from the current committed state.');
-          result = executeQueryBatch(
-            session,
-            queryRequestsData(m.payload.queries, session.snapshot()),
-          );
-        } catch (error) {
-          reply(seq, 'error', { message: workerError(error), fatal: false });
-          return;
-        }
-        reply(seq, 'query', result);
+        // A send failure is a transport failure, even for an inspection.
+        reply(seq, m.kind, result);
         return;
       }
       if (m.kind === 'preview') {

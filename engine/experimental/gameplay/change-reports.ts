@@ -1,8 +1,10 @@
 /** Complete endpoint comparisons. Motion requires an execution trace, not a diff. */
-import { PHASE_SHIFT, buildColdTable } from '../../generated/materials.js';
-import { temperatureQ } from '../../thermal.js';
-import { ANCHOR_3D, solveStructure3D } from '../structural-mechanics.js';
-import { overlayHolds3D, type TemporaryHold3D } from '../tactical/tactical-actions.js';
+import { assertRecordFields } from '../../portable-data.js';
+import { buildColdTable } from '../../generated/materials.js';
+import { solveStructure3D } from '../structural-mechanics.js';
+import { overlayHolds3D } from '../tactical/tactical-actions.js';
+import { createChangeScan3D, type ChangedCells3D } from './change-scan.js';
+import { freezeTarget3D, type ChangeTarget3D } from './observation-target.js';
 import type { StructuralSnapshot3D } from '../structural/structural-world-core.js';
 import type {
   TacticalRevision3D,
@@ -15,25 +17,8 @@ export const CHANGE_REPORT_LIMITS_3D = Object.freeze({ defaultRuns: 2048, maxRun
 export type ChangeReportOptions3D = { maxRuns?: number };
 export type ChangeChannel3D =
   'material' | 'phase' | 'energy' | 'temperature' | 'structure' | 'constraints' | 'support';
-export type ChangedCells3D = {
-  mode: 'unchanged' | 'runs' | 'bounds';
-  count: number;
-  /** Integer cell coordinates, minimum inclusive / maximum exclusive. */
-  bounds: { min: [number, number, number]; max: [number, number, number] } | null;
-  /** [global x-major start, number of cells]; empty on overflow, never truncated. */
-  runs: [number, number][];
-  requiresFullRead: boolean;
-};
-export type ChangeTarget3D =
-  | { kind: 'committed'; revision: Readonly<TacticalRevision3D> }
-  | {
-      kind: 'preview';
-      base: Readonly<TacticalRevision3D>;
-      branchId: number;
-      operation: number;
-      horizonTicks: number;
-      completedTicks: number;
-    };
+export type { ChangedCells3D } from './change-scan.js';
+export type { ChangeTarget3D } from './observation-target.js';
 export type DomainChangeReport3D = {
   domain: string | null;
   width: number;
@@ -87,27 +72,8 @@ export const observeSupport3D: SupportObserver3D = (snapshot) => {
   };
 };
 const cold = buildColdTable();
-const channels: ChangeChannel3D[] = [
-  'material',
-  'phase',
-  'energy',
-  'temperature',
-  'structure',
-  'constraints',
-  'support',
-];
 function options(value: ChangeReportOptions3D): number {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) ||
-    Reflect.ownKeys(value).some((k) => k !== 'maxRuns') ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid change report options.');
+  assertRecordFields(value, [], ['maxRuns'], 'Invalid change report options.', 'legacy-plain');
   const maximum =
     Object.hasOwn(value, 'maxRuns') && value.maxRuns !== undefined
       ? value.maxRuns
@@ -115,55 +81,6 @@ function options(value: ChangeReportOptions3D): number {
   if (!Number.isSafeInteger(maximum) || maximum < 0 || maximum > CHANGE_REPORT_LIMITS_3D.maxRuns)
     throw Error('Invalid change report run budget.');
   return maximum;
-}
-function collector(s: StructuralSnapshot3D, budget: { remaining: number }) {
-  const result: ChangedCells3D = {
-    mode: 'unchanged',
-    count: 0,
-    bounds: null,
-    runs: [],
-    requiresFullRead: false,
-  };
-  return {
-    result,
-    add(i: number) {
-      const x = i % s.width,
-        y = Math.floor(i / s.width) % s.height,
-        z = Math.floor(i / (s.width * s.height));
-      result.count++;
-      if (!result.bounds) result.bounds = { min: [x, y, z], max: [x + 1, y + 1, z + 1] };
-      else {
-        const { min, max } = result.bounds;
-        min[0] = Math.min(min[0], x);
-        min[1] = Math.min(min[1], y);
-        min[2] = Math.min(min[2], z);
-        max[0] = Math.max(max[0], x + 1);
-        max[1] = Math.max(max[1], y + 1);
-        max[2] = Math.max(max[2], z + 1);
-      }
-      if (result.requiresFullRead) return;
-      const last = result.runs[result.runs.length - 1];
-      if (last && last[0] + last[1] === i) {
-        last[1]++;
-        return;
-      }
-      if (budget.remaining === 0) {
-        result.mode = 'bounds';
-        result.requiresFullRead = true;
-        result.runs = [];
-        return;
-      }
-      // Do not recycle discarded runs: the budget also bounds cumulative allocation.
-      budget.remaining--;
-      result.mode = 'runs';
-      result.runs.push([i, 1]);
-    },
-  };
-}
-function holdCells(holds: readonly TemporaryHold3D[]) {
-  const cells = new Map<number, TemporaryHold3D>();
-  for (const hold of holds) for (const i of hold.cells) cells.set(i, hold);
-  return cells;
 }
 function observation(value: SupportObservation3D, n: number): void {
   if (
@@ -175,11 +92,6 @@ function observation(value: SupportObservation3D, n: number): void {
     value.distances.some((d) => d < -1 || d >= n)
   )
     throw Error('Invalid global support observation.');
-}
-function targetCopy(value: ChangeTarget3D): Readonly<ChangeTarget3D> {
-  return value.kind === 'committed'
-    ? Object.freeze({ ...value, revision: Object.freeze({ ...value.revision }) })
-    : Object.freeze({ ...value, base: Object.freeze({ ...value.base }) });
 }
 
 /** Trusted, isolated session endpoints only. The public API supplies identities. */
@@ -221,48 +133,16 @@ export function compareGameplayChanges3D<T extends TacticalValue>(
       )
     )
       throw Error('Change report state lengths differ.');
-    const record = Object.fromEntries(
-      channels.map((name) => [name, collector(a, budget)]),
-    ) as Record<ChangeChannel3D, ReturnType<typeof collector>>;
     const beforeHolds = domain === 0 ? before.holds : [],
       afterHolds = domain === 0 ? after.holds : [];
-    const h0 = holdCells(beforeHolds),
-      h1 = holdCells(afterHolds);
-    let supportInputsChanged = false;
-    for (let i = 0; i < n; i++) {
-      const va = a.packedCells[i],
-        vb = b.packedCells[i],
-        qa = a.energyQ[i],
-        qb = b.energyQ[i],
-        sa = a.structure[i],
-        sb = b.structure[i];
-      if ((va & 255) !== (vb & 255)) record.material.add(i);
-      if (((va >>> PHASE_SHIFT) & 15) !== ((vb >>> PHASE_SHIFT) & 15)) record.phase.add(i);
-      if (qa !== qb) record.energy.add(i);
-      if ((va !== vb || qa !== qb) && temperatureQ(va, qa, cold) !== temperatureQ(vb, qb, cold))
-        record.temperature.add(i);
-      if (sa !== sb) record.structure.add(i);
-      const ha = h0.get(i),
-        hb = h1.get(i);
-      if (ha?.id !== hb?.id || ha?.expiresAtTick !== hb?.expiresAtTick) record.constraints.add(i);
-      const anchoredA = sa | (ha ? ANCHOR_3D : 0),
-        anchoredB = sb | (hb ? ANCHOR_3D : 0);
-      if (va !== vb || qa !== qb || anchoredA !== anchoredB) supportInputsChanged = true;
-    }
-    if (supportInputsChanged) {
+    const scan = createChangeScan3D(a, b, beforeHolds, afterHolds, cold, budget);
+    if (scan.cells(0, n)) {
       const pa = observe(overlayHolds3D(a, beforeHolds));
       observation(pa, n);
       const pb = observe(overlayHolds3D(b, afterHolds));
       observation(pb, n);
       // Global scan is essential: support can change far beyond edited cells.
-      for (let i = 0; i < n; i++)
-        if (
-          pa.distances[i] !== pb.distances[i] ||
-          pa.loads[i] !== pb.loads[i] ||
-          pa.capacities[i] !== pb.capacities[i] ||
-          pa.reactions[i] !== pb.reactions[i]
-        )
-          record.support.add(i);
+      scan.support(0, n, pa, pb);
     }
     domains.push({
       domain: left[domain].id,
@@ -271,17 +151,14 @@ export function compareGameplayChanges3D<T extends TacticalValue>(
       depth: a.depth,
       fromTick: a.tick,
       toTick: b.tick,
-      channels: Object.fromEntries(channels.map((name) => [name, record[name].result])) as Record<
-        ChangeChannel3D,
-        ChangedCells3D
-      >,
+      channels: scan.channels,
     });
   }
   return {
     rulesVersion: CHANGE_REPORT_RULES_VERSION_3D,
     scope: 'endpoints',
     from: Object.freeze({ ...from }),
-    to: targetCopy(to),
+    to: freezeTarget3D(to),
     domains,
     gameChanged: JSON.stringify(before.game) !== JSON.stringify(after.game),
     accountingChanged:

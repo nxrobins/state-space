@@ -1,6 +1,7 @@
 /** Profile-aware, resumable whole-block support and one-cell fragment settlement.
  * This is a separate mechanical operation, not an evolution tick or M5 replay.
  */
+import { startReactiveJob3D } from './reactive-job.js';
 import {
   COLD_STRIDE,
   COLD_COHESION,
@@ -13,10 +14,8 @@ import { temperatureQ, ENERGY_SCALE } from '../../thermal.js';
 import { INTEGRITY_3D, BONDS_3D, ANCHOR_3D } from '../structural-mechanics.js';
 import { readReactiveMaterialBlock3D, type ReactiveMaterialBlock3D } from './reactive-block.js';
 import {
-  reactiveInteger3D,
   reactiveRegistrySource3D,
   reactivePlainArraySlice3D,
-  cloneReactiveData3D,
   type ReactiveMaterialRegistry3D,
 } from './reactive-registry.js';
 
@@ -795,82 +794,45 @@ function solve(input: ReactiveMaterialBlock3D, cold: Uint32Array) {
 /** Owned validated input only. Public entries validate first and never hand over uncopied results. */
 function structureJob(registry: ReactiveMaterialRegistry3D, input: ReactiveMaterialBlock3D) {
   const maxTotalWork = 20 * input.packedCells.length + 16;
-  let solver: ReturnType<typeof solve> | null = solve(
-    input,
-    reactiveRegistrySource3D(registry).cold,
-  );
-  let status: ReactiveStructureProgress3D['status'] = 'running',
-    stage: ReactiveStructureStage3D = 'ready';
-  let completedWork = 0,
-    lastAdvanceWork = 0,
-    result: ReactiveStructureResult3D | null = null;
-  const progress = (): ReactiveStructureProgress3D => ({
-    status,
-    stage,
-    completedWork,
-    lastAdvanceWork,
+  const stepper = solve(input, reactiveRegistrySource3D(registry).cold);
+  const progress: ReactiveStructureProgress3D = {
+    status: 'running',
+    stage: 'ready',
+    completedWork: 0,
+    lastAdvanceWork: 0,
     maxTotalWork,
-  });
-  const cancel = () => {
-    if (status !== 'running') return false;
-    solver = null;
-    status = 'cancelled';
-    return true;
   };
-  const job: ReactiveStructureJob3D = Object.freeze({
-    progress,
-    cancel,
-    advance(maxWork: number = 64) {
-      reactiveInteger3D(maxWork, 1, REACTIVE_STRUCTURE_MAX_WORK_3D);
-      if (status !== 'running' || !solver)
-        throw Error('Reactive structure job is no longer running.');
-      const stepper = solver;
-      lastAdvanceWork = 0;
-      try {
-        while (lastAdvanceWork < maxWork) {
-          // A batch never crosses the work bound; the one step past it counts, sets no stage and throws.
-          const room = maxTotalWork - completedWork,
-            budget = Math.min(maxWork - lastAdvanceWork, room > 0 ? room : 1);
-          let next: ReactiveStructureStage3D | null;
-          try {
-            next = stepper.run(budget);
-          } finally {
-            // Steps completed before a throwing step still count, and the stage follows the last of them.
-            const done = stepper.executed(),
-              reached = stepper.last();
-            completedWork += done;
-            lastAdvanceWork += done;
-            if (reached !== null && room > 0) stage = reached;
-          }
-          if (completedWork > maxTotalWork) throw Error('Reactive structure work bound exceeded.');
-          if (next === null) {
-            result = stepper.output();
-            solver = null;
-            status = 'complete';
-            stage = 'complete';
-            break;
-          }
+  return startReactiveJob3D(progress, {
+    work: REACTIVE_STRUCTURE_MAX_WORK_3D,
+    copy: 'reactive',
+    stopped: 'Reactive structure job is no longer running.',
+    incomplete: 'Reactive structure result is not complete.',
+    step(maxWork): ReactiveStructureResult3D | undefined {
+      progress.lastAdvanceWork = 0;
+      while (progress.lastAdvanceWork < maxWork) {
+        // A batch never crosses the work bound; the one step past it counts, sets no stage and throws.
+        const room = maxTotalWork - progress.completedWork,
+          budget = Math.min(maxWork - progress.lastAdvanceWork, room > 0 ? room : 1);
+        let next: ReactiveStructureStage3D | null;
+        try {
+          next = stepper.run(budget);
+        } finally {
+          // Steps completed before a throwing step still count, and the stage follows the last of them.
+          const done = stepper.executed(),
+            reached = stepper.last();
+          progress.completedWork += done;
+          progress.lastAdvanceWork += done;
+          if (reached !== null && room > 0) progress.stage = reached;
         }
-      } catch (error) {
-        cancel();
-        throw error;
+        if (progress.completedWork > maxTotalWork)
+          throw Error('Reactive structure work bound exceeded.');
+        if (next === null) {
+          progress.stage = 'complete';
+          return stepper.output()!;
+        }
       }
-      return progress();
-    },
-    result() {
-      if (status !== 'complete' || !result)
-        throw Error('Reactive structure result is not complete.');
-      return cloneReactiveData3D(result);
     },
   });
-  return {
-    job,
-    output() {
-      if (status !== 'complete' || !result)
-        throw Error('Reactive structure result is not complete.');
-      return result;
-    },
-  };
 }
 export function createReactiveStructureJob3D(
   registry: ReactiveMaterialRegistry3D,
@@ -882,6 +844,6 @@ export function createReactiveStructureJob3D(
 export function startReactiveStructureJob3D(
   registry: ReactiveMaterialRegistry3D,
   input: ReactiveMaterialBlock3D,
-) {
+): { job: ReactiveStructureJob3D; output(): ReactiveStructureResult3D } {
   return structureJob(registry, input);
 }

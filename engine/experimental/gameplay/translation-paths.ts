@@ -7,6 +7,7 @@ import {
   type TranslationResult3D,
   type CellCoordinate3D,
 } from '../interventions.js';
+import { assertRecordFields } from '../../portable-data.js';
 import {
   validateStructuralSnapshot3D,
   type StructuralSnapshot3D,
@@ -14,6 +15,7 @@ import {
 import { structuralNeighbor, ANCHOR_3D, BONDS_3D } from '../structural-mechanics.js';
 import type { MotionPathSegment3D } from './motion-paths.js';
 import type { GameplayGeometry3D, GeometryStamp3D } from './gameplay-geometry.js';
+import { freezeTarget3D } from './observation-target.js';
 
 export const TRANSLATION_PATH_RULES_3D = 'translation-paths-1';
 export const TRANSLATION_PATH_LIMITS_3D = Object.freeze({ defaultEntries: 4096, entries: 65536 });
@@ -53,17 +55,7 @@ export type TranslationAction3D = {
   movement(): TranslationMovement3D;
 };
 function limit(options: TranslationPathOptions3D): number {
-  if (
-    !options ||
-    typeof options !== 'object' ||
-    Array.isArray(options) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(options)) ||
-    Reflect.ownKeys(options).some((k) => k !== 'maxEntries') ||
-    Object.values(Object.getOwnPropertyDescriptors(options)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  )
-    throw Error('Invalid translation path options.');
+  assertRecordFields(options, [], ['maxEntries'], 'Invalid translation path options.');
   const n =
     Object.hasOwn(options, 'maxEntries') && options.maxEntries !== undefined
       ? options.maxEntries
@@ -245,11 +237,6 @@ type Source = {
   after: object;
 };
 const observations = new WeakMap<TranslationMovement3D, Source>();
-function stamp(value: GeometryStamp3D): Readonly<GeometryStamp3D> {
-  return value.kind === 'committed'
-    ? Object.freeze({ ...value, revision: Object.freeze({ ...value.revision }) })
-    : Object.freeze({ ...value, base: Object.freeze({ ...value.base }) });
-}
 /** Trusted session producer. Public reports cannot mutate the private expansion. */
 export function translationMovement3D(
   from: GeometryStamp3D,
@@ -258,7 +245,13 @@ export function translationMovement3D(
   before: object,
   after: object,
 ): TranslationMovement3D {
-  const source: Source = { from: stamp(from), to: stamp(to), paths, before, after };
+  const source: Source = {
+    from: freezeTarget3D(from),
+    to: freezeTarget3D(to),
+    paths,
+    before,
+    after,
+  };
   const report: TranslationMovement3D = {
     rulesVersion: TRANSLATION_PATH_RULES_3D,
     scope: 'translation',

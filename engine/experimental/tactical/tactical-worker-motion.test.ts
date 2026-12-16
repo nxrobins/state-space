@@ -1,167 +1,33 @@
-import { createMicrotaskTransport } from '../../test-support/microtask-transport.js';
+import { workerTests } from '../../test-support/tactical-worker-tests.js';
+import { deferred } from '../../test-support/async-fixture.js';
+import { recordComparison } from '../../test-support/comparison.js';
+import { captureContract } from '../../test-support/tactical-capture-contract.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Clone-isolated worker transport with bounded synthetic execution history. */
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
-import { type StructuralSnapshot3D } from '../structural/structural-world-core.js';
-import {
-  createTacticalSessionCore3D,
-  type TacticalSimulationFactory3D,
-} from './tactical-session-core.js';
-import type { TacticalCommit3D, TacticalSessionPolicy3D } from './tactical-session-view.js';
-import { createTacticalWorkerClient3D } from './tactical-worker-client.js';
-import { createTacticalWorkerHost3D } from './tactical-worker-host.js';
-import type { Wire } from './tactical-worker-wire.js';
-import type { TacticalPreviewCapture3D } from './tactical-preview-capture.js';
+import type { TacticalSessionPolicy3D } from './tactical-session-view.js';
+import type { Game } from '../../test-support/tactical-worker-fixture.js';
 import { motionJournalData } from './tactical-worker-motion.js';
 import { readMotionTraceDomain3D, type MotionJournal3D } from '../motion-trace.js';
-import { seed, observe, index, type Spec } from '../terrain/terrain-motion.fixtures.js';
+import { seed, observe, index } from '../terrain/terrain-motion.fixtures.js';
 
 holdPhysics('solveStructure3D', ...STRUCTURAL_CALLS);
 afterEach(() => vi.useRealTimers());
-type Game = { ap: number };
-function fixture(
-  options: {
-    spec?: Spec;
-    terrain?: StructuralSnapshot3D;
-    reservoir?: boolean;
-    timeout?: number;
-    netOverflow?: boolean;
-    beforeStep?: () => Promise<void>;
-    policy?: TacticalSessionPolicy3D<Game>;
-  } = {},
-) {
-  const { ports, sent, closed, setRewrite: intercept, deliver } = createMicrotaskTransport<Wire>();
-  let failRead = false;
-  const made = vi.fn(),
-    cleaned = vi.fn(),
-    read = vi.fn();
-  const factory: TacticalSimulationFactory3D = (
-    initial,
-    domain,
-    motion,
-    motionLimit,
-    paths,
-    pathLimit,
-  ) => {
-    made({ domain, motion, motionLimit, paths, pathLimit });
-    let state = structuredClone(initial),
-      result: ReturnType<typeof observe>;
-    return {
-      load(s) {
-        state = structuredClone(s);
-      },
-      async step() {
-        await options.beforeStep?.();
-        result = observe(state, options.spec);
-        state = structuredClone(result.after);
-      },
-      snapshot: () => state,
-      motion: () =>
-        options.netOverflow
-          ? {
-              ...result.motion,
-              status: 'overflow',
-              requiresReexecution: true,
-              moves: [],
-              touched: [],
-              fragments: [],
-            }
-          : result.motion,
-      paths: () => result.paths,
-      close() {
-        cleaned(domain);
-      },
-    };
-  };
-  const terrain = options.terrain ?? seed([[1, 0, 1, MAT.SAND]]),
-    reservoir = seed();
-  reservoir.tick = terrain.tick;
-  const session = createTacticalSessionCore3D(
-    {
-      worldId: 'motion-world',
-      gameRulesVersion: 'motion-game',
-      terrain,
-      game: { ap: 2 },
-      reservoirs: options.reservoir ? [{ id: 'flask', terrain: reservoir }] : [],
-    },
-    factory,
-    options.policy,
-    async () => {},
-    (s) => ({
-      distances: new Int32Array(s.packedCells.length).fill(-1),
-      loads: new Uint32Array(s.packedCells.length),
-      capacities: new Uint32Array(s.packedCells.length),
-      reactions: new Uint32Array(s.packedCells.length),
-    }),
-  );
-  let latest: TacticalCommit3D<Game>;
-  const host = createTacticalWorkerHost3D(
-    ports[1],
-    {
-      ...session,
-      get revision() {
-        return session.revision;
-      },
-      commit(branch) {
-        latest = session.commit(branch);
-        return {
-          ...latest,
-          motion() {
-            read();
-            if (failRead) throw Error('fixture report unavailable');
-            return latest.motion();
-          },
-        };
-      },
-    },
-    (e, c: Game) => {
-      e.setGame(c);
-    },
-    'motion-channel',
-  );
-  const client = createTacticalWorkerClient3D<Game, Game>(ports[0], {
-    channel: 'motion-channel',
-    worldId: 'motion-world',
-    gameRulesVersion: 'motion-game',
-    timeoutMs: options.timeout,
-  });
-  return {
-    session,
-    host,
-    client,
-    read,
-    made,
-    cleaned,
-    sent,
-    closed,
-    latest: () => latest,
-    intercept,
-    deliver: (m: Wire) => deliver(0, m),
-    failRead: (v: boolean) => {
-      failRead = v;
-    },
-  };
-}
-async function commit(
-  f: ReturnType<typeof fixture>,
-  horizon = 1,
-  capture: TacticalPreviewCapture3D = { motion: {} },
-) {
-  const t = f.client.request({ ap: 1 }, horizon, capture);
-  expect((await t.result).status).toBe('ready');
-  return f.client.commit(t);
-}
-async function finish(f: ReturnType<typeof fixture>) {
-  if (f.client.state.status !== 'failed') await f.client.close();
-  await f.host.close();
-}
+const contract = captureContract('motion');
+const { fixture, commit, finish } = contract;
+
+const test = workerTests('motion', fixture, finish);
 
 describe('worker captured motion reports', () => {
-  test('default capture stays disabled and requested zero-tick capture is complete and empty', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test(
+    'motion report preserves its public frame fields and frozen revisions',
+    contract.reportIdentity,
+  );
+  test('default capture stays disabled and requested zero-tick capture is complete and empty', async ({
+    f,
+  }) => {
     const disabled = await commit(f, 1, {});
     expect(f.read).not.toHaveBeenCalled();
     expect(await f.client.motion(disabled)).toMatchObject({
@@ -176,7 +42,6 @@ describe('worker captured motion reports', () => {
       recordsObserved: 0,
       frames: [],
     });
-    await finish(f);
   });
   test('all domain and operation records match the direct commit across an odd-start batch boundary', async () => {
     const terrain = seed();
@@ -210,14 +75,7 @@ describe('worker captured motion reports', () => {
   });
   test('touched identities retain out-and-back motion without inventing net moves or paths', async () => {
     const a = index(1, 0, 1),
-      f = fixture({
-        spec: {
-          swaps: new Map([
-            [1, [[a, a + 4]]],
-            [15, [[a, a + 4]]],
-          ]),
-        },
-      });
+      f = fixture({ spec: contract.roundTrip(a) });
     await f.client.ready;
     const c = await commit(f),
       r = await f.client.motion(c);
@@ -250,6 +108,7 @@ describe('worker captured motion reports', () => {
     await f.client.ready;
     const c = await commit(f, 257),
       r = await f.client.motion(c);
+    recordComparison('motion-overflow', r);
     expect(r).toEqual(f.latest().motion());
     expect(r).toMatchObject({
       status: 'overflow',
@@ -287,9 +146,9 @@ describe('worker captured motion reports', () => {
     expect(f.made.mock.calls[0][0]).toMatchObject({ motion: true, paths: true });
     await finish(f);
   });
-  test('input capture options are detached and invalid replacements do not revoke a ready ticket', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('input capture options are detached and invalid replacements do not revoke a ready ticket', async ({
+    f,
+  }) => {
     const capture = { motion: { maxEntries: 7 }, paths: { maxEntries: 9 } };
     const t = f.client.request({ ap: 1 }, 1, capture);
     capture.motion.maxEntries = -1;
@@ -310,7 +169,6 @@ describe('worker captured motion reports', () => {
     const c = await f.client.commit(t);
     expect(await f.client.motion(c)).toEqual(f.latest().motion());
     expect(f.made.mock.calls[0][0]).toMatchObject({ motionLimit: 7, pathLimit: 9 });
-    await finish(f);
   });
   test('absolute tick overflow cannot replace accepted preview work', async () => {
     const terrain = seed();
@@ -341,113 +199,34 @@ describe('worker captured motion reports', () => {
     expect(f.session.snapshot()).toEqual(before);
     await finish(f);
   });
-  test('copied foreign superseded and restored commit handles cannot authorize reads', async () => {
-    const f = fixture(),
-      other = fixture();
-    await f.client.ready;
-    await other.client.ready;
-    const old = await commit(f, 0);
-    expect(() => other.client.motion(old)).toThrow(/latest/);
-    expect(() => f.client.motion({ ...old })).toThrow(/latest/);
-    const latest = await commit(f, 0);
-    expect(() => f.client.motion(old)).toThrow(/latest/);
-    await f.client.restore(latest.snapshot);
-    expect(() => f.client.motion(latest)).toThrow(/latest/);
-    await finish(f);
-    await finish(other);
-  });
-  test('ordinary observation failures keep the acknowledged commit and ready preview usable', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    const next = f.client.request({ ap: 0 }, 0);
-    await next.result;
-    f.failRead(true);
-    await expect(f.client.motion(c)).rejects.toThrow(/unavailable/);
-    expect(f.client.state).toMatchObject({ status: 'ready', uncertain: false, readyId: next.id });
-    expect(f.client.snapshot()).toEqual(before);
-    f.failRead(false);
-    expect(await f.client.motion(c)).toEqual(f.latest().motion());
-    expect((await f.client.commit(next)).snapshot.game.ap).toBe(0);
-    await finish(f);
-  });
-  test('external revision changes reject reads without pretending cached state advanced', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.session.restore(f.session.snapshot());
-    await expect(f.client.motion(c)).rejects.toThrow(/Stale/);
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.client.state.uncertain).toBe(false);
-    await finish(f);
-  });
-  test('one pending motion request excludes other reads previews commits and restores', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      t = f.client.request({ ap: 0 }, 0);
-    await t.result;
-    let held: Wire | undefined;
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'motion') {
-        held = m;
-        return null;
-      }
-      return m;
-    });
-    const pending = f.client.motion(c);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(() => f.client.motion(c)).toThrow(/idle/);
-    expect(() => f.client.changes(c)).toThrow(/idle/);
-    expect(() => f.client.commit(t)).toThrow(/idle/);
-    expect(() => f.client.request({ ap: 0 }, 0)).toThrow(/in flight/);
-    expect(() => f.client.restore(c.snapshot)).toThrow(/idle/);
-    f.deliver(held!);
-    await pending;
-    expect(f.client.state.readyId).toBe(t.id);
-    await finish(f);
-  });
-  test('timeout does not retry or mark an already acknowledged mutation uncertain', async () => {
-    vi.useFakeTimers();
-    const f = fixture({ timeout: 30 });
-    await f.client.ready;
-    const c = await commit(f, 0),
-      before = f.client.snapshot();
-    f.intercept((m, side) => (side === 1 && m.kind === 'motion' ? null : m));
-    const pending = expect(f.client.motion(c)).rejects.toThrow(/timed out/);
-    await vi.advanceTimersByTimeAsync(31);
-    await pending;
-    expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-    expect(f.client.snapshot()).toEqual(before);
-    expect(f.sent[0].filter((m) => m.kind === 'motion')).toHaveLength(1);
-    await finish(f);
-  });
-  test('close waits for a pending motion read and then revokes the handle', async () => {
-    const f = fixture();
-    await f.client.ready;
-    const c = await commit(f, 0),
-      pending = f.client.motion(c),
-      close = f.client.close();
-    expect(f.closed[0]).toBe(false);
-    await pending;
-    await close;
-    expect(f.closed[0]).toBe(true);
-    expect(() => f.client.motion(c)).toThrow(/closed/);
-    await f.host.close();
-  });
+  test(
+    'copied foreign superseded and restored commit handles cannot authorize reads',
+    contract.staleHandles,
+  );
+  test(
+    'ordinary observation failures keep the acknowledged commit and ready preview usable',
+    contract.readFailure,
+  );
+  test(
+    'external revision changes reject reads without pretending cached state advanced',
+    contract.externalRevision,
+  );
+  test(
+    'one pending motion request excludes other reads previews commits and restores',
+    contract.pendingRead,
+  );
+  test(
+    'timeout does not retry or mark an already acknowledged mutation uncertain',
+    contract.timeout,
+  );
+  test(
+    'close waits for a pending motion read and then revokes the handle',
+    contract.closeDuringRead,
+  );
   test('supersession waits for inert cancellation and retains only the accepted action motion', async () => {
-    let release!: () => void,
-      entered!: () => void,
-      first = true;
-    const start = new Promise<void>((r) => {
-        entered = r;
-      }),
-      gate = new Promise<void>((r) => {
-        release = r;
-      });
+    let first = true;
+    const { promise: start, resolve: entered } = deferred(),
+      { promise: gate, resolve: release } = deferred();
     const f = fixture({
       beforeStep: async () => {
         if (first) {
@@ -465,48 +244,14 @@ describe('worker captured motion reports', () => {
     expect((await old.result).status).toBe('superseded');
     expect((await next.result).status).toBe('ready');
     const c = await f.client.commit(next);
-    expect(await f.client.motion(c)).toEqual(f.latest().motion());
+    const report = await f.client.motion(c);
+    recordComparison('motion-supersession', [c.snapshot, report]);
+    expect(report).toEqual(f.latest().motion());
     expect(f.cleaned).toHaveBeenCalledTimes(2);
     await finish(f);
   });
   test('wrong identities flags counts domain order operations and partial horizons fail closed', async () => {
-    const mutations: ((r: MotionJournal3D) => void)[] = [
-      (r) => {
-        r.from = { ...r.from, tick: 999 };
-      },
-      (r) => {
-        r.rulesVersion = 'wrong' as never;
-      },
-      (r) => {
-        r.to = { kind: 'committed', revision: { ...r.from, revision: 99 } };
-      },
-      (r) => {
-        r.includesInterventions = true as never;
-      },
-      (r) => {
-        r.includesSubpassPaths = true as never;
-      },
-      (r) => {
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.recordsObserved--;
-      },
-      (r) => {
-        r.entries++;
-      },
-      (r) => {
-        r.frames.pop();
-      },
-      (r) => {
-        r.frames[0].domain = 'flask';
-      },
-      (r) => {
-        r.frames[1].operation++;
-      },
-      (r) => {
-        r.frames[2].operation++;
-      },
+    await contract.malformedHistory([
       (r) => {
         r.frames[0].trace.toTick++;
       },
@@ -516,32 +261,7 @@ describe('worker captured motion reports', () => {
       (r) => {
         r.frames[0].trace.materialCatalogHash = 'wrong';
       },
-      (r) => {
-        r.status = 'overflow';
-        r.requiresReexecution = true;
-      },
-      (r) => {
-        r.status = 'disabled';
-        r.requiresReexecution = true;
-        r.recordsObserved = 0;
-        r.frames = [];
-        r.entries = 0;
-      },
-    ];
-    for (const mutate of mutations) {
-      const f = fixture({ reservoir: true });
-      await f.client.ready;
-      const c = await commit(f, 2),
-        before = f.client.snapshot();
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'motion') mutate(m.payload as MotionJournal3D);
-        return m;
-      });
-      await expect(f.client.motion(c)).rejects.toThrow();
-      expect(f.client.state).toMatchObject({ status: 'failed', uncertain: false });
-      expect(f.client.snapshot()).toEqual(before);
-      await finish(f);
-    }
+    ]);
   });
   test('malformed permutations and fragment detail cannot pass as a complete report', async () => {
     const a = index(1, 2, 1),
@@ -570,18 +290,15 @@ describe('worker captured motion reports', () => {
       const f = fixture({ terrain: seed([[1, 2, 1, MAT.STONE]]), spec: { falls: [[a]] } });
       await f.client.ready;
       const c = await commit(f);
-      f.intercept((m, side) => {
-        if (side === 1 && m.kind === 'motion') mutate(m.payload as MotionJournal3D);
-        return m;
-      });
+      f.changeReply('motion', mutate);
       await expect(f.client.motion(c)).rejects.toThrow();
       expect(f.client.state.uncertain).toBe(false);
       await finish(f);
     }
   });
-  test('sparse accessor and oversized frame arrays reject before reading their payloads', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('sparse accessor and oversized frame arrays reject before reading their payloads', async ({
+    f,
+  }) => {
     await commit(f);
     const report = f.latest().motion(),
       getter = vi.fn();
@@ -601,7 +318,6 @@ describe('worker captured motion reports', () => {
         ),
       ).toThrow();
     expect(getter).not.toHaveBeenCalled();
-    await finish(f);
   });
   test('metadata-only validation enforces the exact shared allowance before copying detail', () => {
     const before = seed(),
@@ -611,27 +327,18 @@ describe('worker captured motion reports', () => {
     expect(readMotionTraceDomain3D(motion, domain, 0, 1, 4)).toEqual(motion);
     expect(() => readMotionTraceDomain3D(motion, domain, 0, 1, 3)).toThrow();
   });
-  test('batch operation ordering must advance at the 33rd tick rather than any earlier tick', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('batch operation ordering must advance at the 33rd tick rather than any earlier tick', async ({
+    f,
+  }) => {
     const c = await commit(f, 33);
-    f.intercept((m, side) => {
-      if (side === 1 && m.kind === 'motion') (m.payload as MotionJournal3D).frames[32].operation--;
-      return m;
+    f.changeReply<MotionJournal3D>('motion', (r) => {
+      r.frames[32].operation--;
     });
     await expect(f.client.motion(c)).rejects.toThrow(/order/);
-    await finish(f);
   });
-  test('version three peers cannot supply version four motion reports', async () => {
-    const f = fixture();
-    await f.client.ready;
+  test('version three peers cannot supply version four motion reports', async ({ f }) => {
     const c = await commit(f, 0);
-    f.intercept((m, side) =>
-      side === 1 && m.kind === 'motion'
-        ? ({ ...m, protocol: 'tactical-worker-3' } as unknown as Wire)
-        : m,
-    );
+    f.replyWithProtocol('motion', 'tactical-worker-3');
     await expect(f.client.motion(c)).rejects.toThrow(/Incompatible/);
-    await finish(f);
   });
 });

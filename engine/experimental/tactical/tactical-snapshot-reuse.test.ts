@@ -1,3 +1,5 @@
+import { beginBranch } from '../../test-support/tactical-fixtures.js';
+import { deferred, waitForBoundary } from '../../test-support/async-fixture.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
 /** Exact storage-strategy comparisons. Physical steps/support solves remain held. */
 import { describe, expect, test, vi } from 'vitest';
@@ -118,20 +120,7 @@ function fixture(
 }
 const pair = (options: Parameters<typeof fixture>[1] = {}) =>
   [fixture('shared', options), fixture('copy', options)] as const;
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-};
-async function until(check: () => boolean) {
-  for (let i = 0; i < 400; i++) {
-    if (check()) return;
-    await Promise.resolve();
-  }
-  throw Error('Inert driver did not reach the expected boundary.');
-}
+const until = waitForBoundary('Inert driver did not reach the expected boundary.');
 const box = { minQ: [0, 0, 0] as const, maxQ: [1024, 1024, 1024] as const };
 function state(branch: TacticalBranch3D<Game>) {
   return {
@@ -264,8 +253,7 @@ describe('private immutable snapshot reuse', () => {
   test('siblings retain complete independent state across every edit family and eager-copy comparison', async () => {
     const results = [];
     for (const f of pair()) {
-      const before = f.session.snapshot(),
-        sibling = f.session.branch({ horizonTicks: 0 }),
+      const { before, branch: sibling } = beginBranch(f.session, 0),
         untouched = sibling.inspect();
       const b = f.session.branch({ horizonTicks: 0, captureJournal: true, capturePaths: true }),
         observations = [state(b)];
@@ -359,9 +347,8 @@ describe('private immutable snapshot reuse', () => {
   });
   test('initial and public nested arrays remain mutable copies even when canonical shared nodes are frozen', () => {
     const source = initial(),
-      f = fixture('shared', { source }),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+      f = fixture('shared', { source });
+    const { before, branch: b } = beginBranch(f.session, 0);
     source.terrain.packedCells.fill(0);
     source.reservoirs![0].terrain.energyQ.fill(0);
     source.game.ap = 0;
@@ -393,8 +380,7 @@ describe('private immutable snapshot reuse', () => {
         },
       },
     });
-    const before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 2 });
+    const { before, branch: b } = beginBranch(f.session, 2);
     await b.advance(1);
     const first = b.inspect();
     retained[0].terrain.energyQ.fill(0);
@@ -406,6 +392,21 @@ describe('private immutable snapshot reuse', () => {
     expect(f.session.snapshot()).toEqual(before);
     f.session.commit(b);
     expect(f.session.snapshot().game.ap).toBe(3);
+    // Resolve both boundaries lazily after the branch is gone.
+    for (const domain of [null, 'flask']) {
+      const start = retained[0].beforeQueries({ domain });
+      const end = retained[0].queries({ domain });
+      expect(retained[0].beforeQueries({ domain })).toBe(start);
+      expect(retained[0].queries({ domain })).toBe(end);
+      expect(start.stamp).toMatchObject({ domain, tick: 0, completedTicks: 0, operation: 1 });
+      expect(end.stamp).toMatchObject({ domain, tick: 1, completedTicks: 1, operation: 1 });
+      expect(retained[1].beforeQueries({ domain }).stamp).toMatchObject({
+        domain,
+        tick: 1,
+        completedTicks: 1,
+        operation: 2,
+      });
+    }
   });
   test('translation reducer inputs and receipts cannot mutate source or published matter', () => {
     let retained:
@@ -430,9 +431,8 @@ describe('private immutable snapshot reuse', () => {
     expect(f.session.snapshot().game.ap).toBe(2);
   });
   test('driver inputs loads and published outputs do not alias canonical state', async () => {
-    const f = fixture(),
-      before = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 2 });
+    const f = fixture();
+    const { before, branch: b } = beginBranch(f.session, 2);
     b.hold({ id: 'held', cells: [[1, 1, 1]], expiresAtTick: 1 });
     await b.advance(2);
     const after = b.inspect();
@@ -448,9 +448,8 @@ describe('private immutable snapshot reuse', () => {
     f.session.commit(b);
   });
   test('a driver that mutates its input and throws cannot corrupt live state or sibling branches', async () => {
-    const f = fixture('shared', { badDriver: true }),
-      before = f.session.snapshot(),
-      sibling = f.session.branch({ horizonTicks: 0 }),
+    const f = fixture('shared', { badDriver: true });
+    const { before, branch: sibling } = beginBranch(f.session, 0),
       b = f.session.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/bad driver/);
     expect(f.session.snapshot()).toEqual(before);
@@ -485,9 +484,8 @@ describe('private immutable snapshot reuse', () => {
       report = result.changes(),
       journal = result.journal(),
       view = f.session.queries(),
-      query = view.fit({ box }),
-      saved = f.session.snapshot();
-    const next = f.session.branch({ horizonTicks: 0 });
+      query = view.fit({ box });
+    const { before: saved, branch: next } = beginBranch(f.session, 0);
     next.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 4 }]);
     f.session.commit(next);
     f.session.restore(saved);
@@ -498,8 +496,7 @@ describe('private immutable snapshot reuse', () => {
   });
   test('invalid late edits and failed game validation preserve every live coordinate in both modes', () => {
     for (const f of pair({ policy: { validateGame: (c) => c.game.ap >= 0 } })) {
-      const before = f.session.snapshot(),
-        bad = f.session.branch({ horizonTicks: 0 });
+      const { before, branch: bad } = beginBranch(f.session, 0);
       bad.addEnergy([{ x: 1, y: 1, z: 1, deltaQ: 5 }]);
       expect(() =>
         bad.edit([
@@ -516,9 +513,8 @@ describe('private immutable snapshot reuse', () => {
     }
   });
   test('malformed restore does not evict a valid shared candidate; valid restore invalidates it', () => {
-    const f = fixture(),
-      saved = f.session.snapshot(),
-      b = f.session.branch({ horizonTicks: 0 });
+    const f = fixture();
+    const { before: saved, branch: b } = beginBranch(f.session, 0);
     b.setGame({ ...saved.game, ap: 2 });
     expect(() =>
       f.session.restore({ ...saved, accounting: { ...saved.accounting, externalQ: '1' } }),
@@ -534,9 +530,8 @@ describe('private immutable snapshot reuse', () => {
   test('cancellation waits for private advancement cleanup and preserves shared siblings', async () => {
     for (const mode of ['shared', 'copy'] as const) {
       const gate = deferred(),
-        f = fixture(mode, { pause: gate.promise }),
-        before = f.session.snapshot(),
-        sibling = f.session.branch({ horizonTicks: 0 }),
+        f = fixture(mode, { pause: gate.promise });
+      const { before, branch: sibling } = beginBranch(f.session, 0),
         b = f.session.branch({ horizonTicks: 2 }),
         abort = new AbortController();
       const pending = b.advance(2, { signal: abort.signal }),
@@ -568,8 +563,7 @@ describe('private immutable snapshot reuse', () => {
   });
   test('driver cleanup failure cannot publish a completed inert branch in either mode', async () => {
     for (const f of pair({ failClose: true })) {
-      const before = f.session.snapshot(),
-        b = f.session.branch({ horizonTicks: 1 });
+      const { before, branch: b } = beginBranch(f.session, 1);
       await expect(b.advance(1)).rejects.toThrow(/cleanup/);
       expect(f.session.snapshot()).toEqual(before);
       expect(b.status).toBe('failed');

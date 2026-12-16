@@ -1,7 +1,10 @@
 /** Resumable global endpoint diagnostics. Proposed support-solver state is discarded. */
-import { PHASE_SHIFT } from '../../generated/materials.js';
-import { temperatureQ } from '../../thermal.js';
-import { ANCHOR_3D } from '../structural-mechanics.js';
+import { startReactiveJob3D } from './reactive-job.js';
+import {
+  createChangeScan3D,
+  emptyChanges3D,
+  type ChangedCells3D,
+} from '../gameplay/change-scan.js';
 import {
   reactiveFields3D,
   reactiveInteger3D,
@@ -13,11 +16,7 @@ import {
   type ReactiveGameplayGeometry3D,
   type ReactiveGeometryStamp3D,
 } from './reactive-geometry.js';
-import {
-  readReactiveWorldSnapshot3D,
-  reactiveSnapshotHolds3D,
-  type ReactiveWorldSnapshot3D,
-} from './reactive-world-tick.js';
+import { readReactiveWorldSnapshot3D, reactiveSnapshotHolds3D } from './reactive-world-tick.js';
 import { overlayReactiveHolds3D } from './reactive-holds.js';
 import {
   createReactiveStructureJob3D,
@@ -38,13 +37,7 @@ export const REACTIVE_CHANGE_CHANNELS_3D = Object.freeze([
 ] as const);
 export type ReactiveChangeChannel3D = (typeof REACTIVE_CHANGE_CHANNELS_3D)[number];
 export type ReactiveChangeOptions3D = { maxRuns?: number };
-export type ReactiveChangedCells3D = {
-  mode: 'unchanged' | 'runs' | 'bounds';
-  count: number;
-  bounds: { min: [number, number, number]; max: [number, number, number] } | null;
-  runs: [number, number][];
-  requiresFullRead: boolean;
-};
+export type ReactiveChangedCells3D = ChangedCells3D;
 export type ReactiveChangeReport3D = {
   rulesVersion: typeof REACTIVE_CHANGE_RULES_3D;
   scope: 'endpoints';
@@ -79,48 +72,6 @@ export function readReactiveChangeOptions3D(raw: ReactiveChangeOptions3D = {}) {
       : REACTIVE_CHANGE_LIMITS_3D.defaultRuns,
   };
 }
-function collector(width: number, height: number, budget: { remaining: number }) {
-  const result: ReactiveChangedCells3D = {
-    mode: 'unchanged',
-    count: 0,
-    bounds: null,
-    runs: [],
-    requiresFullRead: false,
-  };
-  return {
-    result,
-    add(i: number) {
-      const c: [number, number, number] = [
-        i % width,
-        Math.floor(i / width) % height,
-        Math.floor(i / (width * height)),
-      ];
-      result.count++;
-      if (!result.bounds)
-        result.bounds = { min: [...c], max: c.map((v) => v + 1) as [number, number, number] };
-      else
-        for (let a = 0; a < 3; a++) {
-          result.bounds.min[a] = Math.min(result.bounds.min[a], c[a]);
-          result.bounds.max[a] = Math.max(result.bounds.max[a], c[a] + 1);
-        }
-      if (result.requiresFullRead) return;
-      const last = result.runs[result.runs.length - 1];
-      if (last && last[0] + last[1] === i) {
-        last[1]++;
-        return;
-      }
-      if (budget.remaining === 0) {
-        result.mode = 'bounds';
-        result.requiresFullRead = true;
-        result.runs = [];
-        return;
-      }
-      budget.remaining--;
-      result.mode = 'runs';
-      result.runs.push([i, 1]);
-    },
-  };
-}
 export function createReactiveChangeJob3D(
   registry: ReactiveMaterialRegistry3D,
   before: ReactiveGameplayGeometry3D,
@@ -142,51 +93,26 @@ export function createReactiveChangeJob3D(
     sourceA.shape.some((v, i) => v !== sourceB.shape[i])
   )
     throw Error('Reactive change endpoints differ.');
-  let a: ReactiveWorldSnapshot3D | null = readReactiveWorldSnapshot3D(registry, sourceA.token),
-    b: ReactiveWorldSnapshot3D | null = readReactiveWorldSnapshot3D(registry, sourceB.token);
+  const a = readReactiveWorldSnapshot3D(registry, sourceA.token),
+    b = readReactiveWorldSnapshot3D(registry, sourceB.token);
   const [width, height, depth] = sourceA.shape,
     totalCells = width * height * depth,
     cold = reactiveRegistrySource3D(registry).cold;
-  const holds = (s: ReactiveWorldSnapshot3D) => {
-    const cells = new Map<number, { id: string; expiresAtTick: number }>();
-    for (const h of reactiveSnapshotHolds3D(s))
-      for (const i of h.cells) cells.set(i, { id: h.id, expiresAtTick: h.expiresAtTick });
-    return cells;
-  };
-  const ha = holds(a),
-    hb = holds(b),
-    budget = { remaining: maxRuns };
-  const records = Object.fromEntries(
-    REACTIVE_CHANGE_CHANNELS_3D.map((k) => [k, collector(width, height, budget)]),
-  ) as Record<ReactiveChangeChannel3D, ReturnType<typeof collector>>;
-  let status: ReactiveChangeProgress3D['status'] = 'running',
-    phase: ReactiveChangeProgress3D['phase'] = 'scan',
-    scannedCells = 0,
-    comparedSupportCells = 0;
-  let supportChanged = false,
-    supportJob: ReactiveStructureJob3D | null = null,
+  const packed = emptyChanges3D();
+  const scan = createChangeScan3D(
+    a.block,
+    b.block,
+    reactiveSnapshotHolds3D(a),
+    reactiveSnapshotHolds3D(b),
+    cold,
+    { remaining: maxRuns },
+    packed,
+  );
+  let supportJob: ReactiveStructureJob3D | null = null,
     sa: ReactiveStructureReport3D | null = null,
     sb: ReactiveStructureReport3D | null = null;
-  let report: ReactiveChangeReport3D | null = null;
-  const progress = (): ReactiveChangeProgress3D => ({
-    status,
-    phase,
-    scannedCells,
-    comparedSupportCells,
-    totalCells,
-  });
-  const release = () => {
-    supportJob?.cancel();
-    supportJob = null;
-    a = null;
-    b = null;
-    sa = null;
-    sb = null;
-    ha.clear();
-    hb.clear();
-  };
-  const complete = () => {
-    report = {
+  const complete = (): ReactiveChangeReport3D => {
+    const report: ReactiveChangeReport3D = {
       rulesVersion: REACTIVE_CHANGE_RULES_3D,
       scope: 'endpoints',
       from,
@@ -194,110 +120,64 @@ export function createReactiveChangeJob3D(
       width,
       height,
       depth,
-      channels: Object.fromEntries(
-        REACTIVE_CHANGE_CHANNELS_3D.map((k) => [k, records[k].result]),
-      ) as ReactiveChangeReport3D['channels'],
+      channels: { packed, ...scan.channels },
       runBudget: maxRuns,
       supportMeaning: 'global-endpoint-assessment',
       motion: { status: 'not-observed', requiresExecutionTrace: true },
     };
-    release();
-    phase = 'complete';
-    status = 'complete';
+    progress.phase = 'complete';
+    return report;
   };
-  const cancel = () => {
-    if (status !== 'running') return false;
-    release();
-    for (const r of Object.values(records)) {
-      r.result.runs = [];
-      r.result.bounds = null;
-    }
-    status = 'cancelled';
-    return true;
+  const progress: ReactiveChangeProgress3D = {
+    status: 'running',
+    phase: 'scan',
+    scannedCells: 0,
+    comparedSupportCells: 0,
+    totalCells,
   };
-  return Object.freeze({
-    progress,
-    cancel,
-    advance(work = 64) {
-      reactiveInteger3D(work, 1, REACTIVE_CHANGE_LIMITS_3D.work);
-      if (status !== 'running' || !a || !b) throw Error('Reactive change job is not running.');
-      try {
-        if (phase === 'scan') {
-          const end = Math.min(totalCells, scannedCells + work),
-            left = a.block,
-            right = b.block;
-          for (; scannedCells < end; scannedCells++) {
-            const i = scannedCells,
-              pa = left.packedCells[i],
-              pb = right.packedCells[i],
-              qa = left.energyQ[i],
-              qb = right.energyQ[i],
-              wa = left.structure[i],
-              wb = right.structure[i];
-            if (pa !== pb) records.packed.add(i);
-            if ((pa & 255) !== (pb & 255)) records.material.add(i);
-            if (((pa >>> PHASE_SHIFT) & 15) !== ((pb >>> PHASE_SHIFT) & 15)) records.phase.add(i);
-            if (qa !== qb) records.energy.add(i);
-            if (
-              (pa !== pb || qa !== qb) &&
-              temperatureQ(pa, qa, cold) !== temperatureQ(pb, qb, cold)
-            )
-              records.temperature.add(i);
-            if (wa !== wb) records.structure.add(i);
-            const x = ha.get(i),
-              y = hb.get(i);
-            if (x?.id !== y?.id || x?.expiresAtTick !== y?.expiresAtTick)
-              records.constraints.add(i);
-            if (pa !== pb || qa !== qb || (wa | (x ? ANCHOR_3D : 0)) !== (wb | (y ? ANCHOR_3D : 0)))
-              supportChanged = true;
+  return startReactiveJob3D(progress, {
+    work: REACTIVE_CHANGE_LIMITS_3D.work,
+    copy: 'structured',
+    stopped: 'Reactive change job is not running.',
+    incomplete: 'Reactive change report is incomplete.',
+    cancel() {
+      supportJob?.cancel();
+    },
+    step(work): ReactiveChangeReport3D | undefined {
+      if (progress.phase === 'scan') {
+        const end = Math.min(totalCells, progress.scannedCells + work);
+        const supportChanged = scan.cells(progress.scannedCells, end);
+        progress.scannedCells = end;
+        if (progress.scannedCells === totalCells) {
+          if (supportChanged) progress.phase = 'support-before';
+          else {
+            progress.comparedSupportCells = totalCells;
+            return complete();
           }
-          if (scannedCells === totalCells) {
-            if (supportChanged) phase = 'support-before';
-            else {
-              comparedSupportCells = totalCells;
-              complete();
-            }
-          }
-        } else if (phase === 'support-before' || phase === 'support-after') {
-          if (!supportJob) {
-            const s = phase === 'support-before' ? a : b;
-            supportJob = createReactiveStructureJob3D(
-              registry,
-              overlayReactiveHolds3D(s.block, reactiveSnapshotHolds3D(s)),
-            );
-          } else if (supportJob.advance(work).status === 'complete') {
-            if (phase === 'support-before') {
-              sa = supportJob.result().report;
-              phase = 'support-after';
-            } else {
-              sb = supportJob.result().report;
-              phase = 'support-compare';
-            }
-            supportJob = null;
-          }
-        } else if (phase === 'support-compare') {
-          const end = Math.min(totalCells, comparedSupportCells + work);
-          for (; comparedSupportCells < end; comparedSupportCells++) {
-            const i = comparedSupportCells;
-            if (
-              sa!.distances[i] !== sb!.distances[i] ||
-              sa!.loads[i] !== sb!.loads[i] ||
-              sa!.capacities[i] !== sb!.capacities[i] ||
-              sa!.reactions[i] !== sb!.reactions[i]
-            )
-              records.support.add(i);
-          }
-          if (comparedSupportCells === totalCells) complete();
         }
-      } catch (error) {
-        cancel();
-        throw error;
+      } else if (progress.phase === 'support-before' || progress.phase === 'support-after') {
+        if (!supportJob) {
+          const s = progress.phase === 'support-before' ? a : b;
+          supportJob = createReactiveStructureJob3D(
+            registry,
+            overlayReactiveHolds3D(s.block, reactiveSnapshotHolds3D(s)),
+          );
+        } else if (supportJob.advance(work).status === 'complete') {
+          if (progress.phase === 'support-before') {
+            sa = supportJob.result().report;
+            progress.phase = 'support-after';
+          } else {
+            sb = supportJob.result().report;
+            progress.phase = 'support-compare';
+          }
+          supportJob = null;
+        }
+      } else if (progress.phase === 'support-compare') {
+        const end = Math.min(totalCells, progress.comparedSupportCells + work);
+        scan.support(progress.comparedSupportCells, end, sa!, sb!);
+        progress.comparedSupportCells = end;
+        if (progress.comparedSupportCells === totalCells) return complete();
       }
-      return progress();
     },
-    result() {
-      if (!report || status !== 'complete') throw Error('Reactive change report is incomplete.');
-      return structuredClone(report);
-    },
-  });
+  }).job;
 }

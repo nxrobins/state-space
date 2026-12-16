@@ -1,6 +1,7 @@
 /** Bounded reactive box renderer. One submit/completion per frame; caller owns the device. */
+import { createInstancedRenderer } from '../shared/instanced-renderer.js';
 import { TACTICAL_CAMERA_WGSL_3D } from 'state-space-engine/experimental/3d/tactical-renderer';
-import { sceneData, type ChamberScene, type ChamberCamera } from './presentation.js';
+import { sceneData } from './presentation.js';
 const SHADER =
   TACTICAL_CAMERA_WGSL_3D +
   `
@@ -19,211 +20,40 @@ struct Out { @builtin(position) position:vec4f, @location(0) color:vec4f, @locat
 @fragment fn solid(v:Out)->@location(0) vec4f {return v.color;}
 @fragment fn outline(v:Out)->@location(0) vec4f {if(all(v.uv>vec2f(.025))&&all(v.uv<vec2f(.975))){discard;}return vec4f(1.,.78,.3,1.);}
 `;
-export async function createChamberRenderer(device: GPUDevice, format: GPUTextureFormat) {
-  const owned: GPUBuffer[] = [],
-    buffer = (size: number, usage: GPUBufferUsageFlags) => {
-      const b = device.createBuffer({ size, usage });
-      owned.push(b);
-      return b;
-    };
-  let flight: Promise<string> | null = null,
-    closed = false,
-    closing: Promise<void> | null = null,
-    failure: string | null = null;
-  let cached: ChamberScene | null = null,
-    frames = 0,
-    worstFrameMs = 0,
-    setupScope = true;
-  const timings: number[] = [];
-  device.pushErrorScope('validation');
-  try {
-    const module = device.createShaderModule({ code: SHADER }),
-      info = await module.getCompilationInfo();
-    if (info.messages.some((m) => m.type === 'error'))
-      throw Error(info.messages.map((m) => m.message).join('\n'));
-    const cameraLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }],
-    });
-    const boxesLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-      ],
-    });
-    const layout = device.createPipelineLayout({ bindGroupLayouts: [cameraLayout, boxesLayout] });
-    const pipeline = (entryPoint: string, overlay: boolean) =>
-      device.createRenderPipelineAsync({
-        layout,
-        vertex: { module, entryPoint: 'vertex' },
-        fragment: { module, entryPoint, targets: [{ format }] },
-        primitive: { topology: 'triangle-list' },
-        depthStencil: {
-          format: 'depth32float',
-          depthWriteEnabled: !overlay,
-          depthCompare: overlay ? 'less-equal' : 'less',
-        },
-      });
-    const solid = await pipeline('solid', false),
-      outline = await pipeline('outline', true);
-    const uniform = buffer(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
-      boxes = buffer(4097 * 48, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST),
-      selection = buffer(48, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    const bind = (layout: GPUBindGroupLayout, resource: GPUBuffer) =>
-      device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: resource } }] });
-    const cameraBind = bind(cameraLayout, uniform),
-      boxBind = bind(boxesLayout, boxes),
-      selectionBind = bind(boxesLayout, selection);
-    setupScope = false;
-    const error = await device.popErrorScope();
-    if (error) throw Error(error.message);
-    void device.lost.then((info) => {
-      if (!closed) failure = `Device lost: ${info.message}`;
-    });
-    return {
+export function createChamberRenderer(device: GPUDevice, format: GPUTextureFormat) {
+  return createInstancedRenderer(device, format, {
+    shader: SHADER,
+    fragment: 'solid',
+    clear: [0.035, 0.055, 0.08, 1],
+    maxInstances: 4097,
+    stride: 48,
+    history: 256,
+    invalidTarget: 'Invalid chamber render targets.',
+    data: sceneData,
+    instances: (data) => data.boxes,
+    cacheKey: (scene) => scene,
+    overlay: {
+      fragment: 'outline',
+      selected: (scene) => !!scene.selected,
+      instances: (data) => data.selection,
+    },
+    grid: [8, 8, 8, 0xffffffff],
+    drawEmpty: true,
+    invalidSize: (c) => c.width < 1 || c.height < 1 || c.width > 1600 || c.height > 900,
+    metrics: (stats) => ({
       get timings() {
-        return [...timings];
+        return [...stats.times];
       },
       get worstFrameMs() {
-        return worstFrameMs;
+        return stats.worst;
       },
       get frameCount() {
-        return frames;
+        return stats.frames;
       },
       get state() {
-        return closed
-          ? 'closed'
-          : closing
-            ? 'closing'
-            : failure
-              ? 'failed'
-              : flight
-                ? 'working'
-                : 'ready';
+        return stats.state;
       },
-      async render(
-        scene: ChamberScene,
-        camera: ChamberCamera,
-        color: GPUTexture,
-        depth: GPUTexture,
-      ): Promise<string> {
-        if (closed || closing || flight || failure)
-          throw Error(failure ?? 'Renderer unavailable or a frame is already outstanding.');
-        const data = sceneData(scene);
-        if (
-          scene.count > 4097 ||
-          color.width !== depth.width ||
-          color.height !== depth.height ||
-          color.format !== format ||
-          depth.format !== 'depth32float' ||
-          color.width < 1 ||
-          color.height < 1 ||
-          color.width > 1600 ||
-          color.height > 900
-        )
-          throw Error('Invalid chamber render targets.');
-        const start = performance.now(),
-          bytes = new ArrayBuffer(96),
-          tan = Math.tan(camera.fovY / 2);
-        new Float32Array(bytes).set([
-          ...camera.eye,
-          0,
-          ...camera.right,
-          0,
-          ...camera.up,
-          0,
-          ...camera.forward,
-          0,
-          (tan * color.width) / color.height,
-          tan,
-          camera.far / (camera.far - camera.near),
-          (-camera.near * camera.far) / (camera.far - camera.near),
-        ]);
-        new Uint32Array(bytes).set([8, 8, 8, 0xffffffff], 20);
-        const work = Promise.resolve().then(async () => {
-          device.pushErrorScope('validation');
-          let error: unknown;
-          try {
-            device.queue.writeBuffer(uniform, 0, bytes);
-            if (cached !== scene) {
-              device.queue.writeBuffer(boxes, 0, data.boxes);
-              if (scene.selected) device.queue.writeBuffer(selection, 0, data.selection);
-            }
-            const encoder = device.createCommandEncoder(),
-              pass = encoder.beginRenderPass({
-                colorAttachments: [
-                  {
-                    view: color.createView(),
-                    clearValue: [0.035, 0.055, 0.08, 1],
-                    loadOp: 'clear',
-                    storeOp: 'store',
-                  },
-                ],
-                depthStencilAttachment: {
-                  view: depth.createView(),
-                  depthClearValue: 1,
-                  depthLoadOp: 'clear',
-                  depthStoreOp: 'store',
-                },
-              });
-            pass.setPipeline(solid);
-            pass.setBindGroup(0, cameraBind);
-            pass.setBindGroup(1, boxBind);
-            pass.draw(36, scene.count);
-            if (scene.selected) {
-              pass.setPipeline(outline);
-              pass.setBindGroup(1, selectionBind);
-              pass.draw(36, 1);
-            }
-            pass.end();
-            device.queue.submit([encoder.finish()]);
-          } catch (e) {
-            error = e;
-          }
-          const results = await Promise.allSettled([
-            device.popErrorScope(),
-            device.queue.onSubmittedWorkDone(),
-          ]);
-          for (const result of results)
-            if (result.status === 'rejected') error ??= result.reason;
-            else if (result.value) error ??= Error(result.value.message);
-          if (failure) error ??= Error(failure);
-          if (error) {
-            failure = error instanceof Error ? error.message : 'Render failed.';
-            throw Error(failure);
-          }
-          cached = scene;
-          frames++;
-          const elapsed = performance.now() - start;
-          worstFrameMs = Math.max(worstFrameMs, elapsed);
-          timings.push(elapsed);
-          if (timings.length > 256) timings.shift();
-          return scene.identity;
-        });
-        flight = work;
-        try {
-          return await work;
-        } finally {
-          flight = null;
-        }
-      },
-      close() {
-        closing ??= (async () => {
-          try {
-            await flight;
-          } catch {
-            /* render drained its submission */
-          } finally {
-            closed = true;
-            for (const b of owned) b.destroy();
-            cached = null;
-          }
-        })();
-        return closing;
-      },
-    };
-  } catch (error) {
-    if (setupScope) await device.popErrorScope().catch(() => {});
-    for (const b of owned) b.destroy();
-    throw error;
-  }
+    }),
+  });
 }
 export type ChamberRenderer = Awaited<ReturnType<typeof createChamberRenderer>>;

@@ -1,4 +1,6 @@
+import { inertDriver } from '../../test-support/tactical-driver.js';
 import { holdPhysics } from '../../test-support/hold-physics.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { describe, expect, test, vi } from 'vitest';
 import { MAT } from '../3d.js';
 
@@ -20,13 +22,19 @@ import { GEOMETRY_SCALE_3D as Q, type GameplayGeometry3D } from '../gameplay/gam
 holdPhysics('solveStructure3D', 'step', 'stepWithMotion');
 const world = (size = 4) =>
   new CpuStructuralWorld3D({ width: size, height: size, depth: size, chunkSize: 4 });
+function initial<G>(w: CpuStructuralWorld3D, game: G, worldId = 'body-world') {
+  return { worldId, gameRulesVersion: 'body-game-1', terrain: w.snapshot(), game };
+}
 function session(w = world(), worldId = 'body-world') {
-  return createTacticalSession3D({
-    worldId,
-    gameRulesVersion: 'body-game-1',
-    terrain: w.snapshot(),
-    game: { ap: 2 },
-  });
+  return createTacticalSession3D(initial(w, { ap: 2 }, worldId));
+}
+function movingCube(
+  view: GameplayGeometry3D,
+  minQ: readonly number[],
+  velocityQ: readonly number[],
+  gravityQ = 0,
+) {
+  return createTerrainBody3D(view, { minQ, sizeQ: [Q, Q, Q], velocityQ, gravityQ });
 }
 function floor() {
   const w = world();
@@ -49,12 +57,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       const view = session(world(8)).queries(),
         velocity = [0, 0, 0];
       velocity[axis] = sign * Q;
-      const body = createTerrainBody3D(view, {
-        minQ: [3 * Q, 3 * Q, 3 * Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: velocity,
-        gravityQ: 0,
-      });
+      const body = movingCube(view, [3 * Q, 3 * Q, 3 * Q], velocity);
       const before = structuredClone(body),
         result = stepTerrainBody3D(view, body);
       expect(result.status).toBe('resolved');
@@ -63,18 +66,14 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       expect(result.body.step).toBe(1);
       expect(body).toEqual(before);
       expect(result.contacts).toEqual([]);
+      recordComparison(`body-free-${axis}-${sign}`, result);
     },
   );
   test.each(axisCases)('closed boundary on axis %s sign %s catches long movement', (axis, sign) => {
     const view = session(world(8)).queries(),
       velocity = [0, 0, 0];
     velocity[axis] = sign * 32 * Q;
-    const body = createTerrainBody3D(view, {
-      minQ: [2 * Q, 2 * Q, 2 * Q],
-      sizeQ: [Q, Q, Q],
-      velocityQ: velocity,
-      gravityQ: 0,
-    });
+    const body = movingCube(view, [2 * Q, 2 * Q, 2 * Q], velocity);
     const result = stepTerrainBody3D(view, body),
       normal = [0, 0, 0];
     normal[axis] = -sign;
@@ -82,6 +81,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     expect(result.body.velocityQ[axis]).toBe(0);
     expect(result.contacts).toHaveLength(1);
     expect(result.contacts[0].contact).toMatchObject({ boundary: true, normal });
+    recordComparison(`body-boundary-${axis}-${sign}`, result);
   });
   test('creation detects support and stationary gravity preserves the exact floor contact', () => {
     const view = session(floor()).queries(),
@@ -110,12 +110,7 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('a falling body lands on a voxel before reaching its requested endpoint', () => {
     const view = session(floor()).queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [Q, 0, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [0, 8 * Q, 0],
-        gravityQ: 0,
-      });
+      body = movingCube(view, [Q, 0, Q], [0, 8 * Q, 0]);
     const r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, 2 * Q, 0]);
     expect(r.body.grounded).toBe(true);
@@ -125,22 +120,19 @@ describe('fixed-point bodies on static terrain boundaries', () => {
       cell: { coordinate: [1, 3, 1] },
       normal: [0, -1, 0],
     });
+    recordComparison('body-land', r);
   });
   test('ceiling collision clears upward velocity without inventing ground support', () => {
     const w = world();
     w.setCell(1, 0, 1, MAT.STONE);
     const view = session(w).queries();
-    const body = createTerrainBody3D(view, {
-        minQ: [Q, Q + 128, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [0, -Q, 0],
-        gravityQ: 0,
-      }),
+    const body = movingCube(view, [Q, Q + 128, Q], [0, -Q, 0]),
       r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, -128, 0]);
     expect(r.body.velocityQ[1]).toBe(0);
     expect(r.body.grounded).toBe(false);
     expect(r.contacts[0].contact.normal).toEqual([0, 1, 0]);
+    recordComparison('body-ceiling', r);
   });
   test('fractional-size long movement cannot tunnel through a newly added wall', () => {
     const s = session(world(8)),
@@ -161,31 +153,23 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const w = world();
     w.setCell(2, 1, 1, MAT.STONE);
     const view = session(w).queries();
-    const body = createTerrainBody3D(view, {
-        minQ: [Q, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [Q, 0, Q],
-        gravityQ: 0,
-      }),
+    const body = movingCube(view, [Q, Q, Q], [Q, 0, Q]),
       r = stepTerrainBody3D(view, body);
     expect(r.movedQ).toEqual([0, 0, Q]);
     expect(r.body.velocityQ).toEqual([0, 0, Q]);
     expect(r.contacts.map((c) => c.axis)).toEqual([0]);
+    recordComparison('body-clip', r);
   });
   test('impulse, acceleration and saved gravity apply once without wall-clock input', () => {
     const view = session().queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [Q, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [2, 3, 4],
-        gravityQ: 10,
-      });
+      body = movingCube(view, [Q, Q, Q], [2, 3, 4], 10);
     const command = { impulseQ: [1, 2, 3], accelerationQ: [4, 5, 6] },
       r = stepTerrainBody3D(view, body, command);
     expect(r.movedQ).toEqual([7, 20, 13]);
     expect(r.body.velocityQ).toEqual([7, 20, 13]);
     expect(r.body.gravityQ).toBe(10);
     expect(stepTerrainBody3D(view, body, command)).toEqual(r);
+    recordComparison('body-gravity', r);
   });
   test('initial embedding reports exposure but leaves every saved body field unchanged', () => {
     const s = session(),
@@ -211,30 +195,22 @@ describe('fixed-point bodies on static terrain boundaries', () => {
   });
   test('zero-distance negative-direction contact canonicalizes travel to positive zero', () => {
     const view = session().queries(),
-      body = createTerrainBody3D(view, {
-        minQ: [0, Q, Q],
-        sizeQ: [Q, Q, Q],
-        velocityQ: [-1, 0, 0],
-        gravityQ: 0,
-      });
+      body = movingCube(view, [0, Q, Q], [-1, 0, 0]);
     const r = stepTerrainBody3D(view, body);
     expect(Object.is(r.contacts[0].travelledQ, -0)).toBe(false);
     expect(r.contacts[0].travelledQ).toBe(0);
+    recordComparison('body-zero-contact', r);
   });
   test('body saves and output arrays are isolated and resume exactly on the same geometry', () => {
     const view = session(world(8)).queries();
-    let a = createTerrainBody3D(view, {
-      minQ: [Q, Q, Q],
-      sizeQ: [Q, Q, Q],
-      velocityQ: [3, 0, 4],
-      gravityQ: 1,
-    });
+    let a = movingCube(view, [Q, Q, Q], [3, 0, 4], 1);
     a = stepTerrainBody3D(view, a).body;
     let b = readTerrainBody3D(view, JSON.parse(JSON.stringify(a)));
     for (let i = 0; i < 4; i++) {
       const x = stepTerrainBody3D(view, a),
         y = stepTerrainBody3D(view, b);
       expect(x).toEqual(y);
+      recordComparison(`body-replay-${i}`, x);
       a = x.body;
       b = y.body;
     }
@@ -246,6 +222,9 @@ describe('fixed-point bodies on static terrain boundaries', () => {
     const view = session().queries(),
       body = createTerrainBody3D(view, { minQ: [Q, Q, Q], sizeQ: [Q, Q, Q] }),
       before = structuredClone(body);
+    expect(() => readTerrainBody3D(view, { ...body, grounded: 1 } as never)).toThrow(
+      new Error('Incompatible terrain body state.'),
+    );
     for (const command of [
       { impulseQ: [0, 32768, 0] },
       { accelerationQ: [0, NaN, 0] },
@@ -399,31 +378,14 @@ describe('exact material and temperature exposure', () => {
 });
 
 function inertFactory(): TacticalSimulationFactory3D {
-  return (input) => {
-    let state = structuredClone(input);
-    return {
-      load(value) {
-        state = structuredClone(value);
-      },
-      step() {
-        state.tick++;
-      },
-      snapshot: () => state,
-      close() {},
-    };
-  };
+  return (input) => inertDriver(input);
 }
 describe('actor/terrain/application transactions with inert material ticks', () => {
   test('terrain edits, resolved body and AP publish together after a zero-horizon action', () => {
     const w = floor(),
       seed = session(w),
       actor = createTerrainBody3D(seed.queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] });
-    const s = createTacticalSession3D({
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      }),
+    const s = createTacticalSession3D(initial(w, { actor, ap: 2 })),
       before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.edit([{ kind: 'material', x: 1, y: 3, z: 1, material: MAT.AIR }]);
@@ -434,37 +396,28 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     expect(committed.snapshot.game.actor.minQ[1]).toBe(Q + 64);
     expect(committed.snapshot.game.ap).toBe(1);
     expect(committed.snapshot.terrain.packedCells[29] & 255).toBe(MAT.AIR);
+    recordComparison('body-publish', [s.snapshot(), s.revision, b.status]);
   });
   test('a rejected application commit preserves terrain, body state and AP', () => {
     const w = floor(),
       actor = createTerrainBody3D(session(w).queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] });
-    const s = createTacticalSession3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      },
-      { validateGame: ({ game }) => game.ap >= 0 },
-    );
+    const s = createTacticalSession3D(initial(w, { actor, ap: 2 }), {
+      validateGame: ({ game }) => game.ap >= 0,
+    });
     const before = s.snapshot(),
       b = s.branch({ horizonTicks: 0 });
     b.edit([{ kind: 'material', x: 1, y: 3, z: 1, material: MAT.AIR }]);
     b.setGame({ actor: stepTerrainBody3D(b.queries(), actor).body, ap: -1 });
     expect(() => s.commit(b)).toThrow(/policy/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('body-rejected', [s.snapshot(), s.revision, b.status]);
   });
   test('reduceTick supplies the exact edited boundary for atomic per-tick body resolution', async () => {
     const w = floor(),
       actor = createTerrainBody3D(session(w).queries(), { minQ: [Q, Q, Q], sizeQ: [Q, 2 * Q, Q] }),
       stamps: number[] = [];
     const s = createTacticalSessionCore3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { actor, ap: 2 },
-      },
+      initial(w, { actor, ap: 2 }),
       inertFactory(),
       {
         reduceTick: ({ game, queries, tick }) => {
@@ -483,6 +436,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     await b.advance(2);
     expect(s.snapshot()).toEqual(before);
     const result = s.commit(b);
+    recordComparison('driver-actor', [stamps, result.snapshot]);
     expect(stamps).toEqual([1, 2]);
     expect(result.snapshot.game.actor.minQ[1]).toBe(Q + 192);
     expect(result.snapshot.game.actor.step).toBe(2);
@@ -492,12 +446,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
       w = world();
     w.setCell(1, 1, 1, MAT.WATER);
     const s = createTacticalSessionCore3D(
-      {
-        worldId: 'body-world',
-        gameRulesVersion: 'body-game-1',
-        terrain: w.snapshot(),
-        game: { ap: 2 },
-      },
+      initial(w, { ap: 2 }),
       inertFactory(),
       {
         reduceTick: ({ game, queries, terrain }) => {
@@ -528,6 +477,7 @@ describe('actor/terrain/application transactions with inert material ticks', () 
     });
     expect(retained[0]().exposure(request).materials[0].material).toBe(MAT.WATER);
     expect(retained[1]().exposure(request).materials[0].material).toBe(MAT.ICE);
+    recordComparison('body-retained', [s.snapshot(), s.revision, b.status]);
   });
   test('body state cannot cross into a reservoir domain without an explicit game operation', async () => {
     const w = world(),
@@ -553,5 +503,6 @@ describe('actor/terrain/application transactions with inert material ticks', () 
       b = s.branch({ horizonTicks: 1 });
     await expect(b.advance(1)).rejects.toThrow(/Incompatible/);
     expect(s.snapshot()).toEqual(before);
+    recordComparison('body-reservoir', [s.snapshot(), s.revision, b.status]);
   });
 });

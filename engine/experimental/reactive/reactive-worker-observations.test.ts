@@ -1,14 +1,12 @@
+import { recordJob } from '../../test-support/job-comparison.js';
 import { holdPhysics, STRUCTURAL_CALLS } from '../../test-support/hold-physics.js';
+import * as fixtures from '../../test-support/reactive-fixtures.js';
+import { recordComparison } from '../../test-support/comparison.js';
 import { createWorkerBus } from '../../test-support/worker-bus.js';
 /** Exact tiny observations and mock ports; old M5/native execution remains held. */
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
-  createReactiveMaterialRegistry3D,
-  defaultReactiveMaterialCatalog3D,
-  createReactiveMaterialBlock3D as block,
-  editReactiveMaterialBlock3D as edit,
-  createReactiveWorldSnapshot3D as world,
   createReactiveDomainsSnapshot3D as domains,
   createReactiveSession3D as session,
   createReactiveChangeJob3D as changes,
@@ -29,62 +27,44 @@ import type { ReactiveWorkerWire3D } from './reactive-worker-wire.js';
 holdPhysics('volumeStep', 'solveStructure3D', ...STRUCTURAL_CALLS);
 let r: ReactiveMaterialRegistry3D;
 beforeAll(async () => {
-  const c = defaultReactiveMaterialCatalog3D();
-  for (const m of c.propertiesCatalog.materials) m.properties.conductivity = 0;
-  const base = await createReactiveMaterialRegistry3D(c),
-    wood = base.material(MAT.WOOD);
+  const base = await fixtures.insulatedRegistry();
   r = await base.extend([
-    { ...wood, id: 200, name: 'resin', properties: { ...wood.properties, fuel_energy: 120 } },
+    fixtures.variant(base.material(MAT.WOOD), 200, 'resin', { fuel_energy: 120 }),
   ]);
 });
 type Game = { ap: number };
 type V = [number, number, number];
-const place = (
-  x = 0,
-  y = 1,
-  z = 0,
-  material: number = MAT.STONE,
-  thermal = 70,
-): ReactiveMaterialEdit3D => ({ kind: 'place', x, y, z, material, thermal });
-const bond = (x: number, bonded = true): ReactiveMaterialEdit3D => ({
+const place = fixtures.placement([0, 1, 0], MAT.STONE, 70);
+const bridge = (): ReactiveMaterialEdit3D[] => [
+  ...fixtures.bondedStoneRow(1, 70),
+  { kind: 'anchor', x: 0, y: 1, z: 0, anchored: true },
+];
+function initial(edits = bridge()) {
+  const main = fixtures.world(r, { width: 5, height: 3, depth: 1 }, edits, 3);
+  const water = place(0, 1, 0, MAT.WATER);
+  const flask = fixtures.world(r, { width: 1, height: 2, depth: 1 }, [water], 3);
+  return fixtures.sessionInput(
+    'observations',
+    'observations-1',
+    domains(r, main, [{ id: 'flask', world: flask }]),
+    { ap: 2 },
+  );
+}
+const cut: ReactiveSessionCommand3D<Game> = fixtures.worldEdit({
   kind: 'bond',
-  x,
+  x: 0,
   y: 1,
   z: 0,
   direction: 1,
-  bonded,
+  bonded: false,
 });
-const bridge = () => [
-  ...Array.from({ length: 5 }, (_, x) => place(x)),
-  ...Array.from({ length: 4 }, (_, x) => bond(x)),
-  { kind: 'anchor', x: 0, y: 1, z: 0, anchored: true } as ReactiveMaterialEdit3D,
-];
-function initial(edits = bridge()) {
-  const b = edit(r, block(r, { width: 5, height: 3, depth: 1 }), edits).block;
-  const flask = edit(r, block(r, { width: 1, height: 2, depth: 1 }), [
-    place(0, 1, 0, MAT.WATER),
-  ]).block;
-  return {
-    worldId: 'observations',
-    gameRulesVersion: 'observations-1',
-    domains: domains(r, world(r, b, 3), [{ id: 'flask', world: world(r, flask, 3) }]),
-    game: { ap: 2 },
-  };
-}
-const cut: ReactiveSessionCommand3D<Game> = { kind: 'edit', domain: null, edits: [bond(0, false)] };
 const cellBox = (x: number, y = 1) => ({
   minQ: [x * 1024, y * 1024, 0] as V,
   maxQ: [(x + 1) * 1024, (y + 1) * 1024, 1024] as V,
 });
 const fit: ReactiveWorkerQuery3D = { kind: 'fit', request: { box: cellBox(4) } };
-const finish = (job: ReactiveChangeJob3D, work = 64) => {
-  let n = 0;
-  while (job.progress().status === 'running') {
-    if (++n > 10000) throw Error('Tiny diagnostic bound');
-    job.advance(work);
-  }
-  return job.result();
-};
+const finish = (job: ReactiveChangeJob3D, work = 64) =>
+  fixtures.finishJob(job, work, 10000, 'Tiny diagnostic bound').result();
 function endpoints(command: ReactiveSessionCommand3D<Game> = cut, init = initial(), ticks = 0) {
   const s = session(r, init),
     before = s.queries(),
@@ -97,7 +77,11 @@ function endpoints(command: ReactiveSessionCommand3D<Game> = cut, init = initial
   }
   return { s, before, after: branch.queries(), branch, saved, preview: branch.inspect() };
 }
-function fixture(init = initial()) {
+function readReport(f: ReturnType<typeof endpoints>, raw: unknown) {
+  const { saved, preview, before, after } = f;
+  return readReactiveChangeReport3D(r, raw, saved, preview.state, before.stamp, after.stamp, 256);
+}
+async function ready(init = initial()) {
   const bus = createWorkerBus<ReactiveWorkerWire3D>(20000);
   const h = host(bus.ports[1], r, init, {}, { channel: 'observe', work: 4 });
   const c = client<Game>(bus.ports[0], r, {
@@ -111,26 +95,45 @@ function fixture(init = initial()) {
     bus.errors[0](Error('cleanup'));
     h.close();
   });
-  return { ...bus, c, h, init };
+  const connection = { ...bus, c, h, init };
+  await bus.settle(c.ready);
+  return connection;
 }
 const resources: (() => void)[] = [];
 afterEach(() => {
   for (const release of resources.splice(0)) release();
   vi.useRealTimers();
 });
-async function ready(init = initial()) {
-  const f = fixture(init);
-  await f.settle(f.c.ready);
-  return f;
-}
-async function preview(f: Awaited<ReturnType<typeof ready>>, commands = [cut]) {
+type Connection = Awaited<ReturnType<typeof ready>>;
+async function preview(f: Connection, commands = [cut]) {
   const t = f.c.request(commands, { horizonTicks: 0 });
   expect((await f.settle(t.result)).status).toBe('ready');
   return t;
 }
-async function close(f: Awaited<ReturnType<typeof ready>>) {
+async function close(f: Connection) {
   await f.settle(f.c.close());
   expect(f.closed).toEqual([true, true]);
+}
+// Only cases that finish with a healthy connection share startup and the close assertion.
+function previewTest(
+  name: string,
+  inspect: (f: Connection, ticket: Awaited<ReturnType<typeof preview>>) => Promise<void>,
+) {
+  test(name, async () => {
+    const f = await ready();
+    const ticket = await preview(f);
+    await inspect(f, ticket);
+    await close(f);
+  });
+}
+// Only complete geometry replies expose a fit result.
+type FitReply = { stamp: { domain: string | null }; blocker: { energyQ: number } };
+function corruptFit(f: Connection, change: (value: FitReply) => void) {
+  f.config.mapReply = (m) => {
+    const p = m.payload as { result?: { results?: { value: FitReply }[] } };
+    if (m.kind === 'inspect-advance' && p.result?.results) change(p.result.results[0].value);
+    return m;
+  };
 }
 const indices = (c: ReactiveChangeReport3D['channels']['support']) =>
   c.runs.flatMap(([start, length]) => Array.from({ length }, (_, j) => start + j));
@@ -147,11 +150,7 @@ describe('resumable reactive endpoint changes', () => {
     expect(f.branch.inspect()).toEqual(f.preview);
   });
   test('support assessment never applies proposed fragment motion or damage', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [{ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }],
-    });
+    const f = endpoints(fixtures.worldEdit({ kind: 'anchor', x: 0, y: 1, z: 0, anchored: false }));
     const state = f.branch.inspect().state,
       job = changes(r, f.before, f.after);
     const result = finish(job, 1);
@@ -163,6 +162,7 @@ describe('resumable reactive endpoint changes', () => {
     const f = endpoints(),
       a = changes(r, f.before, f.after),
       b = changes(r, f.before, f.after);
+    recordJob('change', () => changes(r, f.before, f.after));
     expect(a.advance(1).scannedCells).toBe(1);
     expect(a.advance(1).scannedCells).toBe(2);
     expect(finish(a, 1)).toEqual(finish(b, 256));
@@ -203,11 +203,7 @@ describe('resumable reactive endpoint changes', () => {
     }
   });
   test('one shared budget bounds all channels and discards incomplete runs', () => {
-    const f = endpoints({
-      kind: 'edit',
-      domain: null,
-      edits: [place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)],
-    });
+    const f = endpoints(fixtures.worldEdit(place(0, 0, 0, MAT.WATER), place(2, 0, 0, MAT.WATER)));
     const full = finish(changes(r, f.before, f.after)),
       out = finish(changes(r, f.before, f.after, { maxRuns: 1 }));
     expect(Object.values(out.channels).reduce((n, c) => n + c.runs.length, 0)).toBeLessThanOrEqual(
@@ -220,18 +216,17 @@ describe('resumable reactive endpoint changes', () => {
       bounds: full.channels.packed.bounds,
     });
   });
+  test('the last packed run extends across work slices before other channels can claim it', () => {
+    const f = endpoints(fixtures.worldEdit(place(0, 0, 0, MAT.WATER), place(1, 0, 0, MAT.WATER)));
+    const { packed, material } = finish(changes(r, f.before, f.after, { maxRuns: 1 }), 1).channels;
+    expect(packed.runs).toEqual([[0, 2]]);
+    expect(material).toMatchObject({ mode: 'bounds', count: 2, runs: [], requiresFullRead: true });
+  });
   test('custom fuel sensible temperature and chemical energy use the custom catalog', () => {
     const init = initial([place(0, 1, 0, 200, 70)]),
       s = session(r, init),
       q = s.snapshot().domains.world.block.energyQ[5];
-    const f = endpoints(
-        {
-          kind: 'edit',
-          domain: null,
-          edits: [{ kind: 'energy', x: 0, y: 1, z: 0, energyQ: q + 256 }],
-        },
-        init,
-      ),
+    const f = endpoints(fixtures.worldEnergy(0, 1, 0, q + 256), init),
       out = finish(changes(r, f.before, f.after));
     expect(indices(out.channels.energy)).toEqual([5]);
     expect(indices(out.channels.temperature)).toEqual([5]);
@@ -240,7 +235,7 @@ describe('resumable reactive endpoint changes', () => {
   test('temporary constraints report metadata and actual remote support effects', () => {
     const init = initial(bridge().filter((e) => e.kind !== 'anchor'));
     const held = endpoints(
-      { kind: 'hold', domain: null, request: { id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] } },
+      fixtures.worldHold({ id: 'lift', expiresAtTick: 8, cells: [[0, 1, 0]] }),
       init,
     );
     const out = finish(changes(r, held.before, held.after));
@@ -335,40 +330,38 @@ describe('reactive worker observations', () => {
     expect(JSON.stringify(replies)).not.toContain('packedCells');
     await close(f);
   });
-  test('preview queries identify the latest ready branch and cannot mutate it', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      result = await t.result;
-    if (result.status !== 'ready') throw Error('ready');
-    const out = await f.settle(f.c.queryPreview(t, [fit]));
-    expect(out.results[0].value.stamp).toMatchObject({
-      kind: 'preview',
-      branchId: result.preview.branchId,
-      completedCommands: 1,
-    });
-    out.results.length = 0;
-    expect((await f.settle(f.c.commit(t))).snapshot.revision).toBe(1);
-    await close(f);
-  });
-  test('preview reports include remote support and match committed report channels', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      p = await f.settle(f.c.changesPreview(t));
-    expect(indices(p.channels.support)).toContain(9);
-    const commit = await f.settle(f.c.commit(t)),
-      c = await f.settle(f.c.changes(commit));
-    expect(c.channels).toEqual(p.channels);
-    expect(c.to.kind).toBe('committed');
-    expect(p.to.kind).toBe('preview');
-    await close(f);
-  });
-  test('worker report matches the direct resumable diagnostic exactly', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      direct = endpoints(),
+  previewTest(
+    'preview queries identify the latest ready branch and cannot mutate it',
+    async (f, t) => {
+      const result = await t.result;
+      if (result.status !== 'ready') throw Error('ready');
+      const out = await f.settle(f.c.queryPreview(t, [fit]));
+      expect(out.results[0].value.stamp).toMatchObject({
+        kind: 'preview',
+        branchId: result.preview.branchId,
+        completedCommands: 1,
+      });
+      out.results.length = 0;
+      expect((await f.settle(f.c.commit(t))).snapshot.revision).toBe(1);
+    },
+  );
+  previewTest(
+    'preview reports include remote support and match committed report channels',
+    async (f, t) => {
+      const p = await f.settle(f.c.changesPreview(t));
+      expect(indices(p.channels.support)).toContain(9);
+      const commit = await f.settle(f.c.commit(t)),
+        c = await f.settle(f.c.changes(commit));
+      expect(c.channels).toEqual(p.channels);
+      expect(c.to.kind).toBe('committed');
+      expect(p.to.kind).toBe('preview');
+      recordComparison('worker-observations', [p, c]);
+    },
+  );
+  previewTest('worker report matches the direct resumable diagnostic exactly', async (f, t) => {
+    const direct = endpoints(),
       expected = finish(changes(r, direct.before, direct.after));
     expect(await f.settle(f.c.changesPreview(t))).toEqual(expected);
-    await close(f);
   });
   test('one physical tick reports collapse beyond the cut and matches direct execution', async () => {
     const f = await ready(),
@@ -385,66 +378,61 @@ describe('reactive worker observations', () => {
     expect(committed).toEqual(direct.s.commit(direct.branch));
     await close(f);
   });
-  test('reports for an unchanged reservoir avoid unrelated world support changes', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      report = await f.settle(f.c.changesPreview(t, 'flask'));
-    expect(Object.values(report.channels).every((c) => c.count === 0)).toBe(true);
-    expect(report.to.domain).toBe('flask');
-    await close(f);
-  });
-  test('worker overflow preserves counts and full bounds without partial runs', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      out = await f.settle(f.c.changesPreview(t, null, { maxRuns: 0 }));
-    expect(out.channels.support).toMatchObject({
-      mode: 'bounds',
-      count: 5,
-      requiresFullRead: true,
-      runs: [],
-    });
-    await close(f);
-  });
-  test('explicit inspection cancellation preserves the ready preview', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      pending = f.c.changesPreview(t),
+  previewTest(
+    'reports for an unchanged reservoir avoid unrelated world support changes',
+    async (f, t) => {
+      const report = await f.settle(f.c.changesPreview(t, 'flask'));
+      expect(Object.values(report.channels).every((c) => c.count === 0)).toBe(true);
+      expect(report.to.domain).toBe('flask');
+    },
+  );
+  previewTest(
+    'worker overflow preserves counts and full bounds without partial runs',
+    async (f, t) => {
+      const out = await f.settle(f.c.changesPreview(t, null, { maxRuns: 0 }));
+      expect(out.channels.support).toMatchObject({
+        mode: 'bounds',
+        count: 5,
+        requiresFullRead: true,
+        runs: [],
+      });
+    },
+  );
+  previewTest('explicit inspection cancellation preserves the ready preview', async (f, t) => {
+    const pending = f.c.changesPreview(t),
       rejection = expect(pending).rejects.toThrow(/cancelled/);
     await f.until(() => f.sent[0].some((m) => m.kind === 'inspect-advance'));
     expect(f.c.cancelInspection()).toBe(true);
     await f.until(() => f.c.state.inspection === null && f.c.state.status === 'ready');
     await rejection;
     expect((await f.settle(f.c.commit(t))).snapshot.revision).toBe(1);
-    await close(f);
   });
-  test('new intent supersedes inspection before discarding its parent preview', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      pending = f.c.changesPreview(t),
-      rejection = expect(pending).rejects.toThrow(/superseded/);
-    const next = f.c.request([], { horizonTicks: 0 });
-    expect((await f.settle(next.result)).status).toBe('ready');
-    await rejection;
-    const kinds = f.sent[0].map((m) => m.kind);
-    expect(kinds.indexOf('inspect-cancel')).toBeLessThan(kinds.indexOf('discard'));
-    expect(f.maximum()).toBe(1);
-    await close(f);
-  });
-  test('cancelling the parent ticket rejects its pending query and prevents commit', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      pending = f.c.queryPreview(t, [fit, fit]),
-      rejection = expect(pending).rejects.toThrow(/cancelled/);
-    t.cancel();
-    await f.until(() => f.c.state.activeId === null);
-    await rejection;
-    expect(() => f.c.commit(t)).toThrow();
-    await close(f);
-  });
-  test('a completed but superseded inspection reply is rejected as stale', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      pending = f.c.queryPreview(t, [fit]),
+  previewTest(
+    'new intent supersedes inspection before discarding its parent preview',
+    async (f, t) => {
+      const pending = f.c.changesPreview(t),
+        rejection = expect(pending).rejects.toThrow(/superseded/);
+      const next = f.c.request([], { horizonTicks: 0 });
+      expect((await f.settle(next.result)).status).toBe('ready');
+      await rejection;
+      const kinds = f.sent[0].map((m) => m.kind);
+      expect(kinds.indexOf('inspect-cancel')).toBeLessThan(kinds.indexOf('discard'));
+      expect(f.maximum()).toBe(1);
+    },
+  );
+  previewTest(
+    'cancelling the parent ticket rejects its pending query and prevents commit',
+    async (f, t) => {
+      const pending = f.c.queryPreview(t, [fit, fit]),
+        rejection = expect(pending).rejects.toThrow(/cancelled/);
+      t.cancel();
+      await f.until(() => f.c.state.activeId === null);
+      await rejection;
+      expect(() => f.c.commit(t)).toThrow();
+    },
+  );
+  previewTest('a completed but superseded inspection reply is rejected as stale', async (f, t) => {
+    const pending = f.c.queryPreview(t, [fit]),
       rejection = expect(pending).rejects.toThrow(/superseded/);
     await f.until(() =>
       f.sent[1].some(
@@ -455,30 +443,28 @@ describe('reactive worker observations', () => {
     expect((await f.settle(next.result)).status).toBe('ready');
     await rejection;
     expect(f.maximum()).toBe(1);
-    await close(f);
   });
-  test('read errors reject only the inspection and retain the same ready preview', async () => {
-    const f = await ready(),
-      t = await preview(f);
-    await expect(
-      f.settle(
-        f.c.queryPreview(t, [{ kind: 'fit', request: { box: cellBox(0), materials: [255] } }]),
-      ),
-    ).rejects.toThrow();
-    expect(f.c.state.status).not.toBe('failed');
-    expect((await f.settle(f.c.commit(t))).snapshot.revision).toBe(1);
-    await close(f);
-  });
-  test('invalid batches and copied tickets reject before dispatch', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      count = f.sent[0].length;
+  previewTest(
+    'read errors reject only the inspection and retain the same ready preview',
+    async (f, t) => {
+      await expect(
+        f.settle(
+          f.c.queryPreview(t, [{ kind: 'fit', request: { box: cellBox(0), materials: [255] } }]),
+        ),
+      ).rejects.toThrow();
+      expect(f.c.state.status).not.toBe('failed');
+      expect((await f.settle(f.c.commit(t))).snapshot.revision).toBe(1);
+    },
+  );
+  previewTest('invalid batches and copied tickets reject before dispatch', async (f, t) => {
+    const count = f.sent[0].length;
     expect(() => f.c.query([])).toThrow();
+    // @ts-expect-error Inherited names are not geometry operations.
+    expect(() => f.c.query([{ ...fit, kind: 'constructor' }])).toThrow(/Unknown reactive/);
     expect(() => f.c.query(new Array(33).fill(fit))).toThrow();
     expect(() => f.c.queryPreview({ ...t }, [fit])).toThrow();
     expect(() => f.c.changesPreview(t, 'missing')).toThrow();
     expect(f.sent[0]).toHaveLength(count);
-    await close(f);
   });
   test('queries and reports cannot overlap each other or a physical preview', async () => {
     const f = await ready(),
@@ -491,27 +477,24 @@ describe('reactive worker observations', () => {
     await f.settle(pending);
     await close(f);
   });
-  test('commit copies and older commits cannot obtain current reports', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      a = await f.settle(f.c.commit(t));
+  previewTest('commit copies and older commits cannot obtain current reports', async (f, t) => {
+    const a = await f.settle(f.c.commit(t));
     expect(() => f.c.changes({ ...a })).toThrow();
     const next = await preview(f, []);
     await f.settle(f.c.commit(next));
     expect(() => f.c.changes(a)).toThrow();
-    await close(f);
   });
-  test('restore invalidates earlier report handles while retaining returned reports', async () => {
-    const f = await ready(),
-      t = await preview(f),
-      commit = await f.settle(f.c.commit(t)),
-      out = await f.settle(f.c.changes(commit)),
-      before = structuredClone(out);
-    await f.settle(f.c.restore(f.c.snapshot()));
-    expect(() => f.c.changes(commit)).toThrow();
-    expect(out).toEqual(before);
-    await close(f);
-  });
+  previewTest(
+    'restore invalidates earlier report handles while retaining returned reports',
+    async (f, t) => {
+      const commit = await f.settle(f.c.commit(t)),
+        out = await f.settle(f.c.changes(commit)),
+        before = structuredClone(out);
+      await f.settle(f.c.restore(f.c.snapshot()));
+      expect(() => f.c.changes(commit)).toThrow();
+      expect(out).toEqual(before);
+    },
+  );
   test('closing during a support assessment cancels it and retains the saved world', async () => {
     const f = await ready(),
       before = f.c.snapshot(),
@@ -531,28 +514,18 @@ describe('reactive worker observations', () => {
   test('wrong domain stamps in geometry replies fail closed', async () => {
     const f = await ready(),
       before = f.c.snapshot();
-    f.config.mapReply = (m) => {
-      const p = m.payload as {
-        result?: { results?: { value: { stamp: { domain: string | null } } }[] };
-      };
-      if (m.kind === 'inspect-advance' && p.result?.results)
-        p.result.results[0].value.stamp.domain = 'flask';
-      return m;
-    };
+    corruptFit(f, (value) => {
+      value.stamp.domain = 'flask';
+    });
     await expect(f.settle(f.c.query([fit]))).rejects.toThrow(/stamp/);
     expect(f.c.snapshot()).toEqual(before);
     expect(f.c.state.uncertain).toBe(false);
   });
   test('wrong queried cell contents are rejected without a committed mutation', async () => {
     const f = await ready();
-    f.config.mapReply = (m) => {
-      const p = m.payload as {
-        result?: { results?: { value: { blocker: { energyQ: number } } }[] };
-      };
-      if (m.kind === 'inspect-advance' && p.result?.results)
-        p.result.results[0].value.blocker.energyQ++;
-      return m;
-    };
+    corruptFit(f, (value) => {
+      value.blocker.energyQ++;
+    });
     await expect(f.settle(f.c.query([fit]))).rejects.toThrow(/cell differs/);
     expect(f.c.snapshot().revision).toBe(0);
   });
@@ -585,17 +558,7 @@ describe('reactive worker observations', () => {
   });
   test('overlapping unmerged and out-of-bounds report ranges are rejected', () => {
     const f = endpoints(),
-      raw = finish(changes(r, f.before, f.after)),
-      read = (v: unknown) =>
-        readReactiveChangeReport3D(
-          r,
-          v,
-          f.saved,
-          f.preview.state,
-          f.before.stamp,
-          f.after.stamp,
-          256,
-        );
+      raw = finish(changes(r, f.before, f.after));
     for (const runs of [
       [
         [5, 2],
@@ -609,24 +572,14 @@ describe('reactive worker observations', () => {
     ] as [number, number][][]) {
       const v = structuredClone(raw);
       v.channels.structure.runs = runs;
-      expect(() => read(v)).toThrow();
+      expect(() => readReport(f, v)).toThrow();
     }
   });
   test('reported material changes must match the observed endpoints', () => {
     const f = endpoints(),
       raw = finish(changes(r, f.before, f.after));
     raw.channels.material = structuredClone(raw.channels.structure);
-    expect(() =>
-      readReactiveChangeReport3D(
-        r,
-        raw,
-        f.saved,
-        f.preview.state,
-        f.before.stamp,
-        f.after.stamp,
-        256,
-      ),
-    ).toThrow(/did not change/);
+    expect(() => readReport(f, raw)).toThrow(/did not change/);
   });
   test('a truncated report cannot claim complete runs', async () => {
     const f = await ready(),

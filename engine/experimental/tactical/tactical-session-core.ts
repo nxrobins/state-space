@@ -1,4 +1,5 @@
 import {
+  assertRecordFields,
   copyPortableValue as copyTacticalValue,
   PORTABLE_VALUE_LIMITS,
 } from '../../portable-data.js';
@@ -142,20 +143,7 @@ function fields(
   required: readonly string[],
   optional: readonly string[] = [],
 ): void {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    required.some((key) => !Object.hasOwn(value, key)) ||
-    Reflect.ownKeys(value).some(
-      (key) => typeof key !== 'string' || ![...required, ...optional].includes(key),
-    ) ||
-    Object.values(Object.getOwnPropertyDescriptors(value)).some(
-      (d) => !('value' in d) || !d.enumerable,
-    )
-  ) {
-    throw Error('Invalid tactical record fields.');
-  }
+  assertRecordFields(value, required, optional, 'Invalid tactical record fields.', 'any');
 }
 function identity(value: string): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value))
@@ -361,6 +349,17 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
   const unlocked = () => {
     if (publishing || mutating) throw Error('Tactical publication or edit is in progress.');
   };
+  const previewIdentity = (r: Record3D<T>, completedTicks = r.completed) => ({
+    base: r.base,
+    branchId: r.previewId,
+    operation: r.operations,
+    horizonTicks: r.horizon,
+    completedTicks,
+  });
+  const previewTarget = (r: Record3D<T>, completedTicks?: number) => ({
+    kind: 'preview' as const,
+    ...previewIdentity(r, completedTicks),
+  });
   const stop = (r: Record3D<T>, status: TacticalBranchStatus3D) => {
     r.status = status;
     r.draft = undefined;
@@ -369,9 +368,12 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
     r.journal = createActionJournal3D(false, r.base.tick);
     if (!r.pending) active.delete(r);
   };
-  const current = (r: Record3D<T>) => {
+  const invalidateIfStale = (r: Record3D<T>) => {
     if (r.base.revision !== live.revision && (r.status === 'ready' || r.status === 'running'))
       stop(r, 'stale');
+  };
+  const current = (r: Record3D<T>) => {
+    invalidateIfStale(r);
     if (r.status !== 'ready' && r.status !== 'running')
       throw Error('Tactical branch is ' + r.status + '.');
   };
@@ -381,10 +383,16 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
     if (r.status !== 'ready') throw Error('Tactical branch has an operation in flight.');
   };
   const invalidateOthers = () => {
-    for (const r of active)
-      if (r.base.revision !== live.revision && (r.status === 'ready' || r.status === 'running'))
-        stop(r, 'stale');
+    for (const r of active) invalidateIfStale(r);
   };
+  // Both commit and restore finish validation and copying before this point.
+  function publish(next: TacticalSessionSnapshot3D<T>) {
+    live = next;
+    invalidateOthers();
+  }
+  function countOperation(r: Record3D<T>) {
+    checkedInteger(++r.operations, 1, TACTICAL_SESSION_LIMITS_3D.operations, 'branch operations');
+  }
   function captureAction(
     r: Record3D<T>,
     journal: ActionJournalData3D,
@@ -411,14 +419,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
             before,
             after,
             r.base,
-            {
-              kind: 'preview',
-              base: r.base,
-              branchId: r.previewId,
-              operation: r.operations,
-              horizonTicks: r.horizon,
-              completedTicks,
-            },
+            previewTarget(r, completedTicks),
             { maxRuns: r.journalMaxRuns },
             supportObserver,
           );
@@ -464,7 +465,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
     mutating = true;
     r.status = 'running';
     try {
-      checkedInteger(++r.operations, 1, TACTICAL_SESSION_LIMITS_3D.operations, 'branch operations');
+      countOperation(r);
       const next = work(r.draft!);
       current(r);
       const journal = { ...r.journal, events: r.journal.events.slice() };
@@ -503,10 +504,9 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
       mutating = false;
     }
   };
-  const geometryDomain = (
-    snapshot: Pick<TacticalSessionSnapshot3D<T>, 'terrain' | 'reservoirs'>,
-    options: TacticalQueryOptions3D,
-  ) => {
+  type Boundary = Pick<TacticalSessionSnapshot3D<T>, 'terrain' | 'reservoirs'>;
+  type TickIdentity = Omit<Extract<GeometryStamp3D, { kind: 'preview' }>, 'domain'>;
+  const geometryDomain = (snapshot: Boundary, options: TacticalQueryOptions3D) => {
     fields(options, [], ['domain']);
     const domain =
       !Object.hasOwn(options, 'domain') || options.domain === undefined ? null : options.domain;
@@ -516,6 +516,19 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
     if (!reservoir) throw Error('Unknown query domain.');
     return { domain, terrain: reservoir.terrain };
   };
+  // Each retained accessor owns the views for one side of a tick.
+  function tickQueries(boundary: Boundary, identity: TickIdentity) {
+    const views = new Map<string | null, ReturnType<typeof createGameplayGeometry3D>>();
+    return (options: TacticalQueryOptions3D = {}) => {
+      const { domain, terrain } = geometryDomain(boundary, options);
+      let view = views.get(domain);
+      if (!view) {
+        view = createGameplayGeometry3D(terrain, { ...identity, domain });
+        views.set(domain, view);
+      }
+      return view;
+    };
+  }
   function translate(
     r: Record3D<T>,
     request: TranslationRequest3D,
@@ -539,12 +552,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
           beforeTerrain = draft.terrain;
         const to: GeometryStamp3D = {
           rulesVersion: GEOMETRY_RULES_VERSION_3D,
-          kind: 'preview' as const,
-          base: r.base,
-          branchId: r.previewId,
-          operation: r.operations,
-          horizonTicks: r.horizon,
-          completedTicks: r.completed,
+          ...previewTarget(r),
           tick: terrain.tick,
           domain: null,
         };
@@ -608,55 +616,32 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
           'pathMaxEntries',
         ],
       );
-      const capturePaths =
-        Object.hasOwn(options, 'capturePaths') && options.capturePaths !== undefined
-          ? options.capturePaths
-          : requiresPaths;
+      const capture = (
+        key: 'captureMotion' | 'capturePaths' | 'captureJournal',
+        fallback: boolean,
+      ) => (Object.hasOwn(options, key) && options[key] !== undefined ? options[key] : fallback);
+      const detail = (key: 'pathMaxEntries' | 'journalMaxRuns' | 'motionMaxEntries') =>
+        Object.hasOwn(options, key) ? options[key] : undefined;
+      const capturePaths = capture('capturePaths', requiresPaths);
       if (typeof capturePaths !== 'boolean' || (requiresPaths && !capturePaths))
         throw Error('Invalid or disabled required path capture.');
       const pathMaxEntries = motionPathLimits3D({
-        maxPathEntries: Object.hasOwn(options, 'pathMaxEntries')
-          ? options.pathMaxEntries
-          : undefined,
+        maxPathEntries: detail('pathMaxEntries'),
       }).pathLimit;
-      if (
-        !capturePaths &&
-        Object.hasOwn(options, 'pathMaxEntries') &&
-        options.pathMaxEntries !== undefined
-      )
+      if (!capturePaths && detail('pathMaxEntries') !== undefined)
         throw Error('Path detail options require capture.');
-      const captureJournal =
-        Object.hasOwn(options, 'captureJournal') && options.captureJournal !== undefined
-          ? options.captureJournal
-          : false;
+      const captureJournal = capture('captureJournal', false);
       if (typeof captureJournal !== 'boolean')
         throw Error('Invalid action journal capture option.');
-      const journalMaxRuns = actionRunLimit3D(
-        Object.hasOwn(options, 'journalMaxRuns') ? options.journalMaxRuns : undefined,
-      );
-      if (
-        !captureJournal &&
-        Object.hasOwn(options, 'journalMaxRuns') &&
-        options.journalMaxRuns !== undefined
-      )
+      const journalMaxRuns = actionRunLimit3D(detail('journalMaxRuns'));
+      if (!captureJournal && detail('journalMaxRuns') !== undefined)
         throw Error('Journal detail options require capture.');
-      const captureMotion =
-        Object.hasOwn(options, 'captureMotion') && options.captureMotion !== undefined
-          ? options.captureMotion
-          : captureJournal || capturePaths;
+      const captureMotion = capture('captureMotion', captureJournal || capturePaths);
       if (typeof captureMotion !== 'boolean') throw Error('Invalid motion capture option.');
       if (captureJournal && !captureMotion) throw Error('Action journal requires motion capture.');
       if (capturePaths && !captureMotion) throw Error('Path capture requires net motion capture.');
-      const motionMaxEntries = motionEntryLimit3D({
-        maxEntries: Object.hasOwn(options, 'motionMaxEntries')
-          ? options.motionMaxEntries
-          : undefined,
-      });
-      if (
-        !captureMotion &&
-        Object.hasOwn(options, 'motionMaxEntries') &&
-        options.motionMaxEntries !== undefined
-      )
+      const motionMaxEntries = motionEntryLimit3D({ maxEntries: detail('motionMaxEntries') });
+      if (!captureMotion && detail('motionMaxEntries') !== undefined)
         throw Error('Motion detail options require capture.');
       const horizon = checkedInteger(
         options.horizonTicks,
@@ -714,81 +699,33 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
         },
         inspect() {
           ready(r);
-          return {
-            ...copySnapshot(r.draft!),
-            preview: {
-              base: r.base,
-              branchId: r.previewId,
-              operation: r.operations,
-              horizonTicks: r.horizon,
-              completedTicks: r.completed,
-            },
-          };
+          return { ...copySnapshot(r.draft!), preview: previewIdentity(r) };
         },
         queries(options = {}) {
           ready(r);
           const selected = geometryDomain(r.draft!, options);
           return createGameplayGeometry3D(selected.terrain, {
             rulesVersion: GEOMETRY_RULES_VERSION_3D,
-            kind: 'preview',
-            base: r.base,
-            branchId: r.previewId,
-            operation: r.operations,
-            horizonTicks: r.horizon,
-            completedTicks: r.completed,
+            ...previewTarget(r),
             tick: selected.terrain.tick,
             domain: selected.domain,
           });
         },
         motion() {
           ready(r);
-          return motionJournal3D(r.motion, r.base, {
-            kind: 'preview',
-            base: r.base,
-            branchId: r.previewId,
-            operation: r.operations,
-            horizonTicks: r.horizon,
-            completedTicks: r.completed,
-          });
+          return motionJournal3D(r.motion, r.base, previewTarget(r));
         },
         paths() {
           ready(r);
-          return readPathJournal3D(r.paths, r.base, {
-            kind: 'preview',
-            base: r.base,
-            branchId: r.previewId,
-            operation: r.operations,
-            horizonTicks: r.horizon,
-            completedTicks: r.completed,
-          });
+          return readPathJournal3D(r.paths, r.base, previewTarget(r));
         },
         journal() {
           ready(r);
-          return readActionJournal3D(r.journal, r.base, {
-            kind: 'preview',
-            base: r.base,
-            branchId: r.previewId,
-            operation: r.operations,
-            horizonTicks: r.horizon,
-            completedTicks: r.completed,
-          });
+          return readActionJournal3D(r.journal, r.base, previewTarget(r));
         },
         changes(options = {}) {
           ready(r);
-          return readChanges(
-            live,
-            r.draft!,
-            r.base,
-            {
-              kind: 'preview',
-              base: r.base,
-              branchId: r.previewId,
-              operation: r.operations,
-              horizonTicks: r.horizon,
-              completedTicks: r.completed,
-            },
-            options,
-          );
+          return readChanges(live, r.draft!, r.base, previewTarget(r), options);
         },
         edit(edits) {
           change(r, 'edit', (draft) => {
@@ -892,12 +829,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
               throw Error('Invalid cancellation signal.');
             checkedInteger(ticks, 0, TACTICAL_SESSION_LIMITS_3D.requestTicks, 'advancement ticks');
             checkedInteger(r.completed + ticks, 0, r.horizon, 'completed horizon');
-            checkedInteger(
-              ++r.operations,
-              1,
-              TACTICAL_SESSION_LIMITS_3D.operations,
-              'branch operations',
-            );
+            countOperation(r);
             const signal = options.signal;
             const checkpoint = () => {
               if (signal?.aborted && r.status === 'running') stop(r, 'discarded');
@@ -924,32 +856,25 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
                 }
                 return errors;
               };
+              const openDriver = (terrain: StructuralSnapshot3D, domain: string | null) =>
+                factory(
+                  terrain,
+                  domain,
+                  r.captureMotion,
+                  r.motionMaxEntries,
+                  r.capturePaths,
+                  r.pathMaxEntries,
+                );
               let hadHolds = working.holds.length > 0;
               try {
                 drivers.push(
-                  await factory(
-                    overlayHolds3D(working.terrain, working.holds),
-                    null,
-                    r.captureMotion,
-                    r.motionMaxEntries,
-                    r.capturePaths,
-                    r.pathMaxEntries,
-                  ),
+                  await openDriver(overlayHolds3D(working.terrain, working.holds), null),
                 );
                 checkpoint();
                 for (const reservoir of working.reservoirs) {
                   await yieldBoundary();
                   checkpoint();
-                  drivers.push(
-                    await factory(
-                      copyTerrain(reservoir.terrain),
-                      reservoir.id,
-                      r.captureMotion,
-                      r.motionMaxEntries,
-                      r.capturePaths,
-                      r.pathMaxEntries,
-                    ),
-                  );
+                  drivers.push(await openDriver(copyTerrain(reservoir.terrain), reservoir.id));
                   checkpoint();
                 }
                 for (let k = 0; k < ticks; k++) {
@@ -984,6 +909,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
                     if (total(published) !== total(previous))
                       throw Error('Closed simulation changed total energy.');
                     if (r.captureMotion) {
+                      const domain = i ? working.reservoirs[i - 1].id : null;
                       const driver = drivers[i];
                       if (!driver.motion)
                         throw Error('Simulation driver did not provide requested motion capture.');
@@ -1003,22 +929,12 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
                         checkpoint();
                         if (motionPathEntries3D(paths) > r.pathMaxEntries)
                           throw Error('Simulation paths exceeded their requested detail budget.');
-                        const frame = {
-                          domain: i ? working.reservoirs[i - 1].id : null,
-                          operation: r.operations,
-                          motion: trace,
-                          paths,
-                        };
+                        const frame = { domain, operation: r.operations, motion: trace, paths };
                         appendPathFrame3D(pathJournal, frame);
                         tickPaths.set(frame.domain, frame);
                       }
-                      appendMotionFrame3D(motion, {
-                        domain: i ? working.reservoirs[i - 1].id : null,
-                        operation: r.operations,
-                        trace,
-                      });
-                      if (r.captureJournal)
-                        tickMotion.push({ domain: i ? working.reservoirs[i - 1].id : null, trace });
+                      appendMotionFrame3D(motion, { domain, operation: r.operations, trace });
+                      if (r.captureJournal) tickMotion.push({ domain, trace });
                     }
                     if (i === 0)
                       next = stripHoldAnchors3D(working.terrain, published, working.holds);
@@ -1033,12 +949,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
                   };
                   const tickIdentity = {
                     rulesVersion: GEOMETRY_RULES_VERSION_3D,
-                    kind: 'preview',
-                    base: r.base,
-                    branchId: r.previewId,
-                    operation: r.operations,
-                    horizonTicks: r.horizon,
-                    completedTicks: r.completed + k + 1,
+                    ...previewTarget(r, r.completed + k + 1),
                     tick: next.tick,
                   } as const;
                   const beforeIdentity = {
@@ -1046,38 +957,8 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
                     completedTicks: tickIdentity.completedTicks - 1,
                     tick: working.terrain.tick,
                   };
-                  const queryViews = new Map<
-                    string | null,
-                    ReturnType<typeof createGameplayGeometry3D>
-                  >();
-                  const beforeViews = new Map<
-                    string | null,
-                    ReturnType<typeof createGameplayGeometry3D>
-                  >();
-                  const queries = (options: TacticalQueryOptions3D = {}) => {
-                    const selected = geometryDomain(tickBoundary, options);
-                    let view = queryViews.get(selected.domain);
-                    if (!view) {
-                      view = createGameplayGeometry3D(selected.terrain, {
-                        ...tickIdentity,
-                        domain: selected.domain,
-                      });
-                      queryViews.set(selected.domain, view);
-                    }
-                    return view;
-                  };
-                  const beforeQueries = (options: TacticalQueryOptions3D = {}) => {
-                    const selected = geometryDomain(beforeBoundary, options);
-                    let view = beforeViews.get(selected.domain);
-                    if (!view) {
-                      view = createGameplayGeometry3D(selected.terrain, {
-                        ...beforeIdentity,
-                        domain: selected.domain,
-                      });
-                      beforeViews.set(selected.domain, view);
-                    }
-                    return view;
-                  };
+                  const queries = tickQueries(tickBoundary, tickIdentity);
+                  const beforeQueries = tickQueries(beforeBoundary, beforeIdentity);
                   const movement = (options: TacticalQueryOptions3D = {}) => {
                     const selected = geometryDomain(tickBoundary, options),
                       { domain } = selected;
@@ -1184,22 +1065,14 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
         });
         accounting(next.accounting, next.terrain, next.reservoirs);
         validate(next);
+        const committed = () => ({ kind: 'committed' as const, revision: revision(next) });
         const result = {
           snapshot: copySnapshot(next),
-          motion: () =>
-            motionJournal3D(motion, r.base, { kind: 'committed', revision: revision(next) }),
-          paths: () =>
-            readPathJournal3D(paths, r.base, { kind: 'committed', revision: revision(next) }),
-          journal: () =>
-            readActionJournal3D(journal, r.base, { kind: 'committed', revision: revision(next) }),
+          motion: () => motionJournal3D(motion, r.base, committed()),
+          paths: () => readPathJournal3D(paths, r.base, committed()),
+          journal: () => readActionJournal3D(journal, r.base, committed()),
           changes: (options: ChangeReportOptions3D = {}) =>
-            readChanges(
-              before,
-              next,
-              r.base,
-              { kind: 'committed', revision: revision(next) },
-              options,
-            ),
+            readChanges(before, next, r.base, committed(), options),
           receipt: {
             base: r.base,
             revision: next.revision,
@@ -1212,8 +1085,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
         };
         // No callbacks, awaits or fallible copies after this publication point.
         stop(r, 'committed');
-        live = next;
-        invalidateOthers();
+        publish(next);
         return result;
       } catch (error) {
         if (r.status === 'ready') stop(r, 'failed');
@@ -1267,8 +1139,7 @@ export function createTacticalSessionCore3D<T extends TacticalValue>(
         });
         validate(next);
         const result = copySnapshot(next);
-        live = next;
-        invalidateOthers();
+        publish(next);
         return result;
       } finally {
         publishing = false;

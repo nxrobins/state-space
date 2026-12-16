@@ -24,11 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.28'
           enable-cache: true
@@ -63,6 +63,17 @@ jobs:
         run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 30 -- .venv/bin/python -B -m unittest tests.test_evidence_archive -v
       - name: Installed CPU package client
         run: uv run python -m scripts.verify_packages
+      - name: Reactive continuation from the installed tarball
+        run: |
+          client=$(mktemp -d)
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$client" "$PWD"/dist/packages/*.tgz
+          cp scripts/check_reactive_materials_sdk.mjs "$client/"
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node --input-type=module -e '
+            const { checkReactiveMaterialsSdk } = await import(process.argv[1]);
+            console.log(JSON.stringify(await checkReactiveMaterialsSdk()));
+          ' "$client/check_reactive_materials_sdk.mjs"
+      - name: Built tactical and reactive SDK checks
+        run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 90 -- node scripts/check_tactical_session_sdk.mjs
       - name: Optional evolution client (offline)
         run: uv run --locked --extra evolution python -B -m scripts.verification_guard --kind cpu --timeout 60 -- .venv/bin/python -B -m unittest tests.test_evolution_client -v
       - name: Floor interpreter import check
@@ -90,7 +101,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -138,11 +149,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.28'
           enable-cache: true
