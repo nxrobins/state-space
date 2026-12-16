@@ -111,6 +111,8 @@ try {
   display.restore(terrain);
   let shown = new Map(),
     displayTime = 0;
+  const progress = [];
+  const counts = { frames: 0 };
   const probe = await measurePass({
     packet,
     request: async ({ kind, tick }) => {
@@ -126,7 +128,8 @@ try {
       shown = next;
       return { edits: edits.length };
     },
-    counts: { frames: 0 },
+    counts,
+    onDecision: (count) => progress.push([count, counts.frames]),
     check: (observed) =>
       assert.deepEqual(
         observed,
@@ -134,6 +137,10 @@ try {
       ),
   });
   assert.equal(probe.frames.length, framesPerSlice * sliceCount);
+  assert.deepEqual(
+    progress,
+    slices.map((_, i) => [i + 1, (i + 1) * framesPerSlice]),
+  );
   assert.deepEqual(
     probe.frames.map((f) => f.key),
     Array.from({ length: probe.frames.length }, (_, i) => i),

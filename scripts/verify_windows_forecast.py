@@ -198,20 +198,28 @@ def measure(browser, url, out, files, report):
     deadline = time.monotonic() + 85
     captures = report['battlefieldImages'] = {}
     previous = None
+    completed = 0
+    # Both recorded and live passes complete 24 decisions. Read the counter with
+    # the report so no extra CDP calls or full report writes enter the frame loop.
     while time.monotonic() < deadline:
         # Watch the whole interval, including transitions between rendered frames.
-        visible, raw = browser.call('eval', expression="""
+        visible, raw, decisions = browser.call('eval', expression="""
             [document.visibilityState === 'visible' && window.crossingHidden === false,
-             document.getElementById('report').textContent]
+             document.getElementById('report').textContent, window.macQualification.completedDecisions]
         """)
         report['visible'] = visible
         require(visible is True, 'Hidden crossing')
+        require(type(decisions) is int and completed <= decisions <= 48, 'Invalid decision progress')
+        if decisions > completed:
+            completed = decisions
+            print('Completed crossing decisions', completed, flush=True)
         if raw and raw != previous:
             state = report['result'] = json.loads(raw)
             previous = raw
             print(state['progress'], flush=True)
             if state['done']:
                 require(state['passed'] is True, state.get('error', 'Failed crossing'))
+                require(completed == 48, 'Incomplete decision progress')
                 return
             if 'captureKey' in state:
                 key = state['captureKey']
