@@ -26,6 +26,7 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
         'examples/lab/lab.test.mjs',
         'examples/sdk/3d-smoke-probes.test.mjs',
         'tests/verification-events.test.mjs',
+        'tests/verification-shutdown.test.mjs',
       ],
     ];
   } else if (suite === 'unit') {
