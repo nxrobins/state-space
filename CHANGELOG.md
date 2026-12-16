@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Verify four-tick forecasts for 24 continuous decisions, 24 independent checkpoint
+  restores and five mission orders against frozen crossing histories (#199).
+
 - Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
   decision, with separate development and acceptance series (#198).
 

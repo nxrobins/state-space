@@ -12,7 +12,7 @@ import { createSliceSession, pack, sliceTicks, startTick } from './slice.mjs';
 
 // Independent of the speculative implementation. This digest predates this PR, from
 // the original #129 worker on the Mac, using all original edits plus the lateral orders.
-const mixedSHA256 = '37e4cbe4321da8272db6bd049de241c32652e76172794c8ca6048fb816f5bf0c';
+export const mixedSHA256 = '37e4cbe4321da8272db6bd049de241c32652e76172794c8ca6048fb816f5bf0c';
 
 async function referencePacket(packet) {
   const direct = await createSliceSession();
@@ -63,6 +63,9 @@ async function staleControls(initial, expected) {
   const superseded = assert.rejects(second, /Superseded/);
   const third = preview(3);
   const restored = assert.rejects(third, /Superseded/);
+  await assert.rejects(send('commit', { requestId: 1 }), /Stale/);
+  await assert.rejects(send('commit', { requestId: 2 }), /Stale/);
+  assert.deepEqual(await send('audit'), { live: initial, history: [] });
   const oldGeneration = generation;
   const changed = createMultiphysicsWorld3D(await createMultiphysicsProfiles3D(), initial);
   const edit = changed.prepare(lateralOrder(-1)[0], 0);
@@ -124,9 +127,7 @@ async function staleControls(initial, expected) {
   );
 }
 
-export async function verifyChoices(packet) {
-  const reference = await referencePacket(packet);
-  await staleControls(packet.initial, reference.slices[0]);
+export async function withChoiceWorker(run) {
   const worker = new Worker(new URL('./node-worker.mjs', import.meta.url), {
     workerData: { twoChoice: true },
   });
@@ -134,10 +135,20 @@ export async function verifyChoices(packet) {
   worker.on('message', channel.receive);
   worker.on('error', channel.fail);
   worker.on('exit', (code) => channel.fail(Error('Choice worker exited ' + code)));
-  const runs = {};
   try {
+    return await run(channel.request);
+  } finally {
+    await worker.terminate();
+  }
+}
+
+export async function verifyChoices(packet) {
+  const reference = await referencePacket(packet);
+  await staleControls(packet.initial, reference.slices[0]);
+  const runs = {};
+  await withChoiceWorker(async (request) => {
     for (const prepare of [false, true]) {
-      const send = choicePass(channel.request, prepare);
+      const send = choicePass(request, prepare);
       const rows = [];
       for (let round = 0; round < 2; round++) {
         await send({ kind: 'init', snapshot: reference.initial });
@@ -181,9 +192,7 @@ export async function verifyChoices(packet) {
         timings: forecastTimings(rows, 'replyMs'),
       };
     }
-  } finally {
-    await worker.terminate();
-  }
+  });
   return {
     reference,
     report: {
