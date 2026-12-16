@@ -3,7 +3,16 @@ import { framesPerSlice, cameraAt } from './scene.mjs';
 
 // Keep drawing while a prediction is outstanding. Every pass visits every camera
 // keyframe in order; overruns dwell at the last keyframe and stay in the timings.
-export async function measurePass({ packet, request, draw, boundary, clock, check, counts }) {
+export async function measurePass({
+  packet,
+  request,
+  draw,
+  boundary,
+  clock,
+  check,
+  counts,
+  onDecision,
+}) {
   const frames = [],
     queries = [],
     observed = [];
@@ -84,6 +93,8 @@ export async function measurePass({ packet, request, draw, boundary, clock, chec
           commitAckMs: commitReceived - commitSent,
           playbackCompleteMs: commitVisible - commitSent,
         });
+        // A drawn frame alone is not progress. Count only a completed preview and playback.
+        onDecision?.(queries.length);
         break;
       }
       if (n === 119) throw Error('Four-tick crossing did not complete in 120 frames');

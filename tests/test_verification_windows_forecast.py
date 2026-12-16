@@ -23,6 +23,44 @@ def sample():
 
 
 class WindowsForecastTests(unittest.TestCase):
+    def test_slow_pass_only_reports_completed_decisions_between_updates(self):
+        live = json.dumps(dict(progress='live', done=False))
+        done = json.dumps(dict(progress='measured', done=True, passed=True))
+        browser = Mock()
+        # One unchanged live report for 60 seconds, including a repeated count.
+        browser.call.side_effect = [None, None, (True, live, 24), (True, live, 28),
+                                    (True, live, 28), (True, live, 42), (True, done, 48)]
+        with patch.object(crossing.time, 'monotonic', side_effect=[0, 1, 16, 31, 46, 61]), \
+             patch.object(crossing.time, 'sleep'), patch.object(crossing, 'durable_json') as save, \
+             patch('builtins.print') as output:
+            crossing.measure(browser, 'mock', Path('.'), {}, {})
+        self.assertEqual([c.args for c in output.call_args_list],
+                         [('Completed crossing decisions', 24), ('live',),
+                          ('Completed crossing decisions', 28), ('Completed crossing decisions', 42),
+                          ('Completed crossing decisions', 48), ('measured',)])
+        self.assertTrue(all(c.kwargs.get('flush') for c in output.call_args_list))
+        save.assert_called_once()
+        self.assertIn('window.macQualification.completedDecisions', browser.call.call_args.kwargs['expression'])
+
+    def test_invalid_or_incomplete_decision_progress_cannot_pass(self):
+        live = json.dumps(dict(progress='live', done=False))
+        done = json.dumps(dict(progress='measured', done=True, passed=True))
+        for count in (True, 23, 25.5, 47, 49, None):
+            browser = Mock()
+            browser.call.side_effect = [None, None, (True, live, 24), (True, done, count)]
+            with self.subTest(count=count), patch.object(crossing, 'durable_json'), \
+                 patch.object(crossing.time, 'sleep'), patch('builtins.print'), \
+                 self.assertRaisesRegex(RuntimeError, 'decision progress'):
+                crossing.measure(browser, 'mock', Path('.'), {}, {})
+
+    def test_progress_cannot_extend_the_fixed_measurement_deadline(self):
+        browser = Mock()
+        browser.call.side_effect = [None, None, (True, json.dumps(dict(progress='live', done=False)), 35)]
+        with patch.object(crossing.time, 'monotonic', side_effect=[0, 84, 85]), \
+             patch.object(crossing.time, 'sleep'), patch.object(crossing, 'durable_json'), \
+             patch('builtins.print'), self.assertRaisesRegex(RuntimeError, 'Visible forecast deadline'):
+            crossing.measure(browser, 'mock', Path('.'), {}, {})
+
     def test_profile_only_permits_the_bounded_module(self):
         command = [sys.executable, '-m', 'scripts.verify_windows_forecast', 'capture', 'a' * 64]
         with patch.object(sys, 'platform', 'win32'):

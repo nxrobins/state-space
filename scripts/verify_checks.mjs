@@ -26,6 +26,7 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
         'examples/lab/lab.test.mjs',
         'examples/sdk/3d-smoke-probes.test.mjs',
         'tests/verification-events.test.mjs',
+        'tests/verification-shutdown.test.mjs',
       ],
     ];
   } else if (suite === 'unit') {
@@ -41,6 +42,7 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
         'examples/first-person/game.test.mjs',
         'examples/cavern/game.test.mjs',
         'examples/active-cavern/game.test.mjs',
+        'examples/crossing-mission/page.test.mjs',
       ],
       [
         '--test',
@@ -74,7 +76,10 @@ export function selectChecks(suite, argv = process.argv, env = process.env) {
   return {
     checks,
     kind: suite === 'native' ? 'gpu' : 'cpu',
-    timeout: suite === 'smoke' ? 30 : 120,
+    // Wall-clock seconds for the whole job. The unit suite has the longest limit: on Windows
+    // the supervisor holds a CPU job to a fixed share of the host's processors, and the suite
+    // has to finish there with time to spare, not only on an uncapped runner.
+    timeout: suite === 'smoke' ? 30 : suite === 'unit' ? 240 : 120,
   };
 }
 // Node resolves the entry module through symlinks; compare real paths so an

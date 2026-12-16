@@ -23,14 +23,16 @@ class VerificationHoldTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             assert_verification_allowed(Path(temp))
 
-    def test_engine_entry_reenters_the_correct_module(self):
+    def test_module_entry_reenters_the_named_module(self):
         with mock.patch.dict(os.environ, {}, clear=True), \
              mock.patch.object(verification_guard, 'assert_runtime_not_blocked'), \
              mock.patch.object(subprocess, 'call', return_value=0) as child, \
-             mock.patch.object(sys, 'argv', ['verify.py', '--report', 'example.json']):
+             mock.patch.object(sys, 'argv', ['verify_adapter.py']):
             with self.assertRaises(SystemExit):
-                verification_guard.guarded_entry('gpu', 1800, module='engine.verify')
-            self.assertIn('engine.verify', child.call_args.args[0])
+                verification_guard.guarded_entry('gpu', 60, module='scripts.verify_adapter')
+            command = child.call_args.args[0]
+            self.assertEqual(command[command.index('--') + 1:], [sys.executable, '-m', 'scripts.verify_adapter'])
+            self.assertEqual(command[command.index('--kind') + 1], 'gpu')
 
     def test_inherited_job_does_not_bypass_hard_hold(self):
         with tempfile.TemporaryDirectory() as temp:
