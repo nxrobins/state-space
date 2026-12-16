@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Reuse each box corner velocity within a single contact advance and verify
+  evaluation counts alongside the exact forecast comparisons (#203).
+
 - Compare rigid collision decisions against the original solver at three work
   schedules and check that three injected faults are detected (#202).
 

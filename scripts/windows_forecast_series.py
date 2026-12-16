@@ -18,8 +18,12 @@ from scripts.verify_windows_forecast import (
 EVIDENCE = ROOT / 'dist/verification'
 
 
-def schedule():
-    return [(attempt, mode) for attempt in range(1, 21) for mode in STAGES]
+def schedule(paired=False):
+    for attempt in range(1, 21):
+        order = ('original', 'candidate') if attempt % 2 else ('candidate', 'original')
+        for mode in STAGES:
+            for label in (order if paired else ('candidate',)):
+                yield attempt, mode, label
 
 
 def await_idle():
@@ -44,7 +48,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def collect(receipt, plan, attempt, mode):
+def collect(receipt, plan, attempt, mode, evidence=EVIDENCE):
     job = read(receipt / 'report.json')
     require(job['passed'] is True and job['exitCode'] == 0 and job['kind'] == KIND
             and job['containment'] == 'Windows job' and job['independentWatchdog']['armed'] is True
@@ -56,7 +60,7 @@ def collect(receipt, plan, attempt, mode):
     require(len(health) > 1 and health[0]['stage'] == 'preflight'
             and all(row['gpu'] and not health_error(row['host'], row['gpu'], preflight=i == 0)
                     for i, row in enumerate(health)), 'Missing or unhealthy telemetry')
-    folder = EVIDENCE / ('windows-forecast-' + job['id'])
+    folder = evidence / ('windows-forecast-' + job['id'])
     report = read(folder / 'report.json')
     require(report['supervisorJob'] == job['id'] and report['passed'] is True
             and report['mode'] == mode and report['attempt'] == attempt and report['stage'] == STAGES[mode]
@@ -88,28 +92,46 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
     parser.add_argument('pin')
+    parser.add_argument('--against', nargs=3, metavar=('ORIGINAL_CHECKOUT', 'CAPTURE', 'PIN'))
     parser.add_argument('--resume', type=uuid.UUID, help='Resume the same plan without replacing any launched attempt')
     args = parser.parse_args()
     require(sys.platform == 'win32', 'Expected Windows')
-    before = source()
-    capture = args.capture.resolve(strict=True)
-    pin, _, files = load_capture(capture, args.pin, before['tree'], series=True)
-    plan = {'source': before, 'pin': args.pin, 'hosted': pin, 'attempts': 20, 'trace': False}
     series = str(args.resume or uuid.uuid4())
     folder = EVIDENCE / ('forecast-series-' + series)
     print('Forecast series', folder, flush=True)
-    if args.resume:
-        require(read(folder / 'plan.json') == plan and (folder / 'inputs.json').read_bytes() == files['inputs.json'],
-                'Changed series plan')
-    else:
-        folder.mkdir(parents=True)
-        durable_json(folder / 'plan.json', plan)
-        (folder / 'inputs.json').write_bytes(files['inputs.json'])
+    builds = {'candidate': (ROOT, args.capture, args.pin)}
+    if args.against:
+        checkout, capture, pin = args.against
+        builds['original'] = (Path(checkout).resolve(strict=True), Path(capture), pin)
+    plans, outputs, stages = {}, {}, {}
+    for label, (checkout, capture, pin) in builds.items():
+        before = source(checkout)
+        if label == 'original':
+            require(before['tree'] == 'c6272d971c583ba1903b7928ff7f0e0d046c27eb', 'Expected the PR 4 baseline')
+        capture = capture.resolve(strict=True)
+        hosted, _, files = load_capture(capture, pin, before['tree'], series=True)
+        plan = {'source': before, 'pin': pin, 'hosted': hosted, 'attempts': 20, 'trace': False}
+        target = folder / label if args.against else folder
+        if args.resume:
+            require(read(target / 'plan.json') == plan and
+                    (target / 'inputs.json').read_bytes() == files['inputs.json'], 'Changed series plan')
+        else:
+            target.mkdir(parents=True)
+            durable_json(target / 'plan.json', plan)
+            (target / 'inputs.json').write_bytes(files['inputs.json'])
+        plans[label], outputs[label], stages[label] = plan, target, []
+    if args.against:
+        left, right = (p['hosted'] for p in plans.values())
+        require(left['sdkSHA256'] != right['sdkSHA256'] and
+                all(left[k] == right[k] for k in ('inputsSHA256', 'expectedSHA256')), 'Unmatched builds')
     receipts = host_directory()
     root = receipts / 'receipts' / folder.name if receipts else folder
-    stages = []
-    for attempt, mode in schedule():
-        slot = root / f'{attempt:02}-{mode}'
+    jobs = []
+    configuration = None
+    for attempt, mode, label in schedule(bool(args.against)):
+        checkout, capture, pin = builds[label]
+        plan = plans[label]
+        slot = (root / label if args.against else root) / f'{attempt:02}-{mode}'
         # A supervisor refusal before child creation has no observation. Keep
         # that receipt, and only resume such a slot on an explicit invocation.
         prior = sorted(slot.glob('*/report.json'))
@@ -119,22 +141,29 @@ def main():
             receipt = launched[0]
         else:
             await_idle()
-            require(source() == before, 'Source changed between stages')
+            require(source(checkout) == plan['source'], 'Source changed between stages')
             receipt = slot / uuid.uuid4().hex
             command = [sys.executable, '-m', 'scripts.verification_guard', '--kind', KIND,
                        '--timeout', str(LIMIT), '--output', str(receipt), '--', sys.executable,
-                       '-m', 'scripts.verify_windows_forecast', str(capture), args.pin, mode, str(attempt)]
-            print('Starting', attempt, mode, flush=True)
-            status = subprocess.call(command, cwd=ROOT)
+                       '-m', 'scripts.verify_windows_forecast', str(capture.resolve(strict=True)),
+                       pin, mode, str(attempt)]
+            print('Starting', attempt, mode, label, flush=True)
+            status = subprocess.call(command, cwd=checkout)
             require(status == 0, f'Stopped at {attempt} {mode}. Inspect {receipt}')
-        stage = collect(receipt, plan, attempt, mode)
-        require(not stages or stages[0]['configuration'] == stage['configuration'], 'Configuration changed')
-        require(stage['job'] not in {item['job'] for item in stages}, 'Duplicate job')
-        stages.append(stage)
-        durable_json(folder / 'observations.json', stages)
-        print('Verified', len(stages), 'of 60;', sum(len(row['samples']) for row in stages), 'observations', flush=True)
-    subprocess.run([sys.executable, '-m', 'scripts.verification_guard', '--kind', 'cpu', '--timeout', '120',
-                    '--', 'node', 'scripts/battlefield/score-baseline.mjs', str(folder)], cwd=ROOT, check=True)
+        stage = collect(receipt, plan, attempt, mode, checkout / 'dist/verification')
+        if configuration is None:
+            configuration = stage['configuration']
+        require(configuration == stage['configuration'], 'Configuration changed')
+        require(stage['job'] not in jobs, 'Duplicate job')
+        jobs.append(stage['job'])
+        stages[label].append(stage)
+        durable_json(outputs[label] / 'observations.json', stages[label])
+        if args.against:
+            durable_json(folder / 'sequence.json', jobs)
+        print('Verified', len(jobs), 'of', 60 * len(builds), label, attempt, mode, flush=True)
+    for target in outputs.values():
+        subprocess.run([sys.executable, '-m', 'scripts.verification_guard', '--kind', 'cpu', '--timeout', '120',
+                        '--', 'node', 'scripts/battlefield/score-baseline.mjs', str(target)], cwd=ROOT, check=True)
 
 
 if __name__ == '__main__':

@@ -75,7 +75,7 @@ function driver(events, budgets, expected) {
   };
 }
 
-export function forecast({ api, profiles }, { state, command }, mission, events, next) {
+export function forecast({ api, profiles }, { state, command }, mission, events, next, completed) {
   const frames = [];
   if (mission) {
     const session = createCrossingMission(api, profiles, state);
@@ -84,6 +84,7 @@ export function forecast({ api, profiles }, { state, command }, mission, events,
       const frame = next.advance(plan);
       if (frame) frames.push(frame);
     }
+    completed?.();
     assert.equal(plan.status(), 'running');
     assert.equal(plan.cancel(), true);
     events.record(
@@ -101,6 +102,7 @@ export function forecast({ api, profiles }, { state, command }, mission, events,
       }
       frames.push({ edits, result: world.commit(plan).result });
     }
+    completed?.();
     assert.deepEqual(world.snapshot(), frames.at(-1).result.snapshot);
   }
   return frames;

@@ -81,6 +81,27 @@ function instrument(source, fault, countCorners) {
   return source + '\nlet observe; export function watch(fn) { observe = fn; }\n';
 }
 
+export function countCorners(events, digest) {
+  const boxes = { fixed: 0, rotating: 0, visits: 0, calls: 0 };
+  const particles = { ...boxes };
+  for (const [kind, particle, rotating, visits, calls] of events) {
+    if (kind !== 'corners') continue;
+    const row = particle ? particles : boxes;
+    row[rotating ? 'rotating' : 'fixed']++;
+    row.visits += visits;
+    row.calls += calls;
+    assert.equal(visits, particle ? 8 : 64);
+    const expected = particle ? 8 : digest === original ? 128 : rotating ? 0 : 16;
+    assert.equal(calls, expected, 'Unexpected corner velocity evaluations');
+  }
+  assert.equal(boxes.fixed + particles.fixed, events.filter((e) => e[0] === 'fixed').length);
+  assert.equal(
+    boxes.rotating + particles.rotating,
+    events.filter((e) => e[0] === 'rotating').length,
+  );
+  return { boxes, particles };
+}
+
 export async function probeEngine(root, folder, name, fault) {
   const outfile = resolve(folder, name + '.mjs');
   const file = resolve(root, rigid);

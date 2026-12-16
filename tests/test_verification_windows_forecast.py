@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts import verify_windows_forecast as crossing
+from scripts.windows_forecast_series import schedule
 
 
 def sample():
@@ -23,6 +24,17 @@ def sample():
 
 
 class WindowsForecastTests(unittest.TestCase):
+    def test_paired_stages_are_adjacent_and_each_build_leads_ten_times(self):
+        ordered = list(schedule(True))
+        self.assertEqual(len(ordered), 120)
+        self.assertEqual([item for item in ordered if item[2] == 'candidate'], list(schedule()))
+        for mode in ('continuous', 'checkpoint', 'mission'):
+            pairs = [item for item in ordered if item[1] == mode]
+            self.assertEqual([label for _, _, label in pairs[::2]], ['original', 'candidate'] * 10)
+        for first, second in zip(ordered[::2], ordered[1::2]):
+            self.assertEqual(first[:2], second[:2])
+            self.assertEqual({first[2], second[2]}, {'original', 'candidate'})
+
     def test_profile_only_permits_the_bounded_module(self):
         command = [sys.executable, '-m', 'scripts.verify_windows_forecast', 'capture', 'a' * 64]
         with patch.object(sys, 'platform', 'win32'):

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { runCrossing } from '../crossing_checkpoint.mjs';
 import { frozen, frozenRows } from './frozen-forecasts.mjs';
-import { probeEngine } from './rigid-probes.mjs';
+import { countCorners, probeEngine } from './rigid-probes.mjs';
 import { exercise, replay, requireDetection } from './rigid-comparison.mjs';
 
 const original = '6e8814e1ae11cc2cabb00ec96e02c9e359b50ef2';
@@ -98,6 +98,8 @@ await runCrossing(
 
     const reference = await probeEngine(root, folder, 'reference');
     const candidate = await probeEngine(process.cwd(), folder, 'candidate');
+    const counted = await probeEngine(process.cwd(), folder, 'corners');
+    assert.equal(counted.rigidSHA256, candidate.rigidSHA256);
     for (const [key, { rigidSHA256, bundleSHA256 }] of Object.entries({ reference, candidate }))
       summary[key] = { rigidSHA256, bundleSHA256 };
 
@@ -123,6 +125,13 @@ await runCrossing(
       const row = { mode, tick, ...(mode === 'mission' ? { order: input.command } : {}) };
       try {
         Object.assign(row, compare(reference, candidate, input, expected[i]));
+        const { events } = replay(counted, input, expected[i], [256]);
+        row.corners = countCorners(events, counted.rigidSHA256);
+        assert.equal(row.corners.boxes.fixed + row.corners.particles.fixed, row.totals.fixed);
+        assert.equal(
+          row.corners.boxes.rotating + row.corners.particles.rotating,
+          row.totals.rotating ?? 0,
+        );
       } catch (error) {
         summary.failedCase = row;
         throw error;

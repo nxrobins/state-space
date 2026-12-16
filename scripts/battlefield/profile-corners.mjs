@@ -8,28 +8,8 @@ import { runCrossing } from '../crossing_checkpoint.mjs';
 import { hash } from '../liquid_contact_engine.mjs';
 import { firstDifference } from './slice.mjs';
 import { forecast, replay } from './rigid-comparison.mjs';
-import { probeEngine } from './rigid-probes.mjs';
+import { countCorners, probeEngine } from './rigid-probes.mjs';
 import { frozen, frozenRows } from './frozen-forecasts.mjs';
-
-function count(events) {
-  const boxes = { fixed: 0, rotating: 0, visits: 0, calls: 0 };
-  const particles = { ...boxes };
-  for (const [kind, particle, rotating, visits, calls] of events) {
-    if (kind !== 'corners') continue;
-    const row = particle ? particles : boxes;
-    row[rotating ? 'rotating' : 'fixed']++;
-    row.visits += visits;
-    row.calls += calls;
-    assert.equal(visits, particle ? 8 : 64);
-    assert.equal(calls, particle ? 8 : 128);
-  }
-  assert.equal(boxes.fixed + particles.fixed, events.filter((e) => e[0] === 'fixed').length);
-  assert.equal(
-    boxes.rotating + particles.rotating,
-    events.filter((e) => e[0] === 'rotating').length,
-  );
-  return { boxes, particles };
-}
 
 // Count inclusive V8 samples. Ignore unrelated pointVelocity uses outside
 // the two interval checks. Inlining and sampling resolution can hide frames.
@@ -71,7 +51,11 @@ await runCrossing(
     );
     for (const [index, input] of inputs.entries()) {
       const { events } = replay(counted, input, expected[index], [256]);
-      const row = { index, tick: input.state.tick ?? input.state.world.tick, ...count(events) };
+      const row = {
+        index,
+        tick: input.state.tick ?? input.state.world.tick,
+        ...countCorners(events, counted.rigidSHA256),
+      };
       summary.cases.push(row);
       console.log('Exact count', index, row.tick, row.boxes.calls, row.particles.calls);
     }
