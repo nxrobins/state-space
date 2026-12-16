@@ -276,6 +276,11 @@ date of the last change in the section.
   changes the physical model; the frozen cases were re-recorded with it (#111).
 - Five exact-behaviour changes reduce the work of a liquid and contact tick; the
   frozen cases are unchanged (#112).
+- A `multiphysics-world-2` liquid solve no longer accepts an iterate reached by a
+  direct step that a row cut short; it solves the remaining rows first, so a body
+  resting on liquid no longer drifts off its support. This changes the physical
+  model; the frozen cases were re-recorded with it, and `multiphysics-world-1`
+  worlds are unchanged (#156).
 - Coupled fluid projection caches frozen constraint geometry and skips zero-rate
   viscosity work (#70).
 - TypeScript 7 runs type checks and SDK declarations; compiler-API consumers use the
