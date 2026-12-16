@@ -2,12 +2,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installVerificationJournal } from '../examples/structural-cavern/verification-events.js';
-import { Connection, validateRequest, withDeadline } from '../scripts/verification_browser.mjs';
+import {
+  Connection,
+  validateRequest,
+  visibleBrowser,
+  withDeadline,
+} from '../scripts/verification_browser.mjs';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertRuntimeNotBlocked, otherWorktreeHolds } from '../scripts/verification_guard.mjs';
+
+test('only the fixed Windows forecast job adds a visible window', () => {
+  const member = () => true;
+  for (const kind of ['cpu', 'gpu', 'frames']) {
+    assert.equal(visibleBrowser('win32', kind, 'headed', member), false);
+    assert.throws(() => visibleBrowser('win32', kind, 'battlefield', member), /forecast/);
+  }
+  assert.equal(visibleBrowser('darwin', 'macos-qualification', 'headed', member), true);
+  assert.equal(visibleBrowser('darwin', 'macos-qualification', undefined, member), false);
+  assert.throws(
+    () => visibleBrowser('win32', 'windows-forecast', 'battlefield', () => false),
+    /live/,
+  );
+  assert.throws(() => visibleBrowser('win32', 'windows-forecast', undefined, member), /forecast/);
+  assert.throws(
+    () => visibleBrowser('linux', 'windows-forecast', 'battlefield', member),
+    /Windows/,
+  );
+  assert.equal(visibleBrowser('win32', 'windows-forecast', 'battlefield', member), true);
+});
 
 test('the shared hold check blocks hard and damaged holds and allows a missing or released one', () => {
   const directory = mkdtempSync(join(tmpdir(), 'state-space-hold-'));

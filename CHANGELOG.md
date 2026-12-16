@@ -24,6 +24,10 @@ date of the last change in the section.
 - Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
   decision, with separate development and acceptance series (#198).
 
+- Run one supervised visible four-tick crossing on Windows against a pinned
+  hosted bundle. Report each completed decision to the supervisor and check
+  hardware, camera, replay and cleanup (#200).
+
 - Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
   forecast runs in a Worker and is shown before the commit, with progress, cancel, background
   forecasts of the likely orders, and save export and reload. A CPU check plays the four checkpoint
