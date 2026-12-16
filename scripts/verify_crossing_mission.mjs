@@ -35,13 +35,12 @@ function checkState(state, id) {
   assert.deepEqual(state, { status, reason, turnsUsed, turnsRemaining });
 }
 
-function exercise(api, profiles, initial, digest, folder, summary) {
+function exercise(turns, api, profiles, initial, digest, folder, summary) {
   const original = crossingBaseline('multi-turn-crossing').expected;
   assert.equal(digest(initial), original.initialSHA256);
   const create = (save) => createCrossingMission(api, profiles, save);
   const live = create(),
-    start = live.save(),
-    turns = new Map();
+    start = live.save();
   assert.deepEqual(start.world, initial);
   checkState(live.state(), 'start');
   for (const invalid of [
@@ -225,4 +224,11 @@ function exercise(api, profiles, initial, digest, folder, summary) {
     };
   }
 }
-await runCrossingCheckpoint('crossing-mission', crossingMissionScene, exercise);
+const turns = new Map();
+await runCrossingCheckpoint('crossing-mission', crossingMissionScene, exercise.bind(null, turns));
+// Only expose the five histories after every full-turn and frozen outcome check passed.
+if (process.argv[2] === '--forecast-references') {
+  const { verifyForecastReferences } = await import('./battlefield/verify-references.mjs');
+  assert.equal(process.argv.length, 4, 'Expected exactly one hosted native bundle');
+  await verifyForecastReferences(process.argv[3], turns);
+}

@@ -18,6 +18,12 @@ function key({ mode, tick, stateSHA256, commandSHA256 }) {
   return JSON.stringify([mode, tick, stateSHA256, commandSHA256]);
 }
 
+export function forecastCase(mode, tick, state, command) {
+  const decision = { mode, tick, stateSHA256: digest(state), commandSHA256: digest(command) };
+  key(decision);
+  return decision;
+}
+
 // The caller pins the roster before collecting data. Invalid evidence has no timing
 // verdict. A complete series that misses its quota still returns every case's score.
 export function scoreForecasts({ phase, build, cases }, observations) {
@@ -64,7 +70,7 @@ export function scoreForecasts({ phase, build, cases }, observations) {
 
 // Adapt the existing supervised visible crossing reports. Match the whole bundle,
 // then bind each live query to the exact pre-command state and ordered edit batches.
-export function scoreFreshCrossing(phase, manifest, packet, reports) {
+export function crossingBuild(manifest, packet) {
   const { revision, files } = manifest;
   if (
     typeof revision !== 'string' ||
@@ -75,7 +81,12 @@ export function scoreFreshCrossing(phase, manifest, packet, reports) {
     digest(packet) !== files['choices.json']
   )
     throw Error('Invalid crossing bundle or packet');
-  const build = digest([revision, Object.entries(files).sort()]);
+  return digest([revision, Object.entries(files).sort()]);
+}
+
+export function scoreFreshCrossing(phase, manifest, packet, reports) {
+  const build = crossingBuild(manifest, packet);
+  const { revision, files } = manifest;
   const cases = packet.slices.map(({ tick, edits, results }, i) => {
     const state = i === 0 ? packet.initial : packet.slices[i - 1].results.at(-1).snapshot;
     if (
@@ -87,7 +98,7 @@ export function scoreFreshCrossing(phase, manifest, packet, reports) {
       results.some((row, j) => row.snapshot.tick !== tick + j + 1)
     )
       throw Error('Invalid crossing decision at index ' + i);
-    return { mode: 'continuous', tick, stateSHA256: digest(state), commandSHA256: digest(edits) };
+    return forecastCase('continuous', tick, state, edits);
   });
   const jobs = new Set();
   const observations = [];
