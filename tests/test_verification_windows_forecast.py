@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts import verify_windows_forecast as crossing
+from scripts.windows_forecast_series import check_control, schedule
 
 
 def sample():
@@ -23,6 +24,24 @@ def sample():
 
 
 class WindowsForecastTests(unittest.TestCase):
+    def test_paired_control_rejects_the_old_harness_or_a_different_sdk(self):
+        control = json.loads((crossing.ROOT / 'scripts/battlefield/paired-control.json').read_bytes())
+        check_control(control)
+        for changed in (dict(tree='c6272d971c583ba1903b7928ff7f0e0d046c27eb'), dict(sdkSHA256='0' * 64)):
+            with self.subTest(changed=changed), self.assertRaisesRegex(RuntimeError, 'control tree and SDK'):
+                check_control({**control, **changed})
+
+    def test_paired_stages_are_adjacent_and_each_build_leads_ten_times(self):
+        ordered = list(schedule(True))
+        self.assertEqual(len(ordered), 120)
+        self.assertEqual([item for item in ordered if item[2] == 'candidate'], list(schedule()))
+        for mode in ('continuous', 'checkpoint', 'mission'):
+            pairs = [item for item in ordered if item[1] == mode]
+            self.assertEqual([label for _, _, label in pairs[::2]], ['original', 'candidate'] * 10)
+        for first, second in zip(ordered[::2], ordered[1::2]):
+            self.assertEqual(first[:2], second[:2])
+            self.assertEqual({first[2], second[2]}, {'original', 'candidate'})
+
     def test_slow_pass_only_reports_completed_decisions_between_updates(self):
         live = json.dumps(dict(progress='live', done=False))
         done = json.dumps(dict(progress='measured', done=True, passed=True))

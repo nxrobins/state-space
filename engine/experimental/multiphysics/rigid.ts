@@ -731,6 +731,12 @@ function boundedContactAdvance<T extends RigidParcel3D>(
       : particleB || b.anchored
         ? omega(a)
         : scaleVec3(addVec3(omega(a), omega(b)), 0.5);
+  // A change of separating frame does not change the bodies or corner order.
+  // Keep velocities only for this advance. Each box corner faces eight others
+  // for two boxes, but only one point for a particle.
+  const twoBoxes = !particleA && !particleB;
+  const velocitiesA: Vec3[] | undefined = twoBoxes ? [] : undefined;
+  const velocitiesB: Vec3[] | undefined = twoBoxes ? [] : undefined;
   function certifiedInterval(frameOmega: Vec3): number {
     const frameSpeed = lengthVec3(frameOmega);
     const accelerationBound = lengthVec3(relativeAcceleration);
@@ -760,18 +766,27 @@ function boundedContactAdvance<T extends RigidParcel3D>(
     const ys = particleB
       ? [subtractVec3(pb.center, scaleVec3(plane.normal, Math.min(...pb.halfExtents)))]
       : corners(pb);
-    for (const x of xs)
-      for (const y of ys) {
+    for (let i = 0; i < xs.length; i++)
+      for (let j = 0; j < ys.length; j++) {
+        const x = xs[i],
+          y = ys[j];
         const distance = dotVec3(subtractVec3(y, x), plane.normal) + allowance;
         if (!(distance > 0))
           throw Error('Rotating contact requires overlap projection before advancement.');
+        const vy = particleB
+          ? b.velocity
+          : velocitiesB
+            ? (velocitiesB[j] ??= pointVelocity(b, y))
+            : pointVelocity(b, y);
+        const vx = particleA
+          ? a.velocity
+          : velocitiesA
+            ? (velocitiesA[i] ??= pointVelocity(a, x))
+            : pointVelocity(a, x);
         const speed =
           dotVec3(
             subtractVec3(
-              subtractVec3(
-                particleB ? b.velocity : pointVelocity(b, y),
-                particleA ? a.velocity : pointVelocity(a, x),
-              ),
+              subtractVec3(vy, vx),
               addVec3(
                 crossVec3(frameOmega, subtractVec3(y, x)),
                 scaleVec3(relativeAcceleration, duration / 2),

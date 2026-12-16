@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { verifyControl } from '../scripts/battlefield/frozen-forecasts.mjs';
 import { baseline } from '../scripts/battlefield/baseline.mjs';
+import { effect, verifyOrder } from '../scripts/battlefield/paired-forecasts.mjs';
+import { countCorners } from '../scripts/battlefield/rigid-probes.mjs';
 import { pack } from '../scripts/battlefield/forecast-data.mjs';
 import { restoreSession } from '../scripts/battlefield/restore-session.mjs';
 import { measureRestores } from '../scripts/battlefield/restore-pass.mjs';
@@ -56,6 +60,78 @@ function series() {
     };
   });
 }
+
+test('paired CPU and visible measurements require the same verified control', () => {
+  const url = new URL('../scripts/battlefield/paired-control.json', import.meta.url);
+  const control = JSON.parse(readFileSync(url, 'utf8'));
+  verifyControl(control);
+  assert.throws(() => verifyControl({ ...control, tree: '0'.repeat(40) }), /control tree/);
+  assert.throws(() => verifyControl({ ...control, sdkSHA256: '0'.repeat(64) }), /control SDK/);
+});
+
+test('paired timing rejects order effects, baseline noise and missing samples', () => {
+  const original = Array.from({ length: 20 }, (_, i) => (i % 2 ? 95 : 105));
+  const result = (delta) =>
+    effect(
+      original,
+      original.map((t, i) => t - delta[i % 2]),
+    ).verdict;
+  assert.equal(result([6, 7]), 'faster');
+  assert.equal(result([-6, -7]), 'slower');
+  for (const delta of [
+    [9, 5],
+    [5, 9],
+    [-7, 7],
+    [0, 0],
+  ])
+    assert.equal(result(delta), 'unproven');
+  assert.throws(() => effect(original, original.slice(1)));
+});
+
+test('each paired browser launch and CPU case must occupy its scheduled slot', () => {
+  const builds = { original: { stages: series() }, candidate: { stages: series() } };
+  const sequence = [];
+  const rounds = Array.from({ length: 20 }, (_, i) => {
+    const order = i % 2 === 0 ? ['original', 'candidate'] : ['candidate', 'original'];
+    for (let j = 0; j < 3; j++)
+      for (const label of order) {
+        const stage = builds[label].stages[3 * i + j];
+        stage.job = label + stage.job;
+        sequence.push(stage.job);
+      }
+    return { order, attempt: i + 1, rows: inputs.map((_, index) => ({ index })) };
+  });
+  verifyOrder(rounds, builds, sequence);
+  assert.throws(() => verifyOrder(rounds, builds, sequence.toReversed()));
+  assert.throws(() => verifyOrder(rounds, builds, sequence.slice(1)));
+  rounds[1].order.reverse();
+  assert.throws(() => verifyOrder(rounds, builds, sequence));
+  rounds[1].order.reverse();
+  rounds[2].rows[0].index++;
+  assert.throws(() => verifyOrder(rounds, builds, sequence));
+});
+
+test('reuse preserves every visit, both checks and the particle path', () => {
+  const rows = [
+    ['corners', false, false, 64, 16],
+    ['fixed'],
+    ['corners', false, true, 64, 0],
+    ['rotating'],
+    ['corners', true, false, 8, 8],
+    ['fixed'],
+  ];
+  assert.equal(countCorners(rows, 'candidate').boxes.calls, 16);
+  for (const [i, key, value] of [
+    [0, 3, 63],
+    [0, 4, 17],
+    [2, 4, 1],
+    [4, 4, 7],
+  ]) {
+    const bad = structuredClone(rows);
+    bad[i][key] = value;
+    assert.throws(() => countCorners(bad, 'candidate'));
+  }
+});
 
 test('all 1060 visible observations are scored independently including slow restored orders', () => {
   const r = baseline(plan, bytes, series());

@@ -1,28 +1,14 @@
 // Hosted, untimed differential gate. Never load these bundles in a scored run.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runCrossing } from '../crossing_checkpoint.mjs';
-import { hash } from '../liquid_contact_engine.mjs';
-import { unpack } from './slice.mjs';
-import { probeEngine } from './rigid-probes.mjs';
+import { frozen, frozenRows } from './frozen-forecasts.mjs';
+import { countCorners, probeEngine } from './rigid-probes.mjs';
 import { exercise, replay, requireDetection } from './rigid-comparison.mjs';
 
 const original = '6e8814e1ae11cc2cabb00ec96e02c9e359b50ef2';
 const schedules = [[1], [256], [1, 17, 256, 3, 64]];
-const frozen = {
-  inputs: 'bd97bcacd3b2a77a25fe43a712c83478443e9ca5fc0f9158e2b7dfe7ce76ed2e',
-  expected: '2e521f016e6e98886b341544e7f714387898806dbc67c5ecb320144fb20a6108',
-};
-
-function frozenRows(key) {
-  const bytes = readFileSync(resolve(process.argv[2], key + '.json'));
-  assert.equal(hash(bytes), frozen[key], 'Changed forecast ' + key);
-  const rows = unpack(bytes.toString());
-  assert.equal(rows.length, 53);
-  return rows;
-}
 
 function counts(events) {
   const result = {};
@@ -112,6 +98,8 @@ await runCrossing(
 
     const reference = await probeEngine(root, folder, 'reference');
     const candidate = await probeEngine(process.cwd(), folder, 'candidate');
+    const counted = await probeEngine(process.cwd(), folder, 'corners');
+    assert.equal(counted.rigidSHA256, candidate.rigidSHA256);
     for (const [key, { rigidSHA256, bundleSHA256 }] of Object.entries({ reference, candidate }))
       summary[key] = { rigidSHA256, bundleSHA256 };
 
@@ -137,6 +125,13 @@ await runCrossing(
       const row = { mode, tick, ...(mode === 'mission' ? { order: input.command } : {}) };
       try {
         Object.assign(row, compare(reference, candidate, input, expected[i]));
+        const { events } = replay(counted, input, expected[i], [256]);
+        row.corners = countCorners(events, counted.rigidSHA256);
+        assert.equal(row.corners.boxes.fixed + row.corners.particles.fixed, row.totals.fixed);
+        assert.equal(
+          row.corners.boxes.rotating + row.corners.particles.rotating,
+          row.totals.rotating ?? 0,
+        );
       } catch (error) {
         summary.failedCase = row;
         throw error;

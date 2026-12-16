@@ -52,9 +52,9 @@ def validate_launch(command, timeout, stall):
             and valid_hash(command[4]), 'Expected the fixed supervised Windows crossing command')
 
 
-def source():
+def source(root=ROOT):
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=ROOT, timeout=10, text=True).strip()
+        return subprocess.check_output(['git', *args], cwd=root, timeout=10, text=True).strip()
     require(not git('status', '--porcelain'), 'Windows crossing requires a clean checkout')
     return {'revision': git('rev-parse', 'HEAD'), 'tree': git('rev-parse', 'HEAD^{tree}')}
 

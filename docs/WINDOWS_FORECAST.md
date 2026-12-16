@@ -76,3 +76,50 @@ again and never replaced. Keep failed series and begin a separate series if
 a measured attempt failed. Only a complete series produces a score. A correct
 slow forecast counts as a timing miss. Each decision needs 19 of 20 under
 100 ms, with the median, p95 and maximum reported separately.
+
+## Paired corner-velocity pilot
+
+Keep the original PR 4 checkout, captures and failed series intact. The
+pre-optimization diagnostic at `1ce10bd7` counted calls on a private build
+and sampled the normal SDK separately. Those records describe that revision.
+
+For a new comparison, use the verified control at `6734d246` for
+`$originalCheckout`. Both sides must use the updated supervisor, progress
+reporting and Chrome shutdown diagnostics. This control also includes the
+contact cache and liquid solver changes that landed after PR 4. Its
+[hosted capture](https://github.com/nxrobins/state-space/actions/runs/49751227347/job/153262882850)
+has the same Git tree. Use that capture directory for `$originalCapture`
+and the Windows forecast pin from that run for `$originalPin`. Build the
+SDK in the clean control checkout and set `$originalSDK` to an ignored
+`.mjs` copy of its multiphysics entry. Both comparison paths use the
+tree and SDK hashes in `scripts/battlefield/paired-control.json`.
+Start a fresh series. Earlier attempts remain separate.
+
+The affected cases are both crossing modes from tick 96 through 184. Tick 92
+and the five mission orders exercise only the particle path in these checks.
+
+From the clean candidate checkout, build the candidate SDK and use its matching
+hosted capture. Run each command separately. The Windows series opens 120
+visible windows in sequence. Keep both checkouts unchanged throughout.
+
+```powershell
+python -B -m scripts.verification_guard --kind cpu --timeout 1200 -- node scripts/battlefield/compare-cpu.mjs $originalCapture $originalSDK
+python -m scripts.windows_forecast_series $capture $pin --against $originalCheckout $originalCapture $originalPin
+node scripts/battlefield/score-pairs.mjs $seriesFolder $cpuSummary
+```
+
+Use the CPU job's `forecast-cpu-pairs/<id>/summary.json` as `$cpuSummary` and
+the printed series directory as `$seriesFolder`. The scorer checks the SDK and
+reference hashes, the schedule, and both complete baseline scores. The CPU job
+uses synchronous four-tick SDK calls and records thread CPU time and elapsed
+time separately. Its timing ends before cancellation and result comparison.
+Thread CPU measurements can be coarse on Windows.
+
+Each order leads ten times per case. The comparison CSV reports original minus
+candidate in milliseconds. For each metric and decision, both groups of ten
+paired differences must have a median greater than the original series'
+median absolute deviation to count as faster. A loss uses the same test in
+reverse. For these comparisons the median averages the middle two values.
+The existing visible latency gate keeps its nearest-rank percentiles.
+Require both CPU metrics for a computational gain and review regressions
+before expanding. Keep all attempts, including scheduler delays.
