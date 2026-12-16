@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Compare rigid collision decisions against the original solver at three work
+  schedules and check that three injected faults are detected (#202).
+
 - Verify four-tick forecasts for 24 continuous decisions, 24 independent checkpoint
   restores and five mission orders against frozen crossing histories (#199).
 
