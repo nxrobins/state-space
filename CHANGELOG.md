@@ -296,6 +296,9 @@ date of the last change in the section.
 
 ### Fixed
 
+- Move running verification report flushes off the monitor thread, reject late
+  writes and trace owned browser shutdown from launch through profile cleanup (#204).
+
 - Bind Cavern replay and edit checks to the shared chunk operations introduced
   in #175. Reject missing or stale CPU inputs before browser startup (#185).
 
