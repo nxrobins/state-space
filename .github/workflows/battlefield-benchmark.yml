@@ -50,6 +50,17 @@ jobs:
         run: >-
           uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --stall 150 --
           node scripts/verify_crossing_mission.mjs --forecast-references dist/verification/battlefield/capture-*/native
+      - name: Check out the original solver for the untimed comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6e8814e1ae11cc2cabb00ec96e02c9e359b50ef2
+          path: dist/rigid-reference
+          sparse-checkout: engine
+          persist-credentials: false
+      - name: Compare original and candidate collision decisions and detect three solver faults
+        run: >-
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --
+          node scripts/battlefield/verify-rigid.mjs dist/verification/forecast-references/*
       - name: Retain timings, source-bound native packet, forecast references and supervisor evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

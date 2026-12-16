@@ -15,6 +15,9 @@ date of the last change in the section.
 
 ### Added
 
+- Compare rigid collision decisions against the original solver at three work
+  schedules and check that three injected faults are detected (#202).
+
 - Measure 20 supervised attempts at each of 53 fresh forecasts, including
   independent checkpoint restores and first orders after loading mission saves (#201).
 
