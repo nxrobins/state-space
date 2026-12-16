@@ -25,7 +25,10 @@ npm test
 Build the SDK before type checking or building examples: their imports resolve
 through the public package declarations. Do not run SDK rebuilding concurrently
 with those consumers. `npm test` rebuilds the SDK and runs the supervised CPU
-suite; it does not start native workloads or the quarantined legacy demos.
+suite; it does not start native workloads or the quarantined legacy demos. The
+supervisor allows the unit suite 240 seconds and the smoke suite 30. On Windows
+it also holds a CPU job to 6% of the host's processors, so the unit suite takes
+longer there than on an uncapped runner.
 
 TypeScript 7 runs type checks and emits SDK declarations through its native CLI.
 The pinned `@typescript/typescript6` compatibility package supplies the compiler
