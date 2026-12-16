@@ -4,6 +4,7 @@ The CPU supervisor excludes these tests even on GPU hosts. Without an adapter th
 error in ``setUpClass``; they now skip with an explicit reason. A GPU host that must
 not skip sets ``STATE_SPACE_REQUIRE_GPU=1``: the probe failure then raises instead,
 so a missing or broken adapter fails closed on the machine that claims the result.
+A software adapter fails there too: it answers the request, but it is not a GPU.
 """
 
 import functools
@@ -14,15 +15,24 @@ REQUIRE_GPU_VARIABLE = "STATE_SPACE_REQUIRE_GPU"
 
 
 @functools.lru_cache(maxsize=1)
-def adapter_error() -> str | None:
-    """Return the adapter request failure, or None when a high-performance adapter exists."""
+def adapter_probe() -> tuple[dict | None, str | None]:
+    """Request the adapter once: its identity and None, or None and why there is no adapter."""
     try:
-        import wgpu
+        from scripts.verify_adapter import adapter_identity
 
-        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        return adapter_identity(), None
     except Exception as error:  # wgpu raises RuntimeError without a usable backend.
-        return f"{type(error).__name__}: {error}".splitlines()[0]
-    return None if adapter is not None else "No GPU adapter found"
+        return None, f"{type(error).__name__}: {error}".splitlines()[0]
+
+
+def adapter_error(*, hardware: bool = False) -> str | None:
+    """Return why no adapter is usable, or None. With hardware, a software adapter is not usable."""
+    info, error = adapter_probe()
+    if error is not None or not hardware:
+        return error
+    from scripts.verify_adapter import hardware_error
+
+    return hardware_error(info)
 
 
 def gpu_required() -> bool:
@@ -42,7 +52,7 @@ def requires_gpu(target):
         if required:
             raise RuntimeError('GPU-required tests cannot run inside a CPU verification job')
         return unittest.skip('Native GPU test excluded from CPU verification')(target)
-    error = adapter_error()
+    error = adapter_error(hardware=required)
     if error is None:
         return target
     if required:
