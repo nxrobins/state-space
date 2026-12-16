@@ -1,0 +1,101 @@
+// Private, untimed bundles only. An edited or ambiguous observation point must fail the build.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { BUNDLE, ENTRY, hash, SOURCES } from '../liquid_contact_engine.mjs';
+
+export const rigid = SOURCES + '/rigid.ts';
+const original = '6173bfbbd5c761b67a641a9fc287ead3860e9bc59ae7eafb28263ee196699848';
+
+function instrument(source, fault) {
+  function edit(anchor, replacement) {
+    const parts = source.split(anchor);
+    assert.equal(parts.length, 2, 'Expected one probe site for ' + anchor);
+    source = parts.join(replacement);
+  }
+  const before = (anchor, probe) => edit(anchor, probe + '\n' + anchor);
+  const after = (anchor, probe) => edit(anchor, anchor + '\n' + probe);
+
+  // Mutate computations, never the emitted record. Faults run only on the pinned original.
+  if (fault === 'stale') {
+    before('for (const x of xs)\n      for (const y of ys)', 'let cached;');
+    edit(
+      'particleB ? b.velocity : pointVelocity(b, y)',
+      'particleB ? b.velocity : (cached ??= pointVelocity(b, y))',
+    );
+  } else if (fault === 'skip') {
+    edit('Math.max(fixed, certifiedInterval(frameOmega))', 'fixed');
+  } else if (fault === 'rollback') {
+    edit('gravityLinearImpulse = savedGravityP;', '');
+  } else assert.equal(fault, undefined);
+
+  before('return { phase, work };', "observe('work', phase, work);");
+  // Report an interval only when its calculation actually ran. A tied second
+  // bound must still be distinguishable from skipping the rotating plane.
+  before(
+    '    return limit;\n  }\n  const fixed =',
+    `
+    observe(frameOmega === ZERO ? 'fixed' : 'rotating', pa.id, pb.id,
+      duration, particleA, particleB, frameOmega, limit);`,
+  );
+  before('  if (!(limit > 0) || !Number.isFinite(limit))', "observe('bound', fixed, limit);");
+  after(
+    'if (time !== null && (hit === null || time < hit)) hit = time;',
+    "observe('pair', pa.id, pb.id, time, hit);",
+  );
+  before('return hit;', "observe('impact', duration, persistent, hit);");
+  before('restoreTrial();', "observe('reject', remaining, trial, duration, hit);");
+  after(
+    'restoreTrial();',
+    `
+    observe('rollback', structuredClone({
+      motion: bodies.map(b => [b.members.map(p => p.id), b.velocity, b.angularMomentum]),
+      external: [...external], heat: [...heat], boundaryLinearImpulse, boundaryAngularImpulse,
+      gravityLinearImpulse, gravityAngularImpulse, supportConstraintEnergy,
+      particleSupportEnergy, particleSupportLoss: [...particleSupportLoss], contactCount
+    }));`,
+  );
+  before('drift(duration);', "observe('accept', remaining, duration, predictedContact, events);");
+  return source + '\nlet observe; export function watch(fn) { observe = fn; }\n';
+}
+
+export async function probeEngine(root, folder, name, fault) {
+  const outfile = resolve(folder, name + '.mjs');
+  const file = resolve(root, rigid);
+  const source = readFileSync(file, 'utf8');
+  const digest = hash(source);
+  if (name === 'reference' || fault) assert.equal(digest, original, 'Original rigid step changed');
+  const contents = instrument(source.replaceAll('\r\n', '\n'), fault);
+  let loaded = 0;
+  await build({
+    ...BUNDLE,
+    absWorkingDir: root,
+    outfile,
+    stdin: {
+      contents: `export * from './${ENTRY}'; export { watch, createRigidStep3D } from './${rigid}';`,
+      resolveDir: root,
+    },
+    plugins: [
+      {
+        name: 'observe-rigid-step',
+        setup(builder) {
+          builder.onLoad({ filter: /[/\\]multiphysics[/\\]rigid\.ts$/ }, ({ path }) => {
+            assert.equal(path, file);
+            loaded++;
+            return { contents, loader: 'ts', resolveDir: resolve(root, SOURCES) };
+          });
+        },
+      },
+    ],
+  });
+  assert.equal(loaded, 1);
+  const api = await import(pathToFileURL(outfile).href);
+  return {
+    api,
+    profiles: await api.createMultiphysicsProfiles3D(),
+    rigidSHA256: digest,
+    bundleSHA256: hash(readFileSync(outfile)),
+  };
+}
