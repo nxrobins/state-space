@@ -236,6 +236,9 @@ async function measure(stage) {
         clock,
         check,
         counts,
+        onDecision: (count) => {
+          completedDecisions = (mode === 'live' ? sliceCount : 0) + count;
+        },
       });
     }
     const audit = await requestLive({ kind: 'audit', tick: startTick + sliceTicks * sliceCount });
@@ -285,8 +288,12 @@ async function measure(stage) {
   }
 }
 let started = false;
+let completedDecisions = 0;
 window.macQualification = {
   ready: true,
+  get completedDecisions() {
+    return completedDecisions;
+  },
   run(name) {
     if (!stages.includes(name) || started) throw Error('Unexpected benchmark stage');
     started = true;

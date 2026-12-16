@@ -38,6 +38,86 @@ export function validateRequest(value, expected) {
   return value;
 }
 
+// Install before the first await after spawn. Both waits observe the same exit,
+// including an exit delivered during kill(). Only the caller owns the profile.
+export function trackBrowser(
+  browser,
+  log = (event) => process.stderr.write(JSON.stringify(event) + '\n'),
+) {
+  const start = performance.now();
+  const elapsed = () => Math.round((performance.now() - start) * 1000) / 1000;
+  const trace = { event: 'browserShutdown', profile: 'retained' };
+  let shutdown,
+    finished = false;
+  function record(name, code, signal) {
+    trace[name] = { atMs: elapsed(), code, signal };
+    if (finished) log({ event: 'lateBrowserEvent', [name]: trace[name] });
+  }
+  const exited = new Promise((resolve) => {
+    browser?.once('exit', (code, signal) => {
+      record('exit', code, signal);
+      resolve();
+    });
+  });
+  browser?.once('close', (code, signal) => record('close', code, signal));
+  browser?.once('error', (error) => {
+    trace.processError = { atMs: elapsed(), code: error.code ?? error.name };
+  });
+
+  async function step(name, action, limit, label) {
+    const detail = (trace[name] = { atMs: elapsed(), limitMs: limit });
+    try {
+      const deadline = performance.now() + limit;
+      await withDeadline(action(), limit, label);
+      // A busy event loop can deliver an overdue resolution before its timer.
+      if (performance.now() > deadline) throw Error(label);
+      detail.result = 'ok';
+    } catch (error) {
+      detail.result = error.message === label ? 'timeout' : 'error';
+      throw error;
+    } finally {
+      detail.durationMs = elapsed() - detail.atMs;
+      detail.overrunMs = Math.max(0, detail.durationMs - limit);
+    }
+  }
+
+  async function close(cdp, removeProfile) {
+    try {
+      // CDP can disconnect before acknowledging Browser.close. An acknowledgement
+      // alone cannot establish that the owned process exited.
+      if (cdp) cdp.onFailure = undefined;
+      if (cdp && !cdp.fault)
+        await step('cdp', () => cdp.call('Browser.close'), 1000, 'Browser close deadline').catch(
+          () => {},
+        );
+      cdp?.fail(Error('Browser closing'));
+      cdp?.socket.close();
+      if (browser && !trace.exit) {
+        await step('graceful', () => exited, 250, 'Graceful browser exit deadline').catch(() => {});
+        if (!trace.exit) {
+          trace.kill = { atMs: elapsed() };
+          try {
+            trace.kill.accepted = browser.kill();
+          } catch (error) {
+            trace.kill.error = error.code ?? error.name;
+            throw error;
+          }
+          await step('forced', () => exited, 500, 'Browser exit deadline');
+        }
+      }
+      if (browser && (!trace.exit || (browser.exitCode === null && browser.signalCode === null)))
+        throw Error('Owned browser did not exit');
+      trace.profile = 'unconfirmed';
+      await step('cleanup', removeProfile, 1000, 'Temporary profile cleanup deadline');
+      trace.profile = 'removed';
+    } finally {
+      finished = true;
+      log(trace);
+    }
+  }
+  return (cdp, removeProfile) => (shutdown ??= close(cdp, removeProfile));
+}
+
 export class Connection {
   constructor(socket) {
     this.socket = socket;
@@ -167,37 +247,11 @@ export async function main() {
     cdp,
     sessionId,
     closing = false,
-    shutdownPromise;
-  async function shutdown() {
-    if (shutdownPromise) return shutdownPromise;
-    shutdownPromise = (async () => {
-      closing = true;
-      // Closing CDP is expected here; it must not reject the command loop before
-      // the close acknowledgement has been sent to Python.
-      if (cdp) cdp.onFailure = undefined;
-      if (cdp && !cdp.fault)
-        await withDeadline(cdp.call('Browser.close'), 1000, 'Browser close deadline').catch(
-          () => {},
-        );
-      cdp?.fail(Error('Browser closing'));
-      cdp?.socket.close();
-      if (browser && browser.exitCode === null && browser.signalCode === null) {
-        await withDeadline(
-          new Promise((r) => browser.once('exit', r)),
-          250,
-          'Graceful browser exit deadline',
-        ).catch(() => {});
-        if (browser.exitCode === null && browser.signalCode === null) {
-          browser.kill();
-          await withDeadline(
-            new Promise((r) => browser.once('exit', r)),
-            500,
-            'Browser exit deadline',
-          );
-          if (browser.exitCode === null && browser.signalCode === null)
-            throw Error('Owned browser did not exit');
-        }
-      }
+    closeBrowser;
+  function shutdown() {
+    closing = true;
+    closeBrowser ??= trackBrowser(browser);
+    return closeBrowser(cdp, () => {
       // Remove only the fresh profile created above, never a user's browser data.
       const childPath = relative(temporaryRoot, profile);
       if (
@@ -206,13 +260,8 @@ export async function main() {
         isAbsolute(childPath)
       )
         throw Error('Unsafe profile cleanup target');
-      await withDeadline(
-        rm(profile, { recursive: true, force: true, maxRetries: 0 }),
-        1000,
-        'Temporary profile cleanup deadline',
-      );
-    })();
-    return shutdownPromise;
+      return rm(profile, { recursive: true, force: true, maxRetries: 0 });
+    });
   }
   try {
     browser = spawn(
@@ -231,6 +280,7 @@ export async function main() {
       { stdio: 'ignore', windowsHide: !crossing },
     );
     let launchError;
+    closeBrowser = trackBrowser(browser);
     browser.on('error', (error) => {
       launchError = error;
       cdp?.fail(error);

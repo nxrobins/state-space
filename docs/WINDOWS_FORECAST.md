@@ -28,6 +28,12 @@ the independent watchdog. The GPU profile limits the process tree to 12% CPU
 and 8 GiB of memory with a 120-second deadline and a 40-second stall limit.
 Do not change these limits or bypass a failed preflight. Keep any failed receipt.
 
+The controller reports advances in completed decisions across the recorded and
+live passes (24 each). Each decision counts after the committed playback finishes.
+Repeated frames and unchanged polls cannot keep a stuck worker alive.
+Checkpoint and mission stages report each completed restore separately.
+They never advance the continuous crossing counter.
+
 ## Read both receipts
 
 Under `dist/verification/`, match `windows-forecast-<job>/report.json` and the

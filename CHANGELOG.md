@@ -31,12 +31,20 @@ date of the last change in the section.
   decision, with separate development and acceptance series (#198).
 
 - Run one supervised visible four-tick crossing on Windows against a pinned
-  hosted bundle, with hardware, camera, replay and cleanup checks (#200).
+  hosted bundle. Report each completed decision to the supervisor and check
+  hardware, camera, replay and cleanup (#200).
+
+- Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
+  forecast runs in a Worker and is shown before the commit, with progress, cancel, background
+  forecasts of the likely orders, and save export and reload. A CPU check plays the four checkpoint
+  order sequences through the built page and Worker (#155).
 
 - Check in the `ca-3d-m6` browser probes that the GPU edit kernel refuses an energy edit
   below a fuel's chemical energy, as the CPU does, and leaves state unchanged (#142).
 
 - Record a Windows native GPU regression run on an RTX 4090: 63 Python GPU tests, the three native fixtures and five structural browser stages (#140).
+
+- Profile late four-tick battlefield forecasts and reuse unchanged rigid contact geometry within each step (#132).
 
 - Add a one-worker, two-choice crossing preview with stale-selection rejection and separate prepared and fresh latency receipts (#131).
 
@@ -127,6 +135,8 @@ date of the last change in the section.
 
 ### Changed
 
+- Reuse rigid contact geometry within a step when the ordered pair, both
+  owned poses and the contact tolerance are unchanged (#197).
 - Share tactical and reactive change scans and freeze tactical report and
   motion identities in one place (#196).
 - Share tactical preview identities and session publication, and check retained
@@ -224,6 +234,18 @@ date of the last change in the section.
   chunk ordering, region reads and edit validation for finite and active worlds. Share
   browser Worker event handling and the tactical capture test setup (#157).
 
+- `python -m engine.verify` runs the release gate as four supervised stages (`cpu`, `native`,
+  `clients`, `evaluation`), one supervisor job each, and is started outside a verification
+  job. Before each later stage it waits, five minutes at most, until the host passes the
+  supervisor's preflight check. `--only` runs chosen stages as a preflight that is never a
+  release result. The gate report, the SDK report and the evaluation output default to the
+  ignored `dist/verification/`, and the gate refuses to overwrite a report. `test_cascade.py`
+  and `test_invariants.py` run in the Python suite instead of as gate commands (#154).
+
+- Allow the supervised unit suite 240 seconds instead of 120, in `npm test` and in CI. Under
+  the supervisor's Windows CPU cap the suite finished within seconds of the old limit. The
+  smoke, native and legacy demo limits are unchanged (#153).
+
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
 
@@ -290,6 +312,11 @@ date of the last change in the section.
   changes the physical model; the frozen cases were re-recorded with it (#111).
 - Five exact-behaviour changes reduce the work of a liquid and contact tick; the
   frozen cases are unchanged (#112).
+- A `multiphysics-world-2` liquid solve no longer accepts an iterate reached by a
+  direct step that a row cut short; it solves the remaining rows first, so a body
+  resting on liquid no longer drifts off its support. This changes the physical
+  model; the frozen cases were re-recorded with it, and `multiphysics-world-1`
+  worlds are unchanged (#156).
 - Coupled fluid projection caches frozen constraint geometry and skips zero-rate
   viscosity work (#70).
 - TypeScript 7 runs type checks and SDK declarations; compiler-API consumers use the
@@ -302,9 +329,21 @@ date of the last change in the section.
 
 ### Fixed
 
+- Move running verification report flushes off the monitor thread, reject late
+  writes and trace owned browser shutdown from launch through profile cleanup (#204).
+
 - Bind Cavern replay and edit checks to the shared chunk operations introduced
   in #175. Reject missing or stale CPU inputs before browser startup (#185).
 
+- Let the release gate run to its end. Its step deadlines added up to more than the
+  supervisor's 1,800-second limit for the one job it ran in; each stage now fits a job of
+  its own. A step's deadline ends its whole process tree, where a Windows `npm.cmd` step
+  kept the gate waiting after its timeout, and the heartbeat stops once a step is past its
+  deadline. The report is replaced whole on every save and records `python`, `npm` or
+  `node` and placeholders instead of host paths (#154).
+- A required GPU must be a hardware adapter: with `STATE_SPACE_REQUIRE_GPU=1` a software
+  adapter fails the test instead of counting as a GPU, and the gate report records the
+  adapter's identity (#154).
 - Let the GPU workflow's Python step pass on a runner configured as documented: tests that
   mock subprocess no longer inherit the runner's host-state directory, collision evidence
   tests skip in a checkout without that evidence, and the step allows quiet tests (#143).
@@ -381,6 +420,11 @@ date of the last change in the section.
 - Slab wind reaches only the parcel it pushes (#61).
 - Allow the battlefield benchmark's capture 240 seconds of silence instead of 100, which
   stopped healthy runs on slower hosted runners (#147).
+- The verification journal's tests no longer fail when a real file create or flush is
+  slow: a journal a test appends to is built with the journal's own three-second
+  deadline, and the half-second deadline applies only where the flush is patched or the
+  record is refused before it is written. A new test covers the startup deadline with a
+  patched flush (#152).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 
