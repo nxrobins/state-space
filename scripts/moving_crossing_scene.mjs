@@ -1,4 +1,44 @@
-import { crossingSolid, crossingWater } from './crossing_reference.mjs';
+// Shared by the browser mission and the Node replay fixtures.
+export const at = (state, id) => {
+  const p = state.parcels.find((p) => p.id === id);
+  if (!p) throw Error('missing parcel ' + id);
+  return p;
+};
+export function crossingSolid(
+  api,
+  profiles,
+  id,
+  center,
+  halfExtents,
+  bodyMass,
+  velocity = [0, 0, 0],
+) {
+  const p = api.seedThermalParcel3D(profiles, {
+    id,
+    center,
+    halfExtents,
+    material: 'ceramic',
+    owner: 'authored',
+    temperature: 20,
+    velocity,
+  });
+  const volume = 8 * halfExtents[0] * halfExtents[1] * halfExtents[2];
+  const props = api.cuboidMassProperties(halfExtents, bodyMass / volume);
+  return { ...p, mass: bodyMass, principalInertia: props.inertia };
+}
+export function crossingWater(api, profiles) {
+  return [-0.5, 0.5].flatMap((x, i) =>
+    [-0.7, 0.7].map((z, j) =>
+      api.seedThermalParcel3D(profiles, {
+        id: 'water-' + i + j,
+        center: [x, 0.5, z],
+        material: 'water',
+        owner: 'authored',
+        temperature: 20,
+      }),
+    ),
+  );
+}
 
 export const dt = 1 / 480,
   gravity = 9.8,

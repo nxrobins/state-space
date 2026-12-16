@@ -31,6 +31,8 @@ Do not change these limits or bypass a failed preflight. Keep any failed receipt
 The controller reports advances in completed decisions across the recorded and
 live passes (24 each). Each decision counts after the committed playback finishes.
 Repeated frames and unchanged polls cannot keep a stuck worker alive.
+Checkpoint and mission stages report each completed restore separately.
+They never advance the continuous crossing counter.
 
 ## Read both receipts
 
@@ -47,3 +49,30 @@ camera checks and both 32-frame warm-ups count toward the 4,096-frame bound.
 Use `result.passes.live.queries[].predictionVisibleMs` for submission through GPU
 completion of the frame showing the fourth tick. OS scanout is excluded.
 Keep worker times, missed deadlines and lost display slots as separate diagnostics.
+
+## Development baseline
+
+For a full series use the same clean Windows tree, a capture whose hosted
+reference step passed, and the independent pin from that run. The capture
+directory must also contain `restore-worker.js`, `inputs.json` and `expected.json`.
+
+```powershell
+python -m scripts.windows_forecast_series $capture $pin
+```
+
+The controller runs 20 rounds in continuous, checkpoint and mission order.
+Each of the 60 visible launches has its own supervisor and two camera checks.
+Checkpoint and mission stages use 96 and 20 ticks respectively. They start one
+worker per decision and submit on readiness with no practice or warm-up frames.
+Only the page has the answers. The worker receives the state, then the order.
+The mission worker cancels the partial preview after display.
+
+The printed series directory retains the plan, per-slot supervisor receipts,
+input bytes, observations and final JSON and CSV. Match each job ID to its
+`windows-forecast-<job>` browser directory. A changed configuration, failed
+replay or missing evidence stops the series. If interrupted between launches,
+use the same command with `--resume <series-uuid>`. Prior launches are checked
+again and never replaced. Keep failed series and begin a separate series if
+a measured attempt failed. Only a complete series produces a score. A correct
+slow forecast counts as a timing miss. Each decision needs 19 of 20 under
+100 ms, with the median, p95 and maximum reported separately.

@@ -34,7 +34,7 @@ function yieldTurn(background) {
 
 // One worker owns the public session and advances both private forecasts serially.
 // At most one selected four-tick result and two choices for its endpoint are retained.
-export async function createChoiceSession(yieldTask = yieldTurn) {
+export async function createChoiceSession(yieldTask = yieldTurn, onTick) {
   const profiles = await createMultiphysicsProfiles3D();
   const world = (snapshot) => createMultiphysicsWorld3D(profiles, snapshot);
   let menu, endTick, live, pool, selected, history, prepare;
@@ -49,7 +49,10 @@ export async function createChoiceSession(yieldTask = yieldTurn) {
     const end = performance.now() + 4;
     branch.fork ??= world(branch.base);
     do {
-      branch.plan ??= branch.fork.prepare(branch.edits[branch.rows.length], 1);
+      if (!branch.plan) {
+        onTick?.();
+        branch.plan = branch.fork.prepare(branch.edits[branch.rows.length], 1);
+      }
       if (branch.plan.advance(256).status === 'ready') {
         branch.rows.push(branch.fork.commit(branch.plan).result);
         branch.plan = undefined;

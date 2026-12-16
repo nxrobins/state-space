@@ -11,6 +11,9 @@ import { choicePass } from './choice-client.mjs';
 import { crossingBuild, forecastCase } from './score-forecasts.mjs';
 import { firstDifference, pack, sliceTicks, startTick, unpack, viewOf } from './slice.mjs';
 import { mixedSHA256, withChoiceWorker } from './verify-choices.mjs';
+import { restoreSession } from './restore-session.mjs';
+import { measureRestores } from './restore-pass.mjs';
+import { crossingCells } from './scene.mjs';
 
 function references(packet, turns) {
   // The independent pre-speculation packet binds all edits, including the brake
@@ -118,6 +121,49 @@ async function rejectCompletedSave(turns) {
   assert.deepEqual(closed.save(), save);
 }
 
+// Exercise the browser controller against the real SDK on the hosted CPU. The
+// injected display clock waits for a reply and supplies no timing evidence.
+async function checkRestorePass(mode, cases) {
+  let pending,
+    time = 0,
+    markers = 0,
+    closed = 0;
+  const result = await measureRestores({
+    mode,
+    inputs: cases.map((row) => row.input),
+    expected: cases.map((row) => row.frames),
+    counts: { frames: 2 },
+    clock: () => time,
+    open() {
+      const run = restoreSession();
+      return {
+        request(message) {
+          if (message.kind === 'load') assert.equal(Object.hasOwn(message, 'command'), false);
+          pending = run(structuredClone(message));
+          return pending;
+        },
+        close() {
+          closed++;
+        },
+      };
+    },
+    boundary: async () => {
+      await pending;
+      return (time += 1000 / 60);
+    },
+    draw: async (current, prediction) => {
+      crossingCells(current, prediction);
+      if (prediction) {
+        assert.equal(prediction.tick, cases[markers++].decision.tick + sliceTicks);
+      }
+    },
+  });
+  assert.equal(markers, cases.length);
+  assert.equal(closed, cases.length);
+  assert.equal(result.queries.length, cases.length);
+  console.log('Verified restore controller', mode, markers);
+}
+
 export async function verifyForecastReferences(bundle, turns) {
   await runCrossing(
     'forecast-references',
@@ -144,6 +190,8 @@ export async function verifyForecastReferences(bundle, turns) {
 
       // Persist portable, separate input and answer files before starting workers.
       summary.cases = rows.map(({ decision }) => decision);
+      const pin = JSON.parse(readFileSync(resolve(bundle, '../windows.json'), 'utf8'));
+      assert.equal(pin.sdkSHA256, summary.sdkSHA256);
       for (const [file, data] of [
         ['inputs', rows.map(({ input }) => input)],
         ['expected', rows.map(({ frames }) => frames)],
@@ -153,12 +201,16 @@ export async function verifyForecastReferences(bundle, turns) {
         const saved = readFileSync(path, 'utf8');
         exact(data, unpack(saved));
         summary[file + 'SHA256'] = hash(saved);
+        assert.equal(hash(saved), pin[file + 'SHA256'], 'Frozen reference changed');
+        writeFileSync(resolve(bundle, '..', file + '.json'), saved, { flag: 'wx' });
       }
       await replayCrossing(continuous);
       console.log('Exact continuous forecasts', continuous.length);
       for (const row of checkpoints) await replayCrossing([row]);
       console.log('Exact checkpoint forecasts', checkpoints.length);
       await rejectCompletedSave(turns);
+      await checkRestorePass('checkpoint', checkpoints);
+      await checkRestorePass('mission', missions);
       for (const row of missions) {
         await replayMission(row);
         console.log('Exact cancelled mission forecast', row.decision.tick, row.input.command);

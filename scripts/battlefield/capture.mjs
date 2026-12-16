@@ -253,7 +253,20 @@ try {
   );
   report.nativeFiles = files;
   // Keep the Windows provenance outside native/ so the existing Mac bundle is unchanged.
+  const restore = resolve(output, 'restore-worker.js');
+  await build({
+    entryPoints: ['scripts/battlefield/restore-worker.mjs'],
+    outfile: restore,
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+  });
   const pin = JSON.stringify({
+    restoreSHA256: hash(await readFile(restore)),
+    // Frozen independently by the 53-case reference run in #199.
+    inputsSHA256: 'bd97bcacd3b2a77a25fe43a712c83478443e9ca5fc0f9158e2b7dfe7ce76ed2e',
+    expectedSHA256: '2e521f016e6e98886b341544e7f714387898806dbc67c5ecb320144fb20a6108',
     revision: report.revision,
     tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(),
     sdkSHA256: hash(
