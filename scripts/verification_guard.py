@@ -5,15 +5,19 @@ https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
 No processes outside this job are terminated. Physics and frame timing are unchanged.
 """
 import argparse
+from collections import deque
+from concurrent.futures import Future, wait
 from contextlib import ExitStack
 import ctypes
 from ctypes import wintypes as W
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from scripts.verification_health import HostHealth, GpuMonitor, gpu_sample, health_error, append_sample
@@ -23,6 +27,133 @@ from scripts.verification_host import assert_host_allowed, host_directory
 from scripts.verification_job import live_job
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+POLL_SECONDS = .2
+MONITOR_LIMIT = 2
+
+
+def milliseconds(seconds):
+    return round(1000 * seconds, 3)
+
+
+class PollTiming:
+    """Attribute each wake interval to the preceding poll, including this sleep."""
+    def __init__(self, start):
+        self.start = self.previous = self.mark = start
+        self.phases = {}
+        self.recent = deque(maxlen=3)
+        self.worst = None
+
+    def phase(self, name):
+        now = time.monotonic()
+        self.phases[name] = milliseconds(now - self.mark)
+        self.mark = now
+
+    def wake(self, now, slept=POLL_SECONDS):
+        lag = max(0, now - self.previous - slept)
+        sample = {'atMs': milliseconds(now - self.start), 'lagMs': milliseconds(lag),
+                  **self.phases, 'wakeDelayMs': milliseconds(max(0, now - self.mark - slept))}
+        self.recent.append(sample)
+        if not self.worst or sample['lagMs'] > self.worst['lagMs']:
+            self.worst = sample
+        self.previous = self.mark = now
+        self.phases = {}
+        return lag
+
+
+def flush_snapshot(path, data, timing):
+    before = time.monotonic()
+    timing['phase'] = 'write'
+    with path.open('xb') as stream:
+        stream.write(data)
+        stream.flush()
+        flushed = time.monotonic()
+        timing.update(writeMs=milliseconds(flushed - before), phase='fsync')
+        os.fsync(stream.fileno())
+        timing.update(fsyncMs=milliseconds(time.monotonic() - flushed), phase='close')
+    timing['phase'] = 'ready'
+
+
+class ReceiptWriter:
+    """One bounded disk queue. Only the supervisor can publish a completed file."""
+    capacity = int(MONITOR_LIMIT / POLL_SECONDS)
+
+    def __init__(self, out, run_id):
+        self.out = out
+        self.run_id = run_id
+        self.pending = deque()
+        self.queue = queue.Queue(self.capacity + 1)  # one reserved stop message
+        self.stats = {'submitted': 0, 'published': 0, 'peakPending': 0}
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._write, daemon=True)
+        self.thread.start()
+
+    def _write(self):
+        while (item := self.queue.get()) is not None and not self.stopped.is_set():
+            path, data, timing, ready = item
+            try:
+                flush_snapshot(path, data, timing)
+                ready.set_result(time.monotonic())
+            except BaseException as error:
+                ready.set_exception(error)
+                return
+
+    def submit(self, receipt):
+        if self.stopped.is_set() or 'failed' in self.stats:
+            raise RuntimeError('Receipt writer unavailable')
+        if len(self.pending) >= self.capacity:
+            raise RuntimeError('Receipt queue full')
+        data = (json.dumps(receipt, indent=2) + '\n').encode()
+        self.stats['submitted'] += 1
+        sequence = self.stats['submitted']
+        path = self.out / f'{self.run_id}-{sequence}.tmp'
+        ready = Future()
+        timing = {'sequence': sequence, 'phase': 'queued'}
+        self.pending.append((time.monotonic(), path, timing, ready))
+        self.stats['peakPending'] = max(self.stats['peakPending'], len(self.pending))
+        self.queue.put_nowait((path, data, timing, ready))
+
+    def publish(self, *, drain=False):
+        if 'failed' in self.stats:
+            raise RuntimeError('Receipt publication previously failed')
+        try:
+            self._publish(drain)
+        except BaseException:
+            sent, _, timing, _ = self.pending[0]
+            self.stats['failed'] = {**timing, 'ageMs': milliseconds(time.monotonic() - sent)}
+            raise
+
+    def _publish(self, drain):
+        while self.pending:
+            sent, path, timing, ready = self.pending[0]
+            remaining = sent + MONITOR_LIMIT - time.monotonic()
+            if not ready.done() and not drain and remaining > 0:
+                return
+            if not ready.done():
+                wait([ready], timeout=max(0, remaining))
+            completed = ready.result() if ready.done() else None
+            if completed is None or completed - sent > MONITOR_LIMIT:
+                raise RuntimeError('Receipt writer missed two-second deadline')
+            elapsed = milliseconds(completed - sent)
+            before = time.monotonic()
+            timing['phase'] = 'replace'
+            path.replace(self.out / 'report.json')
+            timing.update(phase='published', ackMs=elapsed, replaceMs=milliseconds(time.monotonic() - before))
+            self.pending.popleft()
+            self.stats['published'] += 1
+            if elapsed >= self.stats.get('slowest', {}).get('ackMs', 0):
+                self.stats['slowest'] = timing
+
+    def close(self):
+        try:
+            self.publish(drain=True)
+        finally:
+            self.stopped.set()
+            self.queue.put_nowait(None)
+            self.thread.join(timeout=.1)
+        if self.thread.is_alive():
+            raise RuntimeError('Receipt writer did not exit')
 
 
 class DurableProgress:
@@ -371,13 +502,8 @@ def main():
         receipt['metalSmokeScope'] = metal_scope
     job = child = gpu_monitor = watchdog = None
     posix_stopped = False
-    def save():
-        pending = out / 'report.tmp'
-        with pending.open('w', encoding='utf-8') as stream:
-            stream.write(json.dumps(receipt, indent=2) + '\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        pending.replace(out / 'report.json')
+    writer = timing = None
+
     def stop():
         nonlocal posix_stopped
         try:
@@ -442,8 +568,13 @@ def main():
                         'deadlineSeconds': args.timeout, 'sampledRssLimitMiB': memory_limit,
                         'transport': 'owned pipe', 'kernelMemoryCap': False}
             receipt['childPid'] = child.pid
-            save()
-            start = last_output = previous = time.monotonic()
+            # Startup and terminal reports remain synchronous durability barriers.
+            initial = time.monotonic()
+            durable_json(out / 'report.json', receipt)
+            receipt['startupSaveMs'] = milliseconds(time.monotonic() - initial)
+            start = last_output = time.monotonic()
+            timing = PollTiming(start)
+            writer = ReceiptWriter(out, run_id)
             offsets = [0, 0]
             progress = DurableProgress(run_id) if args.structured_progress else None
             last_sample = start
@@ -451,11 +582,22 @@ def main():
             while child.poll() is None:
                 if watchdog:
                     watchdog.pulse()
-                time.sleep(.2)
+                timing.phase('pollAndHeartbeatMs')
+                time.sleep(POLL_SECONDS)
                 now = time.monotonic()
-                lag = max(0, now - previous - .2)
-                receipt['maxMonitorLagMs'] = max(receipt['maxMonitorLagMs'], round(lag * 1000, 3))
-                previous = now
+                lag = timing.wake(now)
+                receipt['maxMonitorLagMs'] = timing.worst['lagMs']
+                if lag > MONITOR_LIMIT:
+                    receipt['error'] = 'Host monitor stalled'
+                    stop()
+                    break
+                try:
+                    writer.publish()
+                except Exception as error:
+                    receipt['error'] = 'Receipt persistence failed: ' + str(error)
+                    stop()
+                    break
+                timing.phase('publishMs')
                 changed, last_line = drain_output(out, offsets, progress)
                 if changed:
                     last_output = now
@@ -463,12 +605,16 @@ def main():
                     receipt['durableProgressSequence'] = progress.sequence
                 if last_line is not None:
                     receipt['lastOutput'] = last_line
+                timing.phase('drainMs')
                 if now - last_sample >= 1:
                     host = health.sample()
+                    timing.phase('healthMs')
                     gpu = gpu_monitor.latest if gpu_monitor else None
                     stats = job.statistics() if job else None
+                    timing.phase('jobMs')
                     receipt['lastHealth'] = {'host': host, 'gpu': gpu, 'job': stats}
                     append_sample(telemetry, {'stage': 'running', **receipt['lastHealth']})
+                    timing.phase('telemetryMs')
                     last_sample = now
                     error = health_error(host, gpu)
                     if gpu_monitor and (gpu_monitor.error or time.time() - gpu['time'] > 6):
@@ -481,9 +627,18 @@ def main():
                         receipt['error'] = error
                         stop()
                         break
-                save()
-                if lag > 2 or now - start > args.timeout or now - last_output > args.stall or (out / 'cancel').exists():
-                    receipt['error'] = 'Host monitor stalled' if lag > 2 else 'Cancelled' if (out / 'cancel').exists() else 'Timeout or missing progress'
+                cancelled = (out / 'cancel').exists()
+                if now - start > args.timeout or now - last_output > args.stall or cancelled:
+                    receipt['error'] = 'Cancelled' if cancelled else 'Timeout or missing progress'
+                    stop()
+                    break
+                writer.submit(receipt)
+                timing.phase('checksAndSubmitMs')
+                # Detect slow synchronous work even if the child exits before another poll.
+                if time.monotonic() - now > MONITOR_LIMIT:
+                    timing.wake(time.monotonic(), slept=0)
+                    receipt['maxMonitorLagMs'] = timing.worst['lagMs']
+                    receipt['error'] = 'Host monitor stalled'
                     stop()
                     break
             receipt['exitCode'] = child.wait(timeout=10)
@@ -523,8 +678,19 @@ def main():
         finally:
             # The receipt on disk is otherwise the last loop snapshot, which has no
             # error, exit code or finish time; the final save must always happen.
+            if timing:
+                receipt['monitor'] = {'worst': timing.worst, 'recent': list(timing.recent),
+                                      'partial': timing.phases}
+            if writer:
+                try:
+                    writer.close()
+                except Exception as error:
+                    receipt['writerError'] = repr(error)
+                    receipt.setdefault('error', 'Receipt persistence failed')
+                    receipt['passed'] = False
+                receipt['receiptWriter'] = writer.stats
             receipt['finishedAt'] = time.time()
-            save()
+            durable_json(out / 'report.json', receipt)
     if 'error' in receipt:
         print('Verification stopped: ' + receipt['error'], file=sys.stderr, flush=True)
     print(f'Verification receipt: {out / "report.json"}', flush=True)

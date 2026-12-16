@@ -3,7 +3,7 @@ import type { StructuralGeometry, StructuralPlan3D } from './structural-mechanic
 import { assertRecordFields, denseArrayReader } from '../portable-data.js';
 import type { StructuralSnapshot3D } from './structural/structural-world-core.js';
 import type { TacticalRevision3D } from './tactical/tactical-session-view.js';
-import type { ChangeTarget3D } from './gameplay/change-reports.js';
+import { freezeTarget3D, type ChangeTarget3D } from './gameplay/observation-target.js';
 
 export const MOTION_TRACE_RULES_3D = 'material-motion-1';
 export const MOTION_JOURNAL_RULES_3D = 'motion-journal-1';
@@ -413,10 +413,7 @@ export function motionJournal3D(
     rulesVersion: MOTION_JOURNAL_RULES_3D,
     scope: 'simulation-ticks',
     from: Object.freeze({ ...from }),
-    to:
-      to.kind === 'committed'
-        ? Object.freeze({ ...to, revision: Object.freeze({ ...to.revision }) })
-        : Object.freeze({ ...to, base: Object.freeze({ ...to.base }) }),
+    to: freezeTarget3D(to),
     includesInterventions: false,
     includesSubpassPaths: false,
     requiresReexecution: data.status !== 'complete',

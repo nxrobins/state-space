@@ -1,3 +1,4 @@
+import { messageFor } from '../worker-message.js';
 import { assertRecordFields } from '../../portable-data.js';
 /** Data-only transport framing and complete-state validation; no physical steps. */
 import {
@@ -28,13 +29,8 @@ export interface TacticalTransport3D {
   subscribe(receive: (value: unknown) => void, failed: (error: Error) => void): () => void;
   close(): void;
 }
-export type Wire = {
-  protocol: typeof TACTICAL_WORKER_PROTOCOL_3D;
-  channel: string;
-  seq: number;
-  kind: string;
-  payload: unknown;
-};
+export const wire = messageFor(TACTICAL_WORKER_PROTOCOL_3D);
+export type Wire = ReturnType<typeof wire>;
 /** Read-only operations can reject a request without losing the connection. */
 const inspections = [
   'query',
@@ -72,9 +68,6 @@ export function envelope(raw: unknown, channel: string): Wire {
   checkedInteger(raw.seq as number, 1, Number.MAX_SAFE_INTEGER, 'message sequence');
   return raw as Wire;
 }
-export function wire(channel: string, seq: number, kind: string, payload: unknown): Wire {
-  return { protocol: TACTICAL_WORKER_PROTOCOL_3D, channel, seq, kind, payload };
-}
 export function revisionOf(
   s: TacticalSessionSnapshot3D<TacticalValue>,
 ): Readonly<TacticalRevision3D> {
@@ -95,24 +88,25 @@ export function sameRevision(value: unknown, expected: Readonly<TacticalRevision
   fields(value, Object.keys(expected));
   return Object.entries(expected).every(([key, v]) => value[key] === v);
 }
+const snapshotFields = [
+  'schemaVersion',
+  'rulesVersion',
+  'interventionRulesVersion',
+  'constraintRulesVersion',
+  'holds',
+  'storageRulesVersion',
+  'reservoirs',
+  'worldId',
+  'gameRulesVersion',
+  'revision',
+  'terrain',
+  'game',
+  'accounting',
+] as const;
 export function snapshotData<T extends TacticalValue>(
   value: unknown,
 ): TacticalSessionSnapshot3D<T> {
-  fields(value, [
-    'schemaVersion',
-    'rulesVersion',
-    'interventionRulesVersion',
-    'constraintRulesVersion',
-    'holds',
-    'storageRulesVersion',
-    'reservoirs',
-    'worldId',
-    'gameRulesVersion',
-    'revision',
-    'terrain',
-    'game',
-    'accounting',
-  ]);
+  fields(value, snapshotFields);
   const s = value as unknown as TacticalSessionSnapshot3D<T>;
   const revision = checkedInteger(s.revision, 0, Number.MAX_SAFE_INTEGER, 'committed revision');
   // Reuse the full session validator, including holds, domains and accounting.
@@ -174,22 +168,7 @@ export function outcomeData<T extends TacticalValue>(
   checkedInteger(value.id as number, 1, Number.MAX_SAFE_INTEGER, 'worker preview identity');
   if (value.status === 'ready') {
     fields(value, ['id', 'base', 'horizonTicks', 'status', 'preview']);
-    fields(value.preview, [
-      'schemaVersion',
-      'rulesVersion',
-      'interventionRulesVersion',
-      'constraintRulesVersion',
-      'holds',
-      'storageRulesVersion',
-      'reservoirs',
-      'worldId',
-      'gameRulesVersion',
-      'revision',
-      'terrain',
-      'game',
-      'accounting',
-      'preview',
-    ]);
+    fields(value.preview, [...snapshotFields, 'preview']);
     const { preview, ...snapshot } = value.preview;
     fields(preview, ['base', 'branchId', 'operation', 'horizonTicks', 'completedTicks']);
     const branchId = checkedInteger(

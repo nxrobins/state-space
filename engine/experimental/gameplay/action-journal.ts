@@ -1,9 +1,6 @@
 /** Derived, ordered action boundaries. Never authoritative replay state. */
-import {
-  CHANGE_REPORT_LIMITS_3D,
-  type GameplayChangeReport3D,
-  type ChangeTarget3D,
-} from './change-reports.js';
+import { CHANGE_REPORT_LIMITS_3D, type GameplayChangeReport3D } from './change-reports.js';
+import { freezeTarget3D, type ChangeTarget3D } from './observation-target.js';
 import {
   copyMotionTrace3D,
   motionTraceEntries3D,
@@ -266,10 +263,7 @@ export function readActionJournal3D(
     rulesVersion: ACTION_JOURNAL_RULES_3D,
     scope: 'action-boundaries',
     from: Object.freeze({ ...from }),
-    to:
-      to.kind === 'committed'
-        ? Object.freeze({ ...to, revision: Object.freeze({ ...to.revision }) })
-        : Object.freeze({ ...to, base: Object.freeze({ ...to.base }) }),
+    to: freezeTarget3D(to),
     status: data.status,
     requiresReexecution: data.status === 'disabled' || data.status === 'overflow',
     requiresFullRead: data.status === 'coarse',
