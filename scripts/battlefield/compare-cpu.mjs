@@ -1,13 +1,14 @@
 // Synchronous SDK work in a separate CPU job. No rendering, message yields or tracing.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as candidate from 'state-space-engine/experimental/3d/multiphysics';
 import { runCrossing } from '../crossing_checkpoint.mjs';
 import { hash } from '../liquid_contact_engine.mjs';
 import { firstDifference } from './slice.mjs';
 import { forecast } from './rigid-comparison.mjs';
-import { frozen, frozenRows } from './frozen-forecasts.mjs';
+import { frozen, frozenRows, verifyControl } from './frozen-forecasts.mjs';
 
 const digest = (path) => hash(readFileSync(path));
 async function engine(api) {
@@ -41,16 +42,15 @@ await runCrossing(
   'forecast-cpu-pairs',
   (header) => ({ ...header, status: 'started', frozen, rounds: [] }),
   async ({ summary, save }) => {
-    assert.equal(process.argv.length, 4, 'Expected frozen capture and PR 4 SDK');
+    assert.equal(process.argv.length, 4, 'Expected the control capture and SDK');
+    const hosted = JSON.parse(readFileSync(resolve(process.argv[2], 'windows.json'), 'utf8'));
+    verifyControl(hosted);
     const inputs = frozenRows('inputs'),
       expected = frozenRows('expected');
     const original = pathToFileURL(process.argv[3]);
     const current = new URL(import.meta.resolve('state-space-engine/experimental/3d/multiphysics'));
     summary.original = digest(original);
-    assert.equal(
-      summary.original,
-      'f396a457ef72649265a38ae1092352a8c98a661df9b58e601a56e60b5a50af33',
-    );
+    assert.equal(summary.original, hosted.sdkSHA256, 'Control SDK differs from the hosted build');
     summary.candidate = digest(current);
     assert.notEqual(summary.candidate, summary.original);
     const engines = {

@@ -48,6 +48,12 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def check_control(hosted):
+    control = read(ROOT / 'scripts/battlefield/paired-control.json')
+    require(hosted['tree'] == control['tree'] and hosted['sdkSHA256'] == control['sdkSHA256'],
+            'Expected the verified corner-velocity control tree and SDK')
+
+
 def collect(receipt, plan, attempt, mode, evidence=EVIDENCE):
     job = read(receipt / 'report.json')
     require(job['passed'] is True and job['exitCode'] == 0 and job['kind'] == KIND
@@ -106,10 +112,10 @@ def main():
     plans, outputs, stages = {}, {}, {}
     for label, (checkout, capture, pin) in builds.items():
         before = source(checkout)
-        if label == 'original':
-            require(before['tree'] == 'c6272d971c583ba1903b7928ff7f0e0d046c27eb', 'Expected the PR 4 baseline')
         capture = capture.resolve(strict=True)
         hosted, _, files = load_capture(capture, pin, before['tree'], series=True)
+        if label == 'original':
+            check_control(hosted)
         plan = {'source': before, 'pin': pin, 'hosted': hosted, 'attempts': 20, 'trace': False}
         target = folder / label if args.against else folder
         if args.resume:

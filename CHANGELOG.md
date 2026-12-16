@@ -11,12 +11,13 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-15)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-16)
 
 ### Added
 
 - Reuse each box corner velocity within a single contact advance and verify
-  evaluation counts alongside the exact forecast comparisons (#203).
+  evaluation counts alongside the exact forecast comparisons. Use the same
+  verified control build for CPU and visible Windows comparisons (#203).
 
 - Compare rigid collision decisions against the original solver at three work
   schedules and check that three injected faults are detected (#202).

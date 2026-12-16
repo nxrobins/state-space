@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { baseline } from './baseline.mjs';
-import { frozen } from './frozen-forecasts.mjs';
+import { frozen, verifyControl } from './frozen-forecasts.mjs';
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -49,11 +49,13 @@ export function paired(builds, sequence, cpu) {
   const labels = ['original', 'candidate'];
   assert.equal(cpu.status, 'complete');
   assert.deepEqual(cpu.frozen, frozen);
+  verifyControl(builds.original.plan.hosted);
   assert.equal(cpu.revision, builds.candidate.plan.source.revision);
   assert.notEqual(cpu.original, cpu.candidate);
   const scores = {};
   for (const label of labels) {
     const { plan, bytes, stages } = builds[label];
+    assert.equal(plan.source.tree, plan.hosted.tree, 'Capture differs from checkout');
     assert.equal(plan.hosted.sdkSHA256, cpu[label]);
     assert.equal(plan.hosted.inputsSHA256, frozen.inputs);
     assert.equal(plan.hosted.expectedSHA256, frozen.expected);

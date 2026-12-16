@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { verifyControl } from '../scripts/battlefield/frozen-forecasts.mjs';
 import { baseline } from '../scripts/battlefield/baseline.mjs';
 import { effect, verifyOrder } from '../scripts/battlefield/paired-forecasts.mjs';
 import { countCorners } from '../scripts/battlefield/rigid-probes.mjs';
@@ -58,6 +60,14 @@ function series() {
     };
   });
 }
+
+test('paired CPU and visible measurements require the same verified control', () => {
+  const url = new URL('../scripts/battlefield/paired-control.json', import.meta.url);
+  const control = JSON.parse(readFileSync(url, 'utf8'));
+  verifyControl(control);
+  assert.throws(() => verifyControl({ ...control, tree: '0'.repeat(40) }), /control tree/);
+  assert.throws(() => verifyControl({ ...control, sdkSHA256: '0'.repeat(64) }), /control SDK/);
+});
 
 test('paired timing rejects order effects, baseline noise and missing samples', () => {
   const original = Array.from({ length: 20 }, (_, i) => (i % 2 ? 95 : 105));

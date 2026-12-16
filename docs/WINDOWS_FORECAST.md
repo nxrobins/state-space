@@ -79,11 +79,22 @@ slow forecast counts as a timing miss. Each decision needs 19 of 20 under
 
 ## Paired corner-velocity pilot
 
-Keep the PR 4 checkout and hosted capture intact. Before changing the solver,
-preserve the original built multiphysics SDK as an ignored `.mjs` file and run
-`node scripts/battlefield/profile-corners.mjs $originalCapture` under the CPU
-supervisor. This diagnostic counts visits and calls on a private build, then
-samples the normal SDK separately. Both passes compare all four results.
+Keep the original PR 4 checkout, captures and failed series intact. The
+pre-optimization diagnostic at `1ce10bd7` counted calls on a private build
+and sampled the normal SDK separately. Those records describe that revision.
+
+For a new comparison, use the verified control at `6734d246` for
+`$originalCheckout`. Both sides must use the updated supervisor, progress
+reporting and Chrome shutdown diagnostics. This control also includes the
+contact cache and liquid solver changes that landed after PR 4. Its
+[hosted capture](https://github.com/nxrobins/state-space/actions/runs/49751227347/job/153262882850)
+has the same Git tree. Use that capture directory for `$originalCapture`
+and the Windows forecast pin from that run for `$originalPin`. Build the
+SDK in the clean control checkout and set `$originalSDK` to an ignored
+`.mjs` copy of its multiphysics entry. Both comparison paths use the
+tree and SDK hashes in `scripts/battlefield/paired-control.json`.
+Start a fresh series. Earlier attempts remain separate.
+
 The affected cases are both crossing modes from tick 96 through 184. Tick 92
 and the five mission orders exercise only the particle path in these checks.
 
