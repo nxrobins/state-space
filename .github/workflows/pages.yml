@@ -11,6 +11,8 @@ on:
       - 'web/**'
       - 'engine/**'
       - 'scripts/build_*.mjs'
+      - 'scripts/battlefield/**'
+      - 'scripts/*crossing*.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/pages.yml'
@@ -42,6 +44,7 @@ jobs:
           npm run build:sdk
           npm run build:reactive-chamber
           npm run build:multiphysics-builder
+          npm run build:crossing-mission
       - name: Assemble the site and check its references
         run: npm run build:site
       - name: Upload the Pages artifact
