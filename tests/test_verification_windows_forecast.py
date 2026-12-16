@@ -131,7 +131,7 @@ class WindowsForecastTests(unittest.TestCase):
             with patch.dict(target, change), self.assertRaises(RuntimeError):
                 crossing.check_browser(meta)
         browser = Mock()
-        browser.call.side_effect = [None, None, [False, '{}']]
+        browser.call.side_effect = [None, None, [False, '{}', 0]]
         with self.assertRaisesRegex(RuntimeError, 'Hidden'):
             crossing.measure(browser, 'http://127.0.0.1/', None, {}, {})
 
