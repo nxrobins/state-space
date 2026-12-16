@@ -11,7 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -56,6 +58,23 @@ class HoldCoverageTests(unittest.TestCase):
             self.assertEqual(hold.read_bytes(), before)
             self.assertFalse((root / 'dist/volume-m4').exists())
 
+    def test_release_gate_and_its_stage_entry_refuse_before_argument_parsing(self):
+        # The gate is not itself supervised: it starts one supervised job for each stage.
+        from engine import verify
+        for arguments in ([], ['--only', 'cpu'], ['--run-stage', 'cpu', '--report', 'gate.json', '--logs', 'logs']):
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temp:
+                hold = hard_hold(temp)
+                before = hold.read_bytes()
+                with mock.patch.object(verify, 'ROOT', Path(temp)), mock.patch.object(sys, 'argv', ['verify', *arguments]), \
+                     mock.patch.object(verify, 'launch_stage') as stage, mock.patch.object(verify, 'run_stage') as steps, \
+                     mock.patch.object(subprocess, 'call') as call, mock.patch.object(subprocess, 'Popen') as popen:
+                    with self.assertRaisesRegex(RuntimeError, 'blocked'):
+                        verify.main()
+                for started in (stage, steps, call, popen):
+                    started.assert_not_called()
+                self.assertEqual(hold.read_bytes(), before)
+                self.assertEqual([entry.name for entry in hold.parent.iterdir()], [hold.name])
+
 
 class ReleaseGateTests(unittest.TestCase):
     def test_heartbeat_reports_progress_while_a_step_is_silent(self):
@@ -75,30 +94,24 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__), self.assertRaises(type(error)):
                 run_with_heartbeat(lambda: fail(error), heartbeat=0.05, stream=io.StringIO())
 
-    def test_stopped_gate_keeps_finished_steps_marked_incomplete(self):
-        from engine.verify import main as verify_main
-        calls = []
+    def test_heartbeat_goes_quiet_once_a_step_is_past_its_limit(self):
+        # A step that outlives its own deadline must look stalled to the supervisor. The
+        # heartbeat used to continue for as long as the step did, which hid exactly that.
+        from engine import verify
+        release = threading.Event()
+        ticks = iter(range(0, 1000, 10))
 
-        def run(command, **_kwargs):
-            calls.append(command)
-            if len(calls) == 3:
-                raise SystemExit(125)  # Stands in for the supervisor stopping the gate.
-            return subprocess.CompletedProcess(command, 0, stdout='passed', stderr='')
+        def monotonic():  # Each look at the clock is ten seconds after the last one.
+            now = next(ticks)
+            if now >= 60:
+                release.set()
+            return now
 
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / 'report.json'
-            with mock.patch('sys.argv', ['verify', '--report', str(path)]), \
-                 mock.patch('engine.verify.source_hashes', return_value={}), \
-                 mock.patch('engine.verify.shutil.which', return_value='npm'), \
-                 mock.patch('engine.verify.subprocess.run', side_effect=run), \
-                 mock.patch('scripts.verification_guard.guarded_entry'), mock.patch.dict('os.environ'):
-                with self.assertRaises(SystemExit):
-                    verify_main()
-            report = json.loads(path.read_text(encoding='utf-8'))
-            self.assertEqual(len(report['checks']), 2)
-            self.assertIs(report['complete'], False)
-            self.assertIs(report['passed'], False)
-            self.assertNotIn('finishedAt', report)
+        stream = io.StringIO()
+        with mock.patch.object(verify, 'time', types.SimpleNamespace(monotonic=monotonic)):
+            self.assertIs(verify.run_with_heartbeat(lambda: release.wait(30), heartbeat=0.01, stream=stream, limit=35), True)
+        self.assertEqual(stream.getvalue().splitlines(),
+                         ['  ... still running (10 s)', '  ... still running (20 s)', '  ... still running (30 s)'])
 
 
 _HOST_STATE = {}

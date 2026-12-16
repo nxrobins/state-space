@@ -6,6 +6,8 @@ on:
       - '.github/workflows/battlefield-benchmark.yml'
       - 'scripts/battlefield/**'
       - 'scripts/commanded_crossing_turn.mjs'
+      - 'scripts/verify_crossing_mission.mjs'
+      - 'scripts/crossing_checkpoint.mjs'
       - 'scripts/crossing_reference.mjs'
       - 'scripts/crossing_order_replay.mjs'
       - 'scripts/moving_crossing_scene.mjs'
@@ -24,16 +26,16 @@ jobs:
   crossing:
     name: Four-tick preview latency and frozen crossing replay (hosted CPU)
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22.22.3'
           cache: npm
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.11.28'
       - run: uv sync --locked
@@ -43,7 +45,22 @@ jobs:
       # A 100-second silence limit stopped healthy runs at 101 and 102 seconds; the 300-second
       # timeout still bounds the job.
       - run: uv run python -B -m scripts.verification_guard --kind cpu --timeout 300 --stall 240 -- node scripts/battlefield/capture.mjs
-      - name: Retain timings, source-bound native packet and supervisor evidence
+      - name: Verify frozen mission outcomes and 53 four-tick forecast references
+        run: >-
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --stall 150 --
+          node scripts/verify_crossing_mission.mjs --forecast-references dist/verification/battlefield/capture-*/native
+      - name: Check out the original solver for the untimed comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 6e8814e1ae11cc2cabb00ec96e02c9e359b50ef2
+          path: dist/rigid-reference
+          sparse-checkout: engine
+          persist-credentials: false
+      - name: Compare original and candidate collision decisions and detect three solver faults
+        run: >-
+          uv run python -B -m scripts.verification_guard --kind cpu --timeout 600 --
+          node scripts/battlefield/verify-rigid.mjs dist/verification/forecast-references/*
+      - name: Retain timings, source-bound native packet, forecast references and supervisor evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

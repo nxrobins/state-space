@@ -33,19 +33,21 @@
     "verify:macos": "uv run python -m scripts.verify_macos_qualification",
     "build:reactive-chamber": "node scripts/build_reactive_chamber.mjs",
     "build:multiphysics-builder": "node scripts/build_multiphysics_builder.mjs",
+    "build:crossing-mission": "node scripts/build_crossing_mission.mjs",
+    "verify:crossing-mission-page": "npm run build:sdk && node scripts/verify_crossing_mission_page.mjs",
     "build:site": "node scripts/build_site.mjs",
     "build:multiphysics-probe": "node node_modules/vite/bin/vite.js build --config engine/vite.multiphysics-probe.config.ts",
     "format:check": "prettier --check \"engine/**/*.{ts,mjs}\" \"examples/**/*.{ts,mjs,html,css,json}\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" \"site/**/*.{html,css}\"",
     "format": "prettier --write \"engine/**/*.{ts,mjs}\" \"examples/**/*.{ts,mjs,html,css,json}\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" \"site/**/*.{html,css}\""
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@typescript/typescript6": "6.0.2",
     "esbuild": "0.28.2",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "typescript": "~7.0.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   },
   "exports": {
     ".": {

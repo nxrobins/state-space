@@ -33,6 +33,7 @@ export const DEMOS = Object.freeze([
   { entry: 'examples/structural-cavern/index.html' },
   { entry: 'dist/reactive-chamber/index.html', whole: 'dist/reactive-chamber' },
   { entry: 'dist/multiphysics-builder/index.html', whole: 'dist/multiphysics-builder' },
+  { entry: 'dist/crossing-mission/index.html', whole: 'dist/crossing-mission' },
 ]);
 /** The only trees a published file may come from. A checkout's receipts, evidence and
  * incident hold under dist/verification are never published, whatever a page references.
@@ -45,6 +46,7 @@ export const PUBLISHED = Object.freeze([
   /^dist\/sdk\//,
   /^dist\/reactive-chamber\//,
   /^dist\/multiphysics-builder\//,
+  /^dist\/crossing-mission\//,
   /^docs\/(?:sdk\/)?[^/]+\.md$/,
 ]);
 
@@ -177,7 +179,7 @@ export function collect(root, demos = DEMOS) {
     throw Error(
       `The demo site is incomplete:\n  ${[...new Set(problems)].join('\n  ')}\n` +
         'Build the SDK and the bundled demos first (npm run build:sdk, ' +
-        'build:reactive-chamber, build:multiphysics-builder).',
+        'build:reactive-chamber, build:multiphysics-builder, build:crossing-mission).',
     );
   return files;
 }
