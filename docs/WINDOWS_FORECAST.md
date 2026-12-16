@@ -31,6 +31,8 @@ Do not change these limits or bypass a failed preflight. Keep any failed receipt
 The controller reports advances in completed decisions across the recorded and
 live passes (24 each). Each decision counts after the committed playback finishes.
 Repeated frames and unchanged polls cannot keep a stuck worker alive.
+Checkpoint and mission stages report each completed restore separately.
+They never advance the continuous crossing counter.
 
 ## Read both receipts
 

@@ -61,6 +61,23 @@ class WindowsForecastTests(unittest.TestCase):
              patch('builtins.print'), self.assertRaisesRegex(RuntimeError, 'Visible forecast deadline'):
             crossing.measure(browser, 'mock', Path('.'), {}, {})
 
+    def test_restores_use_their_own_progress_and_never_claim_a_continuous_decision(self):
+        for mode in ('checkpoint', 'mission'):
+            progress = json.dumps(dict(progress=mode + ' 1', done=False))
+            done = json.dumps(dict(progress='measured', done=True, passed=True))
+            for count in (0, 1):
+                browser = Mock()
+                browser.call.side_effect = [None, None, (True, progress, 0), (True, done, count)]
+                report = dict(stage=crossing.STAGES[mode])
+                with self.subTest(mode=mode, count=count), patch.object(crossing.time, 'sleep'), \
+                     patch.object(crossing, 'durable_json'), patch('builtins.print') as output:
+                    if count:
+                        with self.assertRaisesRegex(RuntimeError, 'Invalid decision progress'):
+                            crossing.measure(browser, 'mock', Path('.'), {}, report)
+                    else:
+                        crossing.measure(browser, 'mock', Path('.'), {}, report)
+                        self.assertEqual([c.args for c in output.call_args_list], [(mode + ' 1',), ('measured',)])
+
     def test_profile_only_permits_the_bounded_module(self):
         command = [sys.executable, '-m', 'scripts.verify_windows_forecast', 'capture', 'a' * 64]
         with patch.object(sys, 'platform', 'win32'):

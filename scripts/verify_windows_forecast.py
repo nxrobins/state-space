@@ -224,6 +224,8 @@ def measure(browser, url, out, files, report):
     captures = report['battlefieldImages'] = {}
     previous = None
     completed = 0
+    # Restore stages publish their own per-order results and never enter measurePass.
+    expected_decisions = 48 if report.get('stage', STAGE) == STAGE else 0
     # Both recorded and live passes complete 24 decisions. Read the counter with
     # the report so no extra CDP calls or full report writes enter the frame loop.
     while time.monotonic() < deadline:
@@ -234,7 +236,7 @@ def measure(browser, url, out, files, report):
         """)
         report['visible'] = visible
         require(visible is True, 'Hidden crossing')
-        require(type(decisions) is int and completed <= decisions <= 48, 'Invalid decision progress')
+        require(type(decisions) is int and completed <= decisions <= expected_decisions, 'Invalid decision progress')
         if decisions > completed:
             completed = decisions
             print('Completed crossing decisions', completed, flush=True)
@@ -244,7 +246,7 @@ def measure(browser, url, out, files, report):
             print(state['progress'], flush=True)
             if state['done']:
                 require(state['passed'] is True, state.get('error', 'Failed crossing'))
-                require(completed == 48, 'Incomplete decision progress')
+                require(completed == expected_decisions, 'Incomplete decision progress')
                 return
             if 'captureKey' in state:
                 key = state['captureKey']
