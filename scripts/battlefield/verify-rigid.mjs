@@ -47,13 +47,16 @@ async function controls(reference, candidate, root, folder, summary) {
     [0, 0, 0],
   );
 
-  for (const [fault, scenario, site, actual] of [
-    ['stale', 'rod', 'fixed', 'fixed'],
-    ['skip', 'rod', 'rotating', 'bound'],
-    ['rollback', 'fall', 'rollback', 'rollback'],
+  // Require the precise differing field, not just an exception in the same trial.
+  for (const [fault, scenario, site, actual, path] of [
+    ['stale', 'rod', 'fixed', 'fixed', '$.7'], // certified interval
+    ['skip', 'rod', 'rotating', 'bound', '$'], // entire second check absent
+    ['rollback', 'fall', 'rollback', 'rollback', '$.1.gravityLinearImpulse.1'],
   ]) {
     const mutant = await probeEngine(root, folder, fault, fault);
     const receipt = requireDetection(mutant, scenario, cases[scenario], site, actual);
+    assert.equal(receipt.difference.path, path);
+    assert.ok(Number.isSafeInteger(receipt.event) && receipt.event >= 0);
     summary.detected[fault] = receipt;
     console.log(
       'Detected',
@@ -62,7 +65,7 @@ async function controls(reference, candidate, root, folder, summary) {
       scenario,
       'at',
       site,
-      receipt.index,
+      receipt.event,
       receipt.difference.path,
     );
   }
@@ -79,10 +82,10 @@ function compare(reference, candidate, input, frames) {
   }
   const totals = counts(canonical);
   assert.ok(totals.work > 0 && advances.every((n) => n > 0));
-  if (frames) {
-    assert.ok(totals.accept > 0 && totals.impact > 0);
-    assert.equal(totals.rollback ?? 0, totals.reject ?? 0);
-  }
+  assert.ok(totals.accept > 0 && totals.impact > 0);
+  assert.equal(totals.bound, totals.fixed);
+  assert.ok((totals.rotating ?? 0) <= totals.fixed);
+  assert.equal(totals.rollback ?? 0, totals.reject ?? 0);
   return { totals, advances };
 }
 
@@ -124,7 +127,9 @@ await runCrossing(
         totals: counts(events),
       });
     }
-    console.log('Verified mid-sweep cancellation and both failure paths');
+    console.log(
+      'Verified cancellation at the first yield after entering sweep and both failure paths',
+    );
     save();
     for (const [i, input] of inputs.entries()) {
       const mode = i < 24 ? 'continuous' : i < 48 ? 'checkpoint' : 'mission';
