@@ -47,6 +47,7 @@ describe('complete endpoint reports with inert support observations', () => {
       ),
     ).toBe(true);
     expect(before.gameChanged).toBe(false);
+    expect(before.to.kind === 'preview' && Object.isFrozen(before.to.base)).toBe(true);
     branch.setGame({ ap: 1 });
     expect(branch.changes()).toMatchObject({ gameChanged: true, accountingChanged: false });
     expect(observed).not.toHaveBeenCalled();
@@ -196,6 +197,14 @@ describe('complete endpoint reports with inert support observations', () => {
         .flatMap((d) => Object.values(d.channels))
         .reduce((n, c) => n + c.runs.length, 0),
     ).toBeLessThanOrEqual(1);
+
+    // Overflow in the first domain cannot refund a run to later channels or the flask.
+    branch.edit([{ kind: 'material', x: 0, y: 0, z: 0, material: MAT.SAND }]);
+    const overflow = branch.changes({ maxRuns: 1 }).domains;
+    expect(overflow[0].channels.material.count).toBe(2);
+    expect(overflow[1].channels.material.mode).toBe('bounds');
+    for (const domain of overflow)
+      for (const channel of Object.values(domain.channels)) expect(channel.runs).toEqual([]);
   });
 
   test('motion is explicitly unobserved even when matter returns to identical endpoints', () => {
@@ -227,6 +236,7 @@ describe('complete endpoint reports with inert support observations', () => {
     expect(report.domains).toEqual(preview.domains);
     expect(Object.isFrozen(report.from)).toBe(true);
     expect(Object.isFrozen(report.to)).toBe(true);
+    expect(report.to.kind === 'committed' && Object.isFrozen(report.to.revision)).toBe(true);
   });
 
   test('commit is lazy and retained reports survive later commits, restore and caller mutations', () => {

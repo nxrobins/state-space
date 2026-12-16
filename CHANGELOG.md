@@ -11,9 +11,12 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-13)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-15)
 
 ### Added
+
+- Score fresh four-tick forecasts against a strict 100 ms limit at each crossing
+  decision, with separate development and acceptance series (#198).
 
 - Add a browser page for the two-turn crossing mission and publish it on the demo site. An order's
   forecast runs in a Worker and is shown before the commit, with progress, cancel, background
@@ -114,6 +117,14 @@ date of the last change in the section.
 
 ### Changed
 
+- Share tactical and reactive change scans and freeze tactical report and
+  motion identities in one place (#196).
+- Share tactical preview identities and session publication, and check retained
+  terrain and reservoir queries after commit (#195).
+- Share geometry query dispatch and outgoing message construction across
+  the reactive and tactical workers (#194).
+- Share frame comparisons and restart points across the crossing mission,
+  multi-turn and two-unit replay checks (#193).
 - Share tactical branch setup, paused driver steps and rollback checks in
   gameplay and session tests (#187).
 - Share geometry batches, malformed input checks and reactive preview setup in
@@ -203,6 +214,10 @@ date of the last change in the section.
   chunk ordering, region reads and edit validation for finite and active worlds. Share
   browser Worker event handling and the tactical capture test setup (#157).
 
+- Allow the supervised unit suite 240 seconds instead of 120, in `npm test` and in CI. Under
+  the supervisor's Windows CPU cap the suite finished within seconds of the old limit. The
+  smoke, native and legacy demo limits are unchanged (#153).
+
 - Check in the CPU suite that the TypeScript and compiled structural planners equal the
   Python planner on every corpus scene and step, not only that broken planners differ (#141).
 
@@ -269,6 +284,11 @@ date of the last change in the section.
   changes the physical model; the frozen cases were re-recorded with it (#111).
 - Five exact-behaviour changes reduce the work of a liquid and contact tick; the
   frozen cases are unchanged (#112).
+- A `multiphysics-world-2` liquid solve no longer accepts an iterate reached by a
+  direct step that a row cut short; it solves the remaining rows first, so a body
+  resting on liquid no longer drifts off its support. This changes the physical
+  model; the frozen cases were re-recorded with it, and `multiphysics-world-1`
+  worlds are unchanged (#156).
 - Coupled fluid projection caches frozen constraint geometry and skips zero-rate
   viscosity work (#70).
 - TypeScript 7 runs type checks and SDK declarations; compiler-API consumers use the
@@ -280,6 +300,9 @@ date of the last change in the section.
   (#115, #116, #117).
 
 ### Fixed
+
+- Move running verification report flushes off the monitor thread, reject late
+  writes and trace owned browser shutdown from launch through profile cleanup (#204).
 
 - Bind Cavern replay and edit checks to the shared chunk operations introduced
   in #175. Reject missing or stale CPU inputs before browser startup (#185).
@@ -360,6 +383,11 @@ date of the last change in the section.
 - Slab wind reaches only the parcel it pushes (#61).
 - Allow the battlefield benchmark's capture 240 seconds of silence instead of 100, which
   stopped healthy runs on slower hosted runners (#147).
+- The verification journal's tests no longer fail when a real file create or flush is
+  slow: a journal a test appends to is built with the journal's own three-second
+  deadline, and the half-second deadline applies only where the flush is patched or the
+  record is refused before it is written. A new test covers the startup deadline with a
+  patched flush (#152).
 
 ## 0.3.0 - 2026-09-09 (version string 2026-09-07 to 2026-10-11)
 

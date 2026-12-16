@@ -69,7 +69,8 @@ export function expectInvalidBatches(
     get: getter,
     enumerable: true,
   });
-  for (const batch of [[], Array(33).fill(fit), Array(1), ...extra, [accessor]])
+  const unknown = [{ ...fit, kind: 'constructor' }];
+  for (const batch of [[], Array(33).fill(fit), Array(1), unknown, ...extra, [accessor]])
     expect(() => send(batch as TacticalWorkerQuery3D[])).toThrow();
   expect(getter).not.toHaveBeenCalled();
 }

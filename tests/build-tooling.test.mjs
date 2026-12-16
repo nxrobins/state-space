@@ -249,6 +249,10 @@ test('volume evidence hashes use portable paths and include moved modules', () =
       'engine/experimental/tactical/tactical-session-core.ts',
       'engine/experimental/terrain/terrain-motion.ts',
       'engine/experimental/volume/chunk-operations.ts',
+      'engine/experimental/gameplay/geometry-queries.ts',
+      'engine/experimental/gameplay/change-scan.ts',
+      'engine/experimental/gameplay/observation-target.ts',
+      'engine/experimental/worker-message.ts',
       'scripts/verify_volume_replay.py',
     ]) {
       const expected = createHash('sha256')
@@ -268,6 +272,17 @@ test('CPU verification includes every portable collision tooling suite exactly o
   assert.equal(kind, 'cpu');
   const selected = checks.flat().filter((arg) => /^tests\/collision.*\.test\.mjs$/.test(arg));
   assert.deepEqual(selected.sort(), suites);
+});
+
+// The unit suite's limit is sized for a host where the supervisor caps the job's CPU.
+// Changing it must not move the smoke limit or the GPU and legacy demo limits.
+test('only the unit suite has the long supervisor limit', () => {
+  const native = ['node', 'verify_checks.mjs', '--suite', 'native', '--file', 'engine/sdk.test.ts'];
+  const demos = selectChecks('demos', [], { STATE_SPACE_RUN_LEGACY_DEMOS: 'isolated-host' });
+  assert.equal(selectChecks('smoke').timeout, 30);
+  assert.equal(selectChecks('unit').timeout, 240);
+  assert.equal(selectChecks('native', native).timeout, 120);
+  assert.equal(demos.timeout, 120);
 });
 
 test('supervised vitest checks select a reporter that streams one mark per completed test', () => {

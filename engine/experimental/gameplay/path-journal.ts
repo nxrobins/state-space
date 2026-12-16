@@ -6,7 +6,7 @@ import {
   type MaterialMotionTrace3D,
 } from '../motion-trace.js';
 import type { TacticalRevision3D } from '../tactical/tactical-session-view.js';
-import type { ChangeTarget3D } from './change-reports.js';
+import { freezeTarget3D, type ChangeTarget3D } from './observation-target.js';
 import type { GeometryStamp3D } from './gameplay-geometry.js';
 
 export const PATH_JOURNAL_RULES_3D = 'tactical-paths-1';
@@ -102,19 +102,11 @@ export function readPathJournal3D(
     rulesVersion: PATH_JOURNAL_RULES_3D,
     scope: 'simulation-ticks',
     from: Object.freeze({ ...from }),
-    to:
-      to.kind === 'committed'
-        ? Object.freeze({ ...to, revision: Object.freeze({ ...to.revision }) })
-        : Object.freeze({ ...to, base: Object.freeze({ ...to.base }) }),
+    to: freezeTarget3D(to),
     includesInterventions: false,
     includesSubpassPaths: true,
     requiresReexecution: data.status !== 'complete',
   };
-}
-function stamp(value: GeometryStamp3D): Readonly<GeometryStamp3D> {
-  return value.kind === 'committed'
-    ? Object.freeze({ ...value, revision: Object.freeze({ ...value.revision }) })
-    : Object.freeze({ ...value, base: Object.freeze({ ...value.base }) });
 }
 export function tickMovement3D(
   from: GeometryStamp3D,
@@ -130,8 +122,8 @@ export function tickMovement3D(
   const result: TickMovement3D = {
     rulesVersion: PATH_JOURNAL_RULES_3D,
     scope: 'logical-tick-domain',
-    from: stamp(from),
-    to: stamp(to),
+    from: freezeTarget3D(from),
+    to: freezeTarget3D(to),
     status,
     requiresReexecution: status !== 'complete',
     motion: frame ? copyMotionTrace3D(frame.motion) : null,

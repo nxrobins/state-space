@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { at } from './crossing_reference.mjs';
 
-const jsonCopy = (x) => JSON.parse(JSON.stringify(x));
+export const copy = (x) => JSON.parse(JSON.stringify(x));
 function near(a, b, tol = 1e-8) {
   assert(Math.abs(a - b) < tol, `expected ${b}, got ${a}`);
 }
@@ -11,6 +11,22 @@ export function complete(plan, budget, visit) {
     if (frame) visit(frame);
   }
   return plan.result();
+}
+// Record the first run. On replay, check each frame before reporting progress.
+export function playTurn(plan, budget, known, ticks, describe, observe) {
+  const frames = known ? known.frames : [];
+  let count = 0;
+  const final = complete(plan, budget, (frame) => {
+    if (known) assert.deepEqual(frame, frames[count], describe(frame, count + 1));
+    else frames.push(frame);
+    observe(frame, ++count);
+  });
+  assert.equal(count, ticks);
+  return { frames, final };
+}
+
+export function turnHashes(digest, frameHashes, final) {
+  return { frameHashes, historySHA256: digest(frameHashes), finalSHA256: digest(final) };
 }
 export function impulsesMatch(before, frame) {
   const { edits, result } = frame,
@@ -41,24 +57,24 @@ export function impulsesMatch(before, frame) {
   assert.equal(receipt.mass, 0);
   assert.equal(receipt.conversionRemainderSubQ, 0);
 }
+export function turnEvents(start, end, { inRange, engineerBraked, fracture, arrival, braked }) {
+  return [start + 1, inRange, engineerBraked, fracture, arrival, braked, end];
+}
 // Restart before and after launch, failure, arrival and braking in single-turn replays.
-export function turnBoundaries(ticks, final) {
-  return [
-    ...new Set([
-      0,
-      ticks / 2,
-      ...[1, final.fracture, final.arrival, final.braked]
-        .filter((t) => t !== null)
-        .flatMap((t) => [t - 1, t]),
-    ]),
-  ].sort((a, b) => a - b);
+export function turnBoundaries(ticks, { fracture, arrival, braked }) {
+  return pathBoundaries([1, fracture, arrival, braked], [0, ticks / 2]);
+}
+export function pathBoundaries(events, initial, length) {
+  const pairs = events.filter((t) => t !== null).flatMap((t) => [t - 1, t]);
+  const points = length === undefined ? pairs : pairs.filter((i) => i < length);
+  return [...new Set([...initial, ...points])].sort((a, b) => a - b);
 }
 export function logReplay(api, profiles, initial, frames, boundaries) {
-  let world = api.createMultiphysicsWorld3D(profiles, jsonCopy(initial));
+  let world = api.createMultiphysicsWorld3D(profiles, copy(initial));
   for (const [i, expected] of frames.entries()) {
     if (boundaries.includes(i))
-      world = api.createMultiphysicsWorld3D(profiles, jsonCopy(world.snapshot()));
-    const plan = world.prepare(jsonCopy(expected.edits), 1);
+      world = api.createMultiphysicsWorld3D(profiles, copy(world.snapshot()));
+    const plan = world.prepare(copy(expected.edits), 1);
     while (plan.progress().status === 'running') plan.advance(64);
     assert.deepEqual(plan.result(), expected.result, 'log preview tick ' + (i + 1));
     assert.deepEqual(world.commit(plan).result, expected.result, 'log commit tick ' + (i + 1));

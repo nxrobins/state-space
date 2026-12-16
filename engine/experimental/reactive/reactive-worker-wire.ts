@@ -1,4 +1,5 @@
 /** Data-only reactive transport. No browser, worker or physical work starts here. */
+import { messageFor } from '../worker-message.js';
 import { copyPortableValue } from '../../portable-data.js';
 import {
   reactiveArray3D,
@@ -42,26 +43,13 @@ export interface ReactiveWorkerTransport3D {
 export type ReactiveWorkerPreviewOptions3D = Parameters<
   ReactiveSession3D<ReactiveGameValue3D>['branch']
 >[0] & { maxSlices?: number };
-export type ReactiveWorkerWire3D = {
-  protocol: typeof REACTIVE_WORKER_PROTOCOL_3D;
-  channel: string;
-  seq: number;
-  kind: string;
-  payload: unknown;
-};
+export const workerMessage = messageFor(REACTIVE_WORKER_PROTOCOL_3D);
+export type ReactiveWorkerWire3D = ReturnType<typeof workerMessage>;
 export { fields, integer };
 export function workerName(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value))
     throw Error('Invalid reactive worker identity.');
   return value;
-}
-export function workerMessage(
-  channel: string,
-  seq: number,
-  kind: string,
-  payload: unknown,
-): ReactiveWorkerWire3D {
-  return { protocol: REACTIVE_WORKER_PROTOCOL_3D, channel, seq, kind, payload };
 }
 export function workerEnvelope(value: unknown, channel: string): ReactiveWorkerWire3D {
   fields(value, ['protocol', 'channel', 'seq', 'kind', 'payload']);

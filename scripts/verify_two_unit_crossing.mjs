@@ -4,9 +4,8 @@ import { runCrossingCheckpoint, savePacket } from './crossing_checkpoint.mjs';
 import { at } from './crossing_reference.mjs';
 import { twoUnitCrossingScene, ticks } from './moving_crossing_scene.mjs';
 import { createCrossingSession, standingOn } from './commanded_crossing_turn.mjs';
-import { complete, impulsesMatch, logReplay, turnBoundaries } from './crossing_order_replay.mjs';
+import * as replay from './crossing_order_replay.mjs';
 
-const copy = (x) => JSON.parse(JSON.stringify(x));
 const actions = ['reinforce-deck', 'wait'];
 const orders = (engineer) => ({ engineer, unit: 'cross-to-far-bank' });
 const launch = { kind: 'impulse', id: 'unit', impulse: [50, 0, 0] };
@@ -81,7 +80,7 @@ function qualify(api, initial, action, frames, final) {
     assert(standingOn(api, state, 'abutment', 'engineer'), 'engineer stays on near bank');
     const movement = i === 0 && aided ? edits.slice(2) : edits;
     assert(movement.every((e) => e.kind === 'impulse' && e.id === 'unit'));
-    impulsesMatch(previous, { edits: movement, result });
+    replay.impulsesMatch(previous, { edits: movement, result });
     if (movement.length)
       impulses.push({ tick: state.tick, input: movement[0], receipt: result.edits });
     const broken = result.ticks[0].brokenBonds;
@@ -140,51 +139,44 @@ function exercise(api, profiles, initial, digest, folder, summary) {
   const records = new Map();
   // Choose each branch once, after viewing both alternatives on the same live world.
   for (const [run, selected] of actions.entries()) {
-    const session = createCrossingSession(api, profiles, copy(initial));
+    const session = createCrossingSession(api, profiles, replay.copy(initial));
     const plans = new Map();
     for (const action of run ? [...actions].reverse() : actions) {
       console.log('Preview', action, 'selecting', selected);
-      const input = copy(orders(action));
+      const input = replay.copy(orders(action));
       const plan = session.prepareTeam(input);
       input.engineer = 'mutated after submission';
       plans.set(action, plan);
-      const frames = run ? records.get(action).frames : [];
-      let count = 0;
+      const known = run ? records.get(action) : undefined;
+      if (run) assert(known, 'missing first pass for ' + action);
+      const budget = run ? 1 : 256;
       summary.preview = { engineer: action, selecting: selected, completedTicks: 0 };
-      const final = complete(plan, run ? 1 : 256, (frame) => {
-        if (run)
-          assert.deepEqual(frame, frames[count], 'serialized order replay tick ' + (count + 1));
-        else frames.push(frame);
-        summary.preview.completedTicks = ++count;
+      const describe = (_, count) => 'serialized order replay tick ' + count;
+      const observe = (frame, count) => {
+        summary.preview.completedTicks = count;
         if (count === 1 || frame.result.ticks[0].brokenBonds.length)
           assert.deepEqual(session.snapshot(), initial);
-      });
-      assert.equal(count, ticks);
+      };
+      const { frames, final } = replay.playTurn(plan, budget, known, ticks, describe, observe);
       delete summary.preview;
       assert.deepEqual(session.snapshot(), initial);
       if (run) {
-        assert.deepEqual(final, records.get(action).final);
+        assert.deepEqual(final, known.final);
         continue;
       }
       const observed = qualify(api, initial, action, frames, final);
-      const boundaries = turnBoundaries(ticks, final);
-      logReplay(api, profiles, initial, frames, boundaries);
-      const packetSHA256 = savePacket(folder, action, {
-        initial,
-        orders: orders(action),
-        frames,
-        final,
-      });
+      const boundaries = replay.turnBoundaries(ticks, final);
+      replay.logReplay(api, profiles, initial, frames, boundaries);
+      const packet = { initial, orders: orders(action), frames, final };
+      const packetSHA256 = savePacket(folder, action, packet);
       const frameHashes = frames.map((f) => digest(f));
       summary.cases[action] = {
         ...observed,
         restoredAt: boundaries,
-        frameHashes,
-        historySHA256: digest(frameHashes),
-        finalSHA256: digest(final),
+        ...replay.turnHashes(digest, frameHashes, final),
         packetSHA256,
       };
-      records.set(action, { frames, final });
+      records.set(action, packet);
     }
     const chosen = plans.get(selected);
     chosen.result().snapshot.bonds.length = 0;
