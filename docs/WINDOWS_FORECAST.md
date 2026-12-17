@@ -77,17 +77,16 @@ a measured attempt failed. Only a complete series produces a score. A correct
 slow forecast counts as a timing miss. Each decision needs 19 of 20 under
 100 ms, with the median, p95 and maximum reported separately.
 
-## Paired corner-velocity pilot
+## Paired sweep cache pilot
 
 Keep the original PR 4 checkout, captures and failed series intact. The
 pre-optimization diagnostic at `1ce10bd7` counted calls on a private build
 and sampled the normal SDK separately. Those records describe that revision.
 
-For a new comparison, use the verified control at `6734d246` for
-`$originalCheckout`. Both sides must use the updated supervisor, progress
-reporting and Chrome shutdown diagnostics. This control also includes the
-contact cache and liquid solver changes that landed after PR 4. Its
-[hosted capture](https://github.com/nxrobins/state-space/actions/runs/49751227347/job/153262882850)
+The first corner-velocity comparison used `6734d246`. To isolate the extra
+reuse across pairs, use the PR 6 control at `fd39e1d9` for `$originalCheckout`.
+Both sides retain the same supervisor and shutdown diagnostics. The control's
+[hosted capture](https://github.com/nxrobins/state-space/actions/runs/49756390583/job/153280162102)
 has the same Git tree. Use that capture directory for `$originalCapture`
 and the Windows forecast pin from that run for `$originalPin`. Build the
 SDK in the clean control checkout and set `$originalSDK` to an ignored
@@ -95,8 +94,11 @@ SDK in the clean control checkout and set `$originalSDK` to an ignored
 tree and SDK hashes in `scripts/battlefield/paired-control.json`.
 Start a fresh series. Earlier attempts remain separate.
 
-The affected cases are both crossing modes from tick 96 through 184. Tick 92
-and the five mission orders exercise only the particle path in these checks.
+All 53 decisions can reuse box corners, including particle contacts at tick 92
+and in mission orders. Particle support points still depend on the pair normal.
+The cache belongs to one `nextImpact` invocation. A retry creates a new cache.
+The untimed rigid comparison checks construction by parcel ID, counts all
+corner visits and verifies both interval checks against the original solver.
 
 From the clean candidate checkout, build the candidate SDK and use its matching
 hosted capture. Run each command separately. The Windows series opens 120

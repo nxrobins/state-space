@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { verifyControl } from '../scripts/battlefield/frozen-forecasts.mjs';
 import { baseline } from '../scripts/battlefield/baseline.mjs';
 import { effect, verifyOrder } from '../scripts/battlefield/paired-forecasts.mjs';
-import { countCorners } from '../scripts/battlefield/rigid-probes.mjs';
+import { advanceOnly, countCorners } from '../scripts/battlefield/rigid-probes.mjs';
 import { pack } from '../scripts/battlefield/forecast-data.mjs';
 import { restoreSession } from '../scripts/battlefield/restore-session.mjs';
 import { measureRestores } from '../scripts/battlefield/restore-pass.mjs';
@@ -120,7 +120,7 @@ test('reuse preserves every visit, both checks and the particle path', () => {
     ['corners', true, false, 8, 8],
     ['fixed'],
   ];
-  assert.equal(countCorners(rows, 'candidate').boxes.calls, 16);
+  assert.equal(countCorners(rows, advanceOnly).boxes.calls, 16);
   for (const [i, key, value] of [
     [0, 3, 63],
     [0, 4, 17],
@@ -129,6 +129,43 @@ test('reuse preserves every visit, both checks and the particle path', () => {
   ]) {
     const bad = structuredClone(rows);
     bad[i][key] = value;
+    assert.throws(() => countCorners(bad, advanceOnly));
+  }
+});
+
+test('sweep corners survive pair reversal and frame changes but expire on the next sweep', () => {
+  const rows = [
+    ['built', 'a'],
+    ['corners', true, false, 8, 8],
+    ['fixed', 'drop', 'a', 1, true, false],
+    ['built', 'b'],
+    ['corners', false, false, 64, 8],
+    ['fixed', 'a', 'b', 1, false, false],
+    ['corners', false, true, 64, 0],
+    ['rotating', 'a', 'b', 1, false, false],
+    ['corners', true, false, 8, 0],
+    ['fixed', 'b', 'drop', 1, false, true],
+    ['impact'],
+    ['built', 'a'],
+    ['corners', true, false, 8, 8],
+    ['fixed', 'drop', 'a', 0.5, true, false],
+    ['impact'],
+  ];
+  const result = countCorners(rows, 'candidate');
+  assert.equal(result.sets, 3);
+  assert.equal(result.boxes.calls + result.particles.calls, 24);
+  for (const corrupt of [
+    (r) => r.splice(10, 1),
+    (r) => r.splice(11, 1),
+    (r) => r.splice(8, 0, ['built', 'b']),
+    (r) => (r[0][1] = 'drop'),
+    (r) => (r[4][4] = 16),
+    (r) => (r[6][4] = 8),
+    (r) => (r[8][3] = 7),
+    (r) => (r[12][4] = 0),
+  ]) {
+    const bad = structuredClone(rows);
+    corrupt(bad);
     assert.throws(() => countCorners(bad, 'candidate'));
   }
 });

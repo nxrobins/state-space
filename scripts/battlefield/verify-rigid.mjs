@@ -1,6 +1,7 @@
 // Hosted, untimed differential gate. Never load these bundles in a scored run.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runCrossing } from '../crossing_checkpoint.mjs';
 import { frozen, frozenRows } from './frozen-forecasts.mjs';
@@ -91,7 +92,7 @@ await runCrossing(
     assert.equal(process.argv.length, 3, 'Expected one supervised forecast reference directory');
     const inputs = frozenRows('inputs'),
       expected = frozenRows('expected');
-    const root = resolve('dist/rigid-reference');
+    const root = realpathSync(resolve('dist/rigid-reference'));
     const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
     assert.equal(git('rev-parse', 'HEAD'), original);
     assert.equal(git('status', '--porcelain', '--', 'engine'), '', 'Dirty original engine');
@@ -146,6 +147,16 @@ await runCrossing(
         'work units',
       );
     }
+    const totals = { sets: 0, calls: 0, visits: 0 };
+    for (const { corners } of summary.cases) {
+      totals.sets += corners.sets;
+      totals.calls += corners.boxes.calls + corners.particles.calls;
+      totals.visits += corners.boxes.visits + corners.particles.visits;
+    }
+    // Frozen 53-decision pilot. Every corner pair still participates in both requested frames.
+    assert.deepEqual(totals, { sets: 18140, calls: 145120, visits: 1968048 });
+    summary.cornerTotals = totals;
+    console.log('Sweep corner totals', totals);
     console.log(
       'Verified rigid comparisons',
       summary.cases.length,
