@@ -11,9 +11,12 @@ No Git tag marks a release yet. Each section covers the period during which
 `pyproject.toml` and `package.json` carried that version string, with the
 date of the last change in the section.
 
-## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-16)
+## 0.4.0 - unreleased (version string since 2026-10-11, entries to 2026-12-17)
 
 ### Added
+
+- Reuse box corners and their velocities within each impact sweep. Check the
+  per-sweep lifetime and evaluation counts against the frozen forecasts (#205).
 
 - Reuse each box corner velocity within a single contact advance and verify
   evaluation counts alongside the exact forecast comparisons. Use the same

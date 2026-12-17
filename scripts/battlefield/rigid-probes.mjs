@@ -8,6 +8,7 @@ import { BUNDLE, ENTRY, hash, SOURCES } from '../liquid_contact_engine.mjs';
 
 export const rigid = SOURCES + '/rigid.ts';
 const original = '6173bfbbd5c761b67a641a9fc287ead3860e9bc59ae7eafb28263ee196699848';
+export const advanceOnly = 'b3bd5ba4bfa0bcfe55a1359cf72caad7eb12b6c7b0ad78689b54423b8c08a16a';
 
 function instrument(source, fault, countCorners) {
   function edit(anchor, replacement) {
@@ -32,6 +33,7 @@ function instrument(source, fault, countCorners) {
   } else assert.equal(fault, undefined);
 
   if (countCorners) {
+    after('function corners(parcel: RigidParcel3D): Vec3[] {', "observe('built', parcel.id);");
     // Count calls where they execute, including the effects of lazy reuse.
     // Keep these counters out of both the differential trace and all timing runs.
     const start = source.indexOf('function boundedContactAdvance');
@@ -84,22 +86,49 @@ function instrument(source, fault, countCorners) {
 export function countCorners(events, digest) {
   const boxes = { fixed: 0, rotating: 0, visits: 0, calls: 0 };
   const particles = { ...boxes };
-  for (const [kind, particle, rotating, visits, calls] of events) {
+  // Derive first uses from the solver's pair IDs, independently of the cache.
+  const seen = new Set();
+  const built = [];
+  let sets = 0;
+  for (const [index, [kind, particle, rotating, visits, calls]] of events.entries()) {
+    if (kind === 'built') {
+      sets++;
+      built.push(particle);
+    }
+    if (kind === 'impact') seen.clear();
     if (kind !== 'corners') continue;
     const row = particle ? particles : boxes;
     row[rotating ? 'rotating' : 'fixed']++;
     row.visits += visits;
     row.calls += calls;
     assert.equal(visits, particle ? 8 : 64);
-    const expected = particle ? 8 : digest === original ? 128 : rotating ? 0 : 16;
+    let expected;
+    if (digest === original || digest === advanceOnly) {
+      expected = particle ? 8 : digest === original ? 128 : rotating ? 0 : 16;
+    } else {
+      const [frame, a, b, , particleA, particleB] = events[index + 1];
+      assert.equal(frame, rotating ? 'rotating' : 'fixed');
+      assert.equal(particle, particleA || particleB);
+      const fresh = [];
+      for (const id of [particleA ? null : a, particleB ? null : b]) {
+        if (id === null || seen.has(id)) continue;
+        assert.ok(!rotating, 'First box use must be in the fixed frame');
+        fresh.push(id);
+        seen.add(id);
+      }
+      assert.deepEqual(built, fresh, 'Unexpected corner construction');
+      expected = fresh.length * 8;
+    }
+    built.length = 0;
     assert.equal(calls, expected, 'Unexpected corner velocity evaluations');
   }
+  assert.equal(built.length, 0, 'Unused corner construction');
   assert.equal(boxes.fixed + particles.fixed, events.filter((e) => e[0] === 'fixed').length);
   assert.equal(
     boxes.rotating + particles.rotating,
     events.filter((e) => e[0] === 'rotating').length,
   );
-  return { boxes, particles };
+  return { boxes, particles, sets };
 }
 
 export async function probeEngine(root, folder, name, fault) {

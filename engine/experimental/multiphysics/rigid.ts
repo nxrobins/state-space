@@ -689,6 +689,17 @@ function separationPlane(a: RigidParcel3D, b: RigidParcel3D): { normal: Vec3; ga
   }
   return { normal, gap };
 }
+type SweepBox = { points: Vec3[]; velocities: Vec3[] };
+
+function sweepBox<T extends RigidParcel3D>(boxes: Map<T, SweepBox>, parcel: T): SweepBox {
+  let box = boxes.get(parcel);
+  if (!box) {
+    box = { points: corners(parcel), velocities: [] };
+    boxes.set(parcel, box);
+  }
+  return box;
+}
+
 /**
  * Bound every corner-pair projection, including currently hidden corners, against
  * a fixed or co-rotating separating plane. Include the trial gravity arc as well
@@ -700,6 +711,7 @@ function separationPlane(a: RigidParcel3D, b: RigidParcel3D): { normal: Vec3; ga
  * as curvature, valid for every shorter drift and every support-feature switch.
  */
 function boundedContactAdvance<T extends RigidParcel3D>(
+  boxes: Map<T, SweepBox>,
   a: Body<T>,
   b: Body<T>,
   pa: T,
@@ -731,12 +743,6 @@ function boundedContactAdvance<T extends RigidParcel3D>(
       : particleB || b.anchored
         ? omega(a)
         : scaleVec3(addVec3(omega(a), omega(b)), 0.5);
-  // A change of separating frame does not change the bodies or corner order.
-  // Keep velocities only for this advance. Each box corner faces eight others
-  // for two boxes, but only one point for a particle.
-  const twoBoxes = !particleA && !particleB;
-  const velocitiesA: Vec3[] | undefined = twoBoxes ? [] : undefined;
-  const velocitiesB: Vec3[] | undefined = twoBoxes ? [] : undefined;
   function certifiedInterval(frameOmega: Vec3): number {
     const frameSpeed = lengthVec3(frameOmega);
     const accelerationBound = lengthVec3(relativeAcceleration);
@@ -760,12 +766,15 @@ function boundedContactAdvance<T extends RigidParcel3D>(
     );
     const uncertainSpeed = finite((aa * a.radius + ab * b.radius) * duration);
     let limit = duration;
-    const xs = particleA
-      ? [addVec3(pa.center, scaleVec3(plane.normal, Math.min(...pa.halfExtents)))]
-      : corners(pa);
-    const ys = particleB
-      ? [subtractVec3(pb.center, scaleVec3(plane.normal, Math.min(...pb.halfExtents)))]
-      : corners(pb);
+    // Particle support points depend on this pair's normal. Box corners do not.
+    const boxA = particleA ? undefined : sweepBox(boxes, pa);
+    const xs = boxA?.points ?? [
+      addVec3(pa.center, scaleVec3(plane.normal, Math.min(...pa.halfExtents))),
+    ];
+    const boxB = particleB ? undefined : sweepBox(boxes, pb);
+    const ys = boxB?.points ?? [
+      subtractVec3(pb.center, scaleVec3(plane.normal, Math.min(...pb.halfExtents))),
+    ];
     for (let i = 0; i < xs.length; i++)
       for (let j = 0; j < ys.length; j++) {
         const x = xs[i],
@@ -773,16 +782,8 @@ function boundedContactAdvance<T extends RigidParcel3D>(
         const distance = dotVec3(subtractVec3(y, x), plane.normal) + allowance;
         if (!(distance > 0))
           throw Error('Rotating contact requires overlap projection before advancement.');
-        const vy = particleB
-          ? b.velocity
-          : velocitiesB
-            ? (velocitiesB[j] ??= pointVelocity(b, y))
-            : pointVelocity(b, y);
-        const vx = particleA
-          ? a.velocity
-          : velocitiesA
-            ? (velocitiesA[i] ??= pointVelocity(a, x))
-            : pointVelocity(a, x);
+        const vy = boxB ? (boxB.velocities[j] ??= pointVelocity(b, y)) : b.velocity;
+        const vx = boxA ? (boxA.velocities[i] ??= pointVelocity(a, x)) : a.velocity;
         const speed =
           dotVec3(
             subtractVec3(
@@ -1706,6 +1707,9 @@ export function createRigidStep3D<T extends RigidParcel3D>(
       starts: Map<Body<T>, Vec3>,
       persistent = false,
     ): Generator<RigidWork3D, number | null, void> {
+      // Poses and motion stay fixed for this sweep, including across yields.
+      // A retried trial or a new drift must start with an empty cache.
+      const boxes = new Map<T, SweepBox>();
       let hit: number | null = null;
       for (let i = 0; i < bodies.length; i++)
         for (let j = i + 1; j < bodies.length; j++) {
@@ -1744,6 +1748,7 @@ export function createRigidStep3D<T extends RigidParcel3D>(
               const time =
                 rotating || particleA || particleB
                   ? boundedContactAdvance(
+                      boxes,
                       a,
                       b,
                       pa,
