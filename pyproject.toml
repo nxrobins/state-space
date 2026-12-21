@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-evolution = ["anthropic>=2.20.0"]
+evolution = ["anthropic>=2.22.0"]
 viewer = ["glfw"]
 
 [tool.hatch.build.targets.wheel]
